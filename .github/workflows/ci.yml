@@ -2,6 +2,16 @@ name: CI
 
 # 測試與檢查；docker、compose、docker-arm64 job 會在 runner 上建置 image 並啟動，但不推送。image 只在 v* tag 時由 release.yml 建置並推送（RELEASING.md）。
 #
+# 不是每次都跑的 job（owner 決定，2026-11-29；docs/specs/nfr.md 第 10 節）：
+# - bdd（-race 的驗收場景）：PR 上不跑；push 到 master、workflow_dispatch 與 workflow_call（發布）時執行。
+#   條件是 `github.event_name != 'pull_request'`。
+# - docker、compose、docker-arm64（建置 image 的三個 job）：只在發布（v* tag）與 workflow_dispatch 時執行，
+#   PR 與 push 到 master 都不跑。條件是 `github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'`。
+#   Dockerfile、compose 與 arm64 的回歸要到打 tag（或手動觸發）才會發現，所以發布前先手動跑一次（RELEASING.md）。
+# workflow_call 時 github 的 context 是呼叫端的（release.yml 由 tag 的 push 觸發：event_name 是 push、ref_type 是 tag），
+# 所以兩個條件在發布前都成立。改條件時要保住這一點：被跳過的 job 對 release.yml 的 `needs: checks` 算通過，
+# 而 compose、arm64 執行、hub 重啟後資料還在這幾項 release.yml 自己沒有再驗。
+#
 # 只動到說明文件的變更不跑（push、pull_request）：docs/ 底下只有 docs/specs 會被測試讀取（features 的規格一致性檢查），
 # 其餘文件與根目錄的 README.md、RELEASING.md 不進任何建置或測試。workflow_call 不受 paths 影響，發布前一定完整執行。
 # paths 依序比對、後面的規則覆蓋前面的，所以 docs/specs/** 要放在 !docs/** 之後。
@@ -203,8 +213,12 @@ jobs:
   # 單一 runner 要 22～25 分鐘，所以依 feature 檔拆成 4 份平行執行（-features.shard，見 features/shard_test.go），
   # 依 features/shard-weights.txt 記錄的各檔耗時平衡各份。分片時 passing.txt 的棘輪只檢查有執行到的場景；
   # 「清單中的場景都有被執行」由 bdd-fast 檢查。
+  # PR 上不跑（見檔案開頭）：bdd-fast 在 PR 上跑同一批場景（不開 -race），功能回歸、棘輪與規格一致性在 PR 就會擋下；
+  # 這裡多驗的是只有完整流程才走得到的 data race，延到合併後的 push 才驗。單元層級的 -race 仍在 PR 上（go job）。
+  # -features.shard 在 TestFeatures 裡的接線也只有這個 job 會走到（分片的單元測試仍由 bdd-fast 在 PR 上跑）。
   bdd:
     name: Scenarios (@M1,@M2, race, ${{ matrix.shard }}/4)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -415,8 +429,10 @@ jobs:
   # 實際建置 image 並啟動（本機沒有 Docker 時驗證不到的部分）：
   # Client image 跑 deploy/docker/smoke-test.sh；Hub 用 compose.hub.yaml 啟動整組服務
   # （Postgres、SeaweedFS、migrate、hub），確認 hub 就緒並通過 doctor（連得上 Postgres 與 S3 bucket）。
+  # 只在發布與手動觸發時跑（見檔案開頭）。
   docker:
     name: Docker images & hub stack
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -495,8 +511,10 @@ jobs:
   # Client 的 compose.yaml 實際啟動：local profile（登入、資料在重建容器後還在、只映射到 loopback，OPS-R9）
   # 與 vps profile（vps-check 擋住沒有網域的設定、Caddy 反向代理、HTTPS、HSTS、固定位址，OPS-R19～R21）。
   # Caddy 的網域用 notes.local：通過 vps-check 的網域檢查，又屬於 Caddy 只用內部 CA 簽發的名稱，不需要公網與 ACME。
+  # 只在發布與手動觸發時跑（見檔案開頭）。OPS-R19～R21 在 PR 上仍有 features 的場景（解析 compose.yaml 的設定，不啟動容器）。
   compose:
     name: Client compose (local & vps)
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -585,8 +603,10 @@ jobs:
   # 這裡真的建出 linux/arm64 的 image（Dockerfile 的 runtime 階段會在 arm64 上執行 apt、pip），
   # 並執行它帶的外部工具，確認 image 裡的每個 binary 都是 arm64 且跑得起來。不推送。
   # 用原生的 arm64 runner（公開 repo 免費）：在 x86 runner 上以 QEMU 模擬要 6～10 分鐘，是 CI 最慢的 job 之一。
+  # 只在發布與手動觸發時跑（見檔案開頭）。
   docker-arm64:
     name: Docker image (arm64)
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:

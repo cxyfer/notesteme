@@ -54,7 +54,18 @@ git pull --ff-only
 git status --short                                    # 追蹤中的檔案要沒有變更
 ls internal/store/migrations | tail -n 1              # 最新的 schema 版本
 ls internal/store/testdata/upgrade                    # 要有同一個版本的 schema-N/
-gh run list --workflow=ci.yml --commit "$(git rev-parse HEAD)"   # 要是 success
+gh run list --workflow=ci.yml --branch master --event push --limit 1 --json headSha,conclusion
+                                                      # conclusion 要是 success
+git diff --stat <上面的 headSha> HEAD                 # headSha 不是 HEAD 時：只能有不觸發 CI 的文件變更
+```
+
+要看 `master` 上 push 的那次執行，不是 PR 的：`-race` 的驗收場景不在 PR 上跑。只動到 `docs/`（`docs/specs/` 除外）、`README.md`、`RELEASING.md` 的 commit 不觸發 CI，所以最新一次執行的 commit 可能比 `HEAD` 舊；兩者之間只有這類文件變更就可以打 tag。
+
+建置 image 的三個 job（Docker image 與 Hub stack、Client compose、arm64 image）只在發布與手動觸發時執行，上面那次執行不含它們。打 tag 前先手動跑一次，不然 Dockerfile、compose 或 arm64 的問題要到推送 tag 之後才會讓發布失敗：
+
+```bash
+gh workflow run ci.yml --ref master
+gh run watch "$(gh run list --workflow=ci.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')"
 ```
 
 ### 2. 打 tag
