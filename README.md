@@ -212,7 +212,10 @@ cd internal/store && sqlc generate
 
 其餘 job（驗收場景、故障注入、Hub backend、Docker 與 compose 啟動測試、arm64 image 等）見 workflow 檔案。這些 image 只在 runner 上建置與啟動，不推送。
 
-有四個 job 不在 PR 上執行，只在 push 到 `master`、手動觸發與發布時執行：`-race` 的驗收場景（PR 上以不開 `-race` 的方式跑同一批場景），以及 Docker image 與 Hub stack、Client compose、arm64 image 這三個會建置 image 的 job。它們的回歸在合併後那次 CI 才會發現，所以合併後要確認 `master` 的 CI 通過。改到 `deploy/docker/` 或前端建置流程的 PR 沒有任何 image 建置驗證，請先在本機跑 [`deploy/docker/smoke-test.sh`](deploy/docker/smoke-test.sh)。
+有四個 job 不是每次都跑：
+
+- **`-race` 的驗收場景**：PR 上不跑（PR 上以不開 `-race` 的方式跑同一批場景），在 push 到 `master`、手動觸發與發布時執行。它的回歸在合併後那次 CI 才會發現，所以合併後要確認 `master` 的 CI 通過。
+- **建置 image 的三個 job**（Docker image 與 Hub stack、Client compose、arm64 image）：只在發布（`v*` tag）與手動觸發時執行，PR 與 push 到 `master` 都不跑。改到 `deploy/docker/` 或前端建置流程時沒有任何自動的 image 建置驗證，請先在本機跑 [`deploy/docker/smoke-test.sh`](deploy/docker/smoke-test.sh)，或手動觸發一次 CI（`gh workflow run ci.yml --ref <分支>`）。
 
 只動到 `docs/`（`docs/specs/` 除外）、`README.md`、`RELEASING.md` 的變更不觸發 CI。
 
