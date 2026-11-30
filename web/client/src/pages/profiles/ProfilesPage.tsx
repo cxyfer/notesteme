@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
-import { formatDateTime } from "../../i18n";
+import { formatDateTime, hasTime } from "../../i18n";
 import { Button, EmptyState, ErrorCallout, Spinner } from "../../components";
 import { usePageTitle } from "../../shell/usePageTitle";
 import { NewProfileDialog } from "./ProfileDialogs";
@@ -70,9 +70,11 @@ function ProfileRow({ profile }: { profile: Profile }) {
         <span className="secondary num">{t("profiles.version", { version: profile.version })}</span>
       </div>
       <p className="tune-row__meta secondary">{steps}</p>
-      <p className="tune-row__meta secondary">
-        {t("profiles.updatedAt", { at: formatDateTime(profile.updated_at) })}
-      </p>
+      {hasTime(profile.updated_at) && (
+        <p className="tune-row__meta secondary">
+          {t("profiles.updatedAt", { at: formatDateTime(profile.updated_at) })}
+        </p>
+      )}
     </li>
   );
 }

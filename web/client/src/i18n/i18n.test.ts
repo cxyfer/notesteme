@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { detectLanguage, formatDate, formatNumber, formatTimecode, matchLanguage } from "./index";
+import {
+  detectLanguage,
+  formatDate,
+  formatNumber,
+  formatTimecode,
+  hasTime,
+  matchLanguage,
+} from "./index";
 
 describe("語言", () => {
   it.each([
@@ -44,5 +51,16 @@ describe("格式化", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("hasTime", () => {
+  it("Unix epoch 與空值代表沒有時間", () => {
+    expect(hasTime("1970-01-01T00:00:00Z")).toBe(false);
+    expect(hasTime("")).toBe(false);
+    expect(hasTime(undefined)).toBe(false);
+    expect(hasTime("not a date")).toBe(false);
+    expect(hasTime("2026-11-30T08:00:00Z")).toBe(true);
+    expect(hasTime(new Date(1))).toBe(true);
   });
 });

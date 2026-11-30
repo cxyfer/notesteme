@@ -390,7 +390,8 @@ function DiffLegend() {
 
 function TimingMark({ timing }: { timing?: string }) {
   const { t } = useTranslation();
-  if (!timing || timing === "source") return null;
+  // 沒有記號時仍輸出空的佔位：.cue 是三欄 grid，少一個子元素文字會掉進 12px 的第二欄
+  if (!timing || timing === "source") return <span className="cue__timing" aria-hidden="true" />;
   const label = t(`timing.${timing}`, { defaultValue: timing });
   return (
     <span className="cue__timing" title={label}>
