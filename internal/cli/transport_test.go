@@ -164,3 +164,19 @@ func TestHandlerTransportCancelBeforeResponse(t *testing.T) {
 		t.Fatal("RoundTrip 沒有在 context 取消後回傳")
 	}
 }
+
+// handler 取消後立刻回傳時，送出標頭與 context 取消可能同時就緒：一律回傳取消錯誤。
+func TestHandlerTransportCancelRacesCommit(t *testing.T) {
+	for range 2000 {
+		ctx, cancel := context.WithCancel(t.Context())
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, localBase+"/x", nil)
+		h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { cancel() })
+		resp, err := handlerTransport{h: h}.RoundTrip(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("錯誤 = %v；預期 context.Canceled", err)
+		}
+	}
+}
