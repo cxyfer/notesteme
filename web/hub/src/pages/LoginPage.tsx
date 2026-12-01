@@ -5,7 +5,7 @@
 import { followGlassGlow } from "@shared/loginGlow";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
@@ -15,9 +15,13 @@ import { EmptyState, ErrorCallout, Spinner } from "../components";
 import { useMe } from "../shell/useMe";
 import { usePageTitle } from "../shell/usePageTitle";
 
-// 背景時間帶是裝飾，lazy 載入，不進初始 bundle（以檔案路徑匯入，不經過 @shared 的 index）
-const LoginBackdrop = lazy(() =>
-  import("@shared/LoginBackdrop").then((m) => ({ default: m.LoginBackdrop })),
+// 背景時間帶是裝飾，lazy 載入，不進初始 bundle（以檔案路徑匯入，不經過 @shared 的 index）。
+// chunk 讀取失敗時不畫背景：登入頁照常顯示，不換成路由的錯誤畫面。
+const LoginBackdrop = lazy<ComponentType>(() =>
+  import("@shared/LoginBackdrop").then(
+    (m) => ({ default: m.LoginBackdrop }),
+    () => ({ default: () => null }),
+  ),
 );
 
 export function LoginPage() {

@@ -103,3 +103,38 @@ test.describe("375px", () => {
     await noHorizontalScroll(page);
   });
 });
+
+// docs/ui/README.md 10.35：.login 的 grid 欄寬原本取 min-content（密碼欄的固有寬度）、OIDC 按鈕不折行，
+// 窄螢幕的卡片比視窗寬，被 overflow: hidden 切掉右側。
+test.describe("320px", () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+
+  test("登入頁：OIDC 的長主機名稱折行顯示完整，卡片在視窗內、左右留白相同", async ({ page }) => {
+    const host = "login.microsoftonline.com";
+    await page.route("**/api/auth/methods", (route) =>
+      route.fulfill({ json: { oidc: { enabled: true, host }, insecure_no_auth: false } }),
+    );
+    await page.goto("/login");
+    const oidc = page.getByRole("link", { name: `用 ${host} 登入` });
+    await expect(oidc).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const card = await box(page.locator(".login__card"));
+    const right = 320 - (card.x + card.width);
+    expect(card.x, "卡片左緣").toBeGreaterThanOrEqual(0);
+    expect(right, "卡片右緣").toBeGreaterThanOrEqual(0);
+    expect(Math.abs(card.x - right), "左右留白").toBeLessThanOrEqual(1);
+    // 顯示密碼的切換鈕完整在卡片裡
+    const toggle = await box(page.getByRole("button", { name: "顯示密碼" }));
+    expect(toggle.x + toggle.width).toBeLessThanOrEqual(card.x + card.width);
+    // 主機名稱不截斷：文字整段在按鈕裡
+    const [text, link] = await oidc.evaluate((a) => {
+      const r = document.createRange();
+      r.selectNodeContents(a);
+      return [r.getBoundingClientRect().toJSON(), a.getBoundingClientRect().toJSON()] as DOMRect[];
+    });
+    expect(text!.left).toBeGreaterThanOrEqual(link!.left);
+    expect(text!.right).toBeLessThanOrEqual(link!.right);
+    expect(link!.right).toBeLessThanOrEqual(card.x + card.width);
+    await noHorizontalScroll(page);
+  });
+});

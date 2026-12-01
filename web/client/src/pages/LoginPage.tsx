@@ -12,7 +12,15 @@ import { EyeSlash } from "@phosphor-icons/react/dist/csr/EyeSlash";
 import { followGlassGlow } from "@shared/loginGlow";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useId, useState, type FormEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useState,
+  type ComponentType,
+  type FormEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
@@ -26,9 +34,13 @@ import { usePageTitle } from "../shell/usePageTitle";
 
 const route = getRouteApi("/login");
 
-// 背景時間帶是裝飾，lazy 載入，不進初始 bundle（以檔案路徑匯入，不經過 @shared 的 index）
-const LoginBackdrop = lazy(() =>
-  import("@shared/LoginBackdrop").then((m) => ({ default: m.LoginBackdrop })),
+// 背景時間帶是裝飾，lazy 載入，不進初始 bundle（以檔案路徑匯入，不經過 @shared 的 index）。
+// chunk 讀取失敗時不畫背景：登入頁照常顯示，不換成路由的錯誤畫面。
+const LoginBackdrop = lazy<ComponentType>(() =>
+  import("@shared/LoginBackdrop").then(
+    (m) => ({ default: m.LoginBackdrop }),
+    () => ({ default: () => null }),
+  ),
 );
 
 // 只有密碼、沒有帳號：給密碼管理器一個固定的帳號名稱（不是顯示的文字）
@@ -112,7 +124,7 @@ export function LoginPage() {
   const locked = isApiError(error) && error.code === "login_locked";
   let message: string | undefined;
   if (invalid) message = t("login.invalidPassword");
-  else if (locked) message = t("login.lockedNotice", { seconds: error.body.retry_after_s ?? 60 });
+  else if (locked) message = t("login.lockedNotice", { count: error.body.retry_after_s ?? 60 });
   else if (error !== undefined) message = describeError(t, error);
   const messageId = `${id}-message`;
   const passwordId = `${id}-password`;
@@ -170,7 +182,7 @@ export function LoginPage() {
               <Icon icon={reveal ? EyeSlash : Eye} />
             </button>
           </div>
-          {/* 事先保留兩行高度：訊息出現時卡片不跳動 */}
+          {/* 事先保留兩行高度；320px 時較長的訊息折成三行，卡片會長高（pages.md §13） */}
           <div className="login__message" id={messageId}>
             {message && (
               <p key={attempt} role="alert" data-kind={locked ? "wait" : undefined}>
