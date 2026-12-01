@@ -86,7 +86,11 @@
     "submitting": "Signing in…",
     "invalidPassword": "The password is incorrect.",
     "locked": "Too many failed attempts. Try again in {{seconds}} seconds.",
-    "oidc": "Sign in with {{host}}"
+    "oidc": "Sign in with {{host}}",
+    "showPassword": "Show password",
+    "lockedNotice": "Too many failed attempts. Sign-in is paused for {{seconds}} seconds.",
+    "retryIn": "Try again in {{seconds}} s",
+    "or": "or"
   },
   "errors": {
     "unauthorized": "You are not signed in, or your session has expired.",

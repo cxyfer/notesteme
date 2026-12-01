@@ -51,57 +51,131 @@ function mockAddRoutes() {
 }
 
 describe("登入頁", () => {
-  it("背景是淡化的示意時間帶：aria-hidden、沒有可以聚焦的元素、不讀任何資料（axe 無違規）", async () => {
+  it("背景是共用的示意時間帶：aria-hidden、沒有可以聚焦的元素、不讀任何資料（axe 無違規）", async () => {
     fetchMock.mockImplementation(async () => json(200, {}));
     const { container } = renderRoute("/login");
     await screen.findByLabelText("密碼");
-    // 時間帶是 lazy 載入
-    const ribbon = await waitFor(() => {
-      const el = container.querySelector(".login__ribbon");
+    // 時間帶是 lazy 載入（web/shared/src/LoginBackdrop.tsx）
+    const backdrop = await waitFor(() => {
+      const el = container.querySelector(".login__backdrop");
       if (!el) throw new Error("時間帶還沒載入");
       return el;
     });
-    expect(ribbon.getAttribute("aria-hidden")).toBe("true");
-    expect(ribbon.querySelector(".sband")).toBeTruthy();
-    expect(ribbon.querySelectorAll("button, a, input, [tabindex]")).toHaveLength(0);
-    // 示意資料沒有「處理中」（有動畫的狀態）
-    expect(ribbon.querySelector('[data-status="running"]')).toBeNull();
+    expect(backdrop.getAttribute("aria-hidden")).toBe("true");
+    expect(backdrop.querySelector("svg .login__playhead")).toBeTruthy();
+    expect(backdrop.querySelectorAll("button, a, input, [tabindex]")).toHaveLength(0);
+    // 玻璃卡片：字標是標題
+    const card = container.querySelector("section.login__card");
+    expect(card?.getAttribute("aria-labelledby")).toBe(
+      screen.getByRole("heading", { level: 1 }).id,
+    );
     // 只讀登入方式，時間帶不呼叫 API
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual(["/api/auth/methods"]);
     await expectNoA11yViolations(container);
   });
 
-  it("密碼錯誤顯示「密碼不正確。」", async () => {
-    fetchMock.mockImplementation(async () =>
-      json(401, { code: "invalid_password", message: "invalid password" }),
+  it("閒置：沒有錯誤訊息，密碼欄沒有 aria-invalid，給密碼管理器的帳號欄是隱藏的", async () => {
+    fetchMock.mockImplementation(async () => json(200, {}));
+    const { container } = renderRoute("/login");
+    const input = await screen.findByLabelText("密碼");
+    expect(input.getAttribute("type")).toBe("password");
+    expect(input.getAttribute("autocomplete")).toBe("current-password");
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    // 訊息的位置事先保留，aria-describedby 一直指著它
+    const describedBy = input.getAttribute("aria-describedby")!;
+    expect(document.getElementById(describedBy)?.textContent).toBe("");
+    const user = container.querySelector<HTMLInputElement>('input[autocomplete="username"]')!;
+    expect(user.hidden).toBe(true);
+    expect(user.value).toBe("notesteme");
+    expect(screen.getByRole("button", { name: "登入" })).toHaveProperty("disabled", false);
+  });
+
+  it("密碼錯誤：欄位下方顯示「密碼不正確。」（role=alert），密碼欄 aria-invalid 並以 aria-describedby 連到訊息", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      input === "/api/auth/methods"
+        ? json(200, {})
+        : json(401, { code: "invalid_password", message: "invalid password" }),
     );
-    renderRoute("/login");
+    const { container } = renderRoute("/login");
     await submit("wrong");
-    expect((await screen.findByRole("alert")).textContent).toContain("密碼不正確。");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("密碼不正確。");
+    // 不再用說明框（ErrorCallout）
+    expect(container.querySelector(".callout")).toBeNull();
+    const input = screen.getByLabelText("密碼");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(input.getAttribute("aria-describedby")!)?.contains(alert)).toBe(
+      true,
+    );
+    expect(container.querySelector(".login__well")?.hasAttribute("data-invalid")).toBe(true);
     const [url, init] = loginCall();
     expect(url).toBe("/api/auth/login");
     expect(init!.body).toBe('{"password":"wrong"}');
+    await expectNoA11yViolations(container);
   });
 
-  it("鎖定時顯示剩餘秒數並停用按鈕，時間到後恢復", async () => {
+  it("鎖定：訊息只宣告一次（帶鎖定當下的秒數，之後不變），倒數顯示在停用的按鈕上，時間到後恢復", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      fetchMock.mockImplementation(async () =>
-        json(429, { code: "login_locked", message: "locked", retry_after_s: 3 }),
+      fetchMock.mockImplementation(async (input) =>
+        input === "/api/auth/methods"
+          ? json(200, {})
+          : json(429, { code: "login_locked", message: "locked", retry_after_s: 3 }),
       );
-      renderRoute("/login");
+      const { container } = renderRoute("/login");
       await submit("x");
       const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toContain("3 秒後再試");
-      expect(alert.textContent).toContain("稍後會自動重試");
-      expect(screen.getByRole("button", { name: "登入" })).toHaveProperty("disabled", true);
-      await vi.advanceTimersByTimeAsync(3100);
+      // 停用的按鈕不在 Tab 順序裡：要等多久要從 alert（與密碼欄的 aria-describedby）就聽得到
+      expect(alert.textContent).toBe("連續失敗太多次，登入暫停 3 秒。");
+      const input = screen.getByLabelText("密碼");
+      expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent).toBe(
+        "連續失敗太多次，登入暫停 3 秒。",
+      );
+      // 鎖定不是密碼欄的錯
+      expect(screen.getByLabelText("密碼").getAttribute("aria-invalid")).toBeNull();
+      expect(screen.getByRole("button", { name: "3 秒後可再試" })).toHaveProperty("disabled", true);
+      await vi.advanceTimersByTimeAsync(1000);
+      await screen.findByRole("button", { name: "2 秒後可再試" });
+      // 同一個 alert 節點、同樣的文字：倒數不會每秒朗讀
+      expect(screen.getByRole("alert")).toBe(alert);
+      expect(alert.textContent).toBe("連續失敗太多次，登入暫停 3 秒。");
+      await expectNoA11yViolations(container);
+      await vi.advanceTimersByTimeAsync(2100);
       await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
       expect(screen.getByRole("button", { name: "登入" })).toHaveProperty("disabled", false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("其他錯誤（例如 500）也顯示在欄位下方，用一般的錯誤說明", async () => {
+    fetchMock.mockImplementation(async (input) =>
+      input === "/api/auth/methods"
+        ? json(200, {})
+        : json(500, { code: "internal", message: "伺服器發生錯誤" }),
+    );
+    renderRoute("/login");
+    await submit("pw");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toBe("");
+    expect(screen.getByLabelText("密碼").getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("顯示密碼：名稱固定、以 aria-pressed 表示狀態，切換密碼欄的 type", async () => {
+    fetchMock.mockImplementation(async () => json(200, {}));
+    renderRoute("/login");
+    const input = await screen.findByLabelText("密碼");
+    const toggle = screen.getByRole("button", { name: "顯示密碼" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await userEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(input.getAttribute("type")).toBe("text");
+    expect(screen.getByRole("button", { name: "顯示密碼" })).toBe(toggle);
+    await userEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(input.getAttribute("type")).toBe("password");
   });
 
   it("登入後導回原本的路徑", async () => {
@@ -186,6 +260,10 @@ describe("登入頁", () => {
     renderRoute("/login?next=%2Fitems%2Fabc%3Ft%3D12");
     const link = await screen.findByRole("link", { name: "用 id.example.com 登入" });
     expect(link.getAttribute("href")).toBe("/api/auth/oidc/start?next=%2Fitems%2Fabc%3Ft%3D12");
+    // 玻璃的外框膠囊按鈕，前面有「或」
+    expect(link.className).toContain("button--outline");
+    expect(screen.getByText("或")).toBeTruthy();
+    await expectNoA11yViolations();
   });
 
   it("沒有啟用 OIDC 或讀取失敗時不顯示 OIDC 按鈕", async () => {

@@ -37,7 +37,6 @@ import { isInsecureNoAuth } from "./auth/insecure";
 import { hasSessionHint, safeRedirect } from "./auth/session";
 import { validateItemSearch } from "./pages/item/search";
 import { validateLibrarySearch } from "./pages/library/filters";
-import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { PromptsPage } from "./pages/prompts/PromptsPage";
 import { validateQueueSearch } from "./pages/queue/filters";
@@ -65,7 +64,8 @@ export const loginRoute = createRoute({
     if (typeof search.next === "string" && search.next !== "") out.next = search.next;
     return out;
   },
-  component: LoginPage,
+  // lazy route（同總覽、媒體庫）：玻璃外觀、顯示密碼等讓頁面變大，不放進初始 bundle（NFR-PERF-10）
+  component: lazyRouteComponent(() => import("./pages/LoginPage"), "LoginPage"),
 });
 
 const appRoute = createRoute({

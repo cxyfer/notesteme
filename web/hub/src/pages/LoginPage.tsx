@@ -1,7 +1,11 @@
 // 登入頁（HACC-R1、R2）：列出已啟用的登入方式，按下去是瀏覽器導向 /auth/<provider>/start（不經過 fetch）。
 // OAuth callback 一律轉到 /（HACC A11），所以登入前的頁面記在 sessionStorage，由 HubShell 取用。
+// 外觀與 Client 的登入頁相同（Liquid Glass，owner 2026-12-01）：玻璃卡片壓在產品自己的時間帶上
+// （web/shared 的 LoginBackdrop、login-glass.css）。背景是固定的示意資料、純裝飾，不呼叫任何 API。
+import { followGlassGlow } from "@shared/loginGlow";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
@@ -10,6 +14,11 @@ import { rememberReturnTo } from "../auth/session";
 import { EmptyState, ErrorCallout, Spinner } from "../components";
 import { useMe } from "../shell/useMe";
 import { usePageTitle } from "../shell/usePageTitle";
+
+// 背景時間帶是裝飾，lazy 載入，不進初始 bundle（以檔案路徑匯入，不經過 @shared 的 index）
+const LoginBackdrop = lazy(() =>
+  import("@shared/LoginBackdrop").then((m) => ({ default: m.LoginBackdrop })),
+);
 
 export function LoginPage() {
   const { t } = useTranslation();
@@ -23,7 +32,14 @@ export function LoginPage() {
   const list = providers.data?.providers ?? [];
   return (
     <div className="login">
-      <section className="login__card" aria-labelledby="login-title">
+      <Suspense fallback={null}>
+        <LoginBackdrop />
+      </Suspense>
+      <section
+        className="login__card"
+        aria-labelledby="login-title"
+        onPointerMove={followGlassGlow}
+      >
         <h1 id="login-title">{t("login.title")}</h1>
         {me.data ? (
           <p>

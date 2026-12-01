@@ -468,13 +468,19 @@ Prompt 庫 › 校正 › correct-default
 
 - **目的**：保護所有部署的實例，包括只在本機使用的情況。
 - **里程碑**：M1。反向代理驗證與 OIDC 在 M4（只能寫在設定檔，UI 沒有設定畫面，見第 12 節的修訂）。
-- **版面**：
-  - Opal 背景中央放一張 Sheet 卡片，內容是 notesteme 字標、密碼欄位、「登入」按鈕。
-  - 背景是一條淡化的時間帶，畫的是固定的示意資料。登入前不能露出任何實際內容，所以不使用真實影片的資料。登入頁只有這一個裝飾元素。
+- **版面**（2026-12-01 改為 Liquid Glass，owner 決定；見 [README 10.35](README.md#1035-登入頁的-liquid-glassclient-與-hub2026-12-01)）：
+  - 背景是產品自己的時間帶，畫的是固定的示意資料（一部 10 分鐘的影音：時間軸、說話密度、章節、關鍵畫面、步驟帶，校正做到 5:30），播放頭貫穿整個視窗。登入前不能露出任何實際內容，所以不使用真實影片的資料、不呼叫任何 API；它是純裝飾（`aria-hidden`、不能聚焦、不接收指標事件），也沒有會動的狀態。Client 與 Hub 共用 `web/shared/src/LoginBackdrop.tsx`，兩邊都 lazy 載入；視窗大小改變時依實際像素重畫（不拉伸文字與三角形）。
+  - 桌面：時間帶在視窗中央，玻璃卡片壓在播放頭上；視窗寬 520px 以下：玻璃卡片的上緣在 34% 高度（`.login` 的 `padding-top: 34dvh`），時間帶的中線對齊卡片上緣（讀 `.login` 實際算出的 `padding-top`），卡片壓住時間帶的下半段。手機與否以視窗寬度判斷（`matchMedia`，與 CSS 的 `@media` 相同），不看容器寬度。
+  - 卡片是一塊玻璃：半透明的 Sheet／Panel 加上背景模糊（`backdrop-filter: blur(9px) saturate(1.6)`）、由上往下變淡的 1px 光邊、跟著滑鼠的柔光（觸控與 `prefers-reduced-motion` 時不畫）。圓角 36px，支援 `corner-shape: squircle` 時 56px；欄位與按鈕是膠囊形（999px）。`prefers-reduced-transparency` 或不支援 `backdrop-filter` 時改回不透明的 Sheet／Panel；強制色彩模式拿掉背景與光影。
+  - 卡片內容：notesteme 字標、密碼欄位（右側有「顯示密碼」切換鈕，`aria-pressed`）、欄位下方的訊息列、「登入」按鈕；OIDC 啟用時多一條「或」分隔線與外框膠囊按鈕。表單有一個隱藏的帳號欄（`autocomplete="username"`，固定值），讓密碼管理器能存下並自動填入。
+  - 玻璃只用在登入頁（`.login` 底下）：全站的圓角、按鈕與輸入框不變。玻璃的填色比 mockup 厚（淺色 0.78、深色 0.84），玻璃上的次要文字與錯誤文字用加深（深色加亮）的 `--on-glass-*`：疊在背後最壞的顏色上（淺色是 Ink 的步驟帶；深色是 Paper 的步驟帶與 Cue 的播放頭）仍有 4.5:1，邊框與焦點框 3:1（`src/styles/contrast.test.ts`）。
   - 密碼欄只在有滑鼠或觸控板時（`(hover: hover) and (pointer: fine)`）自動聚焦；觸控裝置不自動聚焦，避免一進登入頁就彈出螢幕鍵盤（2026-12-01，UI 稽核後續）。
-- **錯誤**：「密碼不正確。」連續失敗 5 次後鎖定 1 分鐘，並顯示剩餘時間。
+- **錯誤**：顯示在密碼欄正下方（事先保留兩行高度：en、zh-Hans 的鎖定訊息與網路錯誤會折成兩行，出現時卡片不跳動），不再用錯誤說明框。
+  - 密碼錯誤：「密碼不正確。」；密碼欄標 `aria-invalid`、外框改成錯誤色，`aria-describedby` 連到訊息列。
+  - 連續失敗 5 次後鎖定 1 分鐘（`429 login_locked`，`retry_after_s`）：訊息「連續失敗太多次，登入暫停 N 秒。」只宣告一次（`role="alert"`）。N 是鎖定當下的秒數，之後不跟著倒數改變，所以不會重複朗讀；停用的按鈕不在 Tab 順序裡，鍵盤與螢幕閱讀器使用者要從這則訊息（與密碼欄的 `aria-describedby`）得知要等多久。剩餘秒數顯示在停用的按鈕上（「N 秒後可再試」），每秒更新但不朗讀；倒數結束後訊息消失、按鈕恢復。
+  - 只顯示後端會回的資訊：沒有「還剩幾次」。網路錯誤或 5xx 顯示一般的錯誤說明。
 - **API**：`POST /api/auth/login`、`POST /api/auth/logout`
-- **實作狀態（2026-11-25）**：背景的淡化時間帶完成（UI-1 的 `StatusBand`，固定示意資料、`aria-hidden`、不呼叫 API），見 [README 10.28](README.md#1028-pagesmd-第-714-節的缺口2026-11-25)。
+- **實作狀態（2026-11-25）**：背景的淡化時間帶完成（UI-1 的 `StatusBand`，固定示意資料、`aria-hidden`、不呼叫 API），見 [README 10.28](README.md#1028-pagesmd-第-714-節的缺口2026-11-25)。2026-12-01 換成上面的 Liquid Glass 版面與共用的 `LoginBackdrop`，登入頁改為 lazy route。
 - **修訂（2026-11-23，依 /goal 採 advisor 建議，待 owner 追認）**：登入頁接受 `?next=`（`/add`、`/share` 在沒有 session 時帶來，ENTRY-R5）與舊的 `?redirect=`，交給 `POST /api/auth/login` 的 `next` 檢查，登入後只前往回應中的 `next`（ENTRY-R6、待決問題 E11）。
 
 ## 14. Hub UI（M5）
@@ -485,7 +491,7 @@ Hub 是 `notesteme-hub` 提供的獨立網站（`web/hub`），頂端列有站�
 
 | 頁面 | 路由 | 需要 | 內容 | 規格 |
 |---|---|---|---|---|
-| 登入 | `/login?redirect=` | — | 依 google、github、linuxdo 的順序列出已啟用的登入方式（連到 `/auth/<provider>/start`）；說明不依 email 合併帳號 | HACC-R1、R2、R5 |
+| 登入 | `/login?redirect=` | — | 依 google、github、linuxdo 的順序列出已啟用的登入方式（連到 `/auth/<provider>/start`）；說明不依 email 合併帳號。外觀同 Client 的登入頁（第 13 節）：玻璃卡片壓在共用的示意時間帶上，登入方式是外框膠囊按鈕 | HACC-R1、R2、R5 |
 | 瀏覽 | `/?platform=&channel=&video=&lang=&kind=&variant=&transcribe_model=&correct_model=&translate_model=&exclude_unverified=&sort=` | `read`（站台公開時不用登入） | 篩選列、結果列表（分數、授權、上傳者、模型與「模型未經記錄」）、載入更多 | HREP-R16 |
 | 影片 | `/videos/:platform/:external_id?part=&compare=a,b` | `read`；比較要 `download` | 依種類、變體、語言分組的版本；勾選兩個字幕版本並排比較（時間帶、字幕句列表、目前時間點的逐字差異） | HREP-R17 |
 | 版本 | `/versions/:id` | `read`；下載與預覽要 `download` | 資訊（分數、授權、上傳者、可見度、SHA-256、模型）、衍生關係、下載各格式、內容預覽、投票、檢舉、下架申請的連結、版主的隱藏、來源紀錄（收合）、原始字幕的版本 ID | HREP-R6、R7、R13～R15、R17、R18 |
@@ -497,5 +503,6 @@ Hub 是 `notesteme-hub` 提供的獨立網站（`web/hub`），頂端列有站�
 | 使用者 | `/admin/users` | `admin` | 帳號、登入方式、群組（指派、移除手動的成員資格）、停用（附原因）與恢復 | HACC-R12、R17 |
 | 稽核紀錄 | `/admin/audit` | `admin` | 時間、執行者、動作、對象 | HACC-R17 |
 
+- 登入頁（2026-12-01，owner 決定）：讀取中、讀取失敗、沒有任何登入方式、「你已經以 … 登入」、不依 email 合併的說明、下架申請的連結都不變，只是放進玻璃卡片；背景與玻璃的規則同第 13 節（`web/shared` 的 `LoginBackdrop` 與 `login-glass.css`），玻璃 token 依 Hub 的配色另外驗證對比（`web/hub/src/styles/contrast.test.ts`）。時間帶畫在頂端列與頁尾之間的內容區，不延伸到頂端列後方。Hub 的 `.login` 只是內容區裡的一塊，所以不裁切（`overflow: visible`），卡片的落影不會在盒子底緣被切掉；桌面上下各留 72px（手機只有下方，上方沿用 `34dvh`），播放頭在卡片上下各露出一段後停在 `.login` 的邊緣。
 - 沒有的頁面（規格不在範圍內或沒有 API）：帳號的合併與刪除、取消隱藏、字幕全文搜尋、線上編輯與留言。
 - OAuth callback 的錯誤目前是 JSON（見 README 10.17 第 5 點，待 owner 決定）。
