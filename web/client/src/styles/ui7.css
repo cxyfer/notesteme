@@ -40,9 +40,6 @@
 .ov-now__band {
   grid-column: 1 / -1;
 }
-.ov-need__title {
-  margin: 0 0 var(--space-1);
-}
 .ov-events > li {
   display: flex;
   gap: var(--space-3);

@@ -120,8 +120,9 @@ type IngestedItem struct {
 // ItemDetail 是影音詳情。
 type ItemDetail struct {
 	Item
-	Stages  []Stage  `json:"stages"`
-	Sources []Source `json:"sources"`
+	ChannelName string   `json:"channel_name,omitempty" doc:"頻道名稱；沒有頻道或頻道還沒有名稱時省略"`
+	Stages      []Stage  `json:"stages"`
+	Sources     []Source `json:"sources"`
 	// SponsorSegments 是現行的 SponsorBlock 片段（SPB-R4）：沒有片段時是空陣列，sponsorblock 步驟沒有執行過時沒有這個欄位。
 	SponsorSegments *[]SponsorSegment `json:"sponsor_segments,omitempty" doc:"SponsorBlock 的片段，依開始時間排序；沒有片段時是空陣列，步驟沒有執行過時沒有這個欄位"`
 	// Chapters 是現行的章節（CHAP-R7）：沒有章節時是空陣列，chapters 步驟沒有產生過產出時沒有這個欄位。
@@ -680,7 +681,7 @@ func (rt *routes) getItem(ctx context.Context, in *itemInput) (*itemDetailOutput
 }
 
 func toDetail(d pipeline.Detail) ItemDetail {
-	out := ItemDetail{Item: toItem(d.Item), Stages: []Stage{}, Sources: []Source{}}
+	out := ItemDetail{Item: toItem(d.Item), ChannelName: d.ChannelName, Stages: []Stage{}, Sources: []Source{}}
 	for _, s := range d.Stages {
 		st := toStage(s, d.Attempts[s.ID])
 		if b := d.Batches[s.ID]; b != nil {

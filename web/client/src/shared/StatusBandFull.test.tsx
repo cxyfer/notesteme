@@ -1,10 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { StatusBand, tickInterval, type StatusBandStage } from "@shared";
+import { layoutTicks, StatusBand, tickInterval, type StatusBandStage } from "@shared";
 
+import { formatTimecode } from "../i18n";
 import { expectNoA11yViolations } from "../test/axe";
 
 const stages: StatusBandStage[] = [
@@ -217,5 +218,112 @@ describe("StatusBand variant=full 的選用互動（章節、拖曳選取）", (
     fireEvent.pointerDown(slider, { clientX: 250, button: 0, pointerId: 1, isPrimary: true });
     fireEvent.pointerMove(slider, { clientX: 150, pointerId: 1 });
     expect(container.querySelector(".sband__selection")).toBeNull();
+  });
+});
+
+describe("StatusBand variant=full 的時間刻度不重疊（窄螢幕、結尾附近）", () => {
+  const GAP = 8; // TICK_GAP_PX
+  // jsdom 不排版：只給刻度列與刻度標籤尺寸（仿 test/setup.ts 對 .vlist 的作法）
+  function stubLayout(trackPx: number, labelPx: number) {
+    const cw = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth")!.get!;
+    const ow = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!.get!;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains("sband__ticks") ? trackPx : (cw.call(this) as number);
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.classList.contains("sband__tick") ? labelPx : (ow.call(this) as number);
+    });
+  }
+  afterEach(() => vi.restoreAllMocks());
+
+  // 依 CSS 的對齊規則算每個標籤的 [left, right]：第一個（left 0%）靠左、結尾靠右、其餘置中
+  function spans(container: HTMLElement, trackPx: number, labelPx: number) {
+    return [...container.querySelectorAll<HTMLElement>(".sband__tick")].map((el, i) => {
+      const x = (parseFloat(el.style.left) / 100) * trackPx;
+      const left = el.classList.contains("sband__tick--end")
+        ? x - labelPx
+        : i === 0 && x === 0
+          ? x
+          : x - labelPx / 2;
+      return { text: el.textContent, left, right: left + labelPx };
+    });
+  }
+  function expectNoOverlap(s: ReturnType<typeof spans>) {
+    for (let i = 1; i < s.length; i++)
+      expect(
+        s[i]!.left - s[i - 1]!.right,
+        `${s[i - 1]!.text} 與 ${s[i]!.text}`,
+      ).toBeGreaterThanOrEqual(GAP);
+  }
+  const renderBand = (d: number) =>
+    render(
+      <StatusBand
+        variant="full"
+        stages={stages}
+        label="x"
+        durationS={d}
+        formatTime={formatTimecode}
+      />,
+    );
+
+  it("390px 手機（刻度列 286px）、37:41：沒有「35:0037:41」，0 與結尾都在", () => {
+    stubLayout(286, 30);
+    const { container } = renderBand(2261);
+    const s = spans(container, 286, 30);
+    expect(s[0]!.text).toBe("00:00");
+    expect(s.at(-1)!.text).toBe("37:41");
+    expect(s.map((x) => x.text)).not.toContain("35:00");
+    expectNoOverlap(s);
+  });
+
+  it("長片的 h:mm:ss 標籤在窄螢幕加大間距", () => {
+    stubLayout(286, 40);
+    const { container } = renderBand(7200);
+    expectNoOverlap(spans(container, 286, 40));
+  });
+
+  it("桌面寬度也省略緊貼結尾的刻度（10:05 的 10:00）", () => {
+    stubLayout(800, 30);
+    const { container } = renderBand(605);
+    const s = spans(container, 800, 30);
+    expect(s.map((x) => x.text)).not.toContain("10:00");
+    expect(s.at(-1)!.text).toBe("10:05");
+    expectNoOverlap(s);
+  });
+
+  it("桌面寬度、37:41 時刻度和以前一樣（不過度省略）", () => {
+    stubLayout(800, 30);
+    const { container } = renderBand(2261);
+    expect([...container.querySelectorAll(".sband__tick")].map((e) => e.textContent)).toEqual([
+      "00:00",
+      "05:00",
+      "10:00",
+      "15:00",
+      "20:00",
+      "25:00",
+      "30:00",
+      "35:00",
+      "37:41",
+    ]);
+  });
+
+  it("量不到寬度時（jsdom 預設）維持舊的刻度集合", () => {
+    const { container } = renderBand(2261);
+    expect(container.querySelectorAll(".sband__tick")).toHaveLength(9);
+  });
+
+  it("layoutTicks：步距、省略與退化情況", () => {
+    expect(layoutTicks(2261, 286, 30).map((k) => k.t)).toEqual([0, 600, 1200, 1800, 2261]);
+    // 第一個置中的刻度多讓半個標籤：不會只省略 05:00 而留下不均的間距
+    expect(layoutTicks(2261, 286, 25).map((k) => k.t)).toEqual([0, 600, 1200, 1800, 2261]);
+    const old = layoutTicks(2261, 0, 0);
+    expect(old).toHaveLength(9);
+    expect(old.at(-1)).toEqual({ t: 2261, edge: "end" });
+    expect(layoutTicks(100, 50, 30)).toEqual([{ t: 100, edge: "end" }]);
+    expect(layoutTicks(0, 286, 30)).toEqual([]);
   });
 });

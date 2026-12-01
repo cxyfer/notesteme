@@ -2,6 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FINE_POINTER } from "../shell/media";
 import { expectNoA11yViolations } from "../test/axe";
 import { renderRoute } from "../test/render";
 
@@ -195,5 +196,36 @@ describe("登入頁", () => {
     await screen.findByLabelText("密碼");
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("登入頁：自動聚焦密碼欄", () => {
+  function pointer(fine: boolean) {
+    vi.stubGlobal(
+      "matchMedia",
+      (q: string) =>
+        ({
+          matches: fine && q === FINE_POINTER,
+          media: q,
+          addEventListener() {},
+          removeEventListener() {},
+        }) as unknown as MediaQueryList,
+    );
+  }
+
+  it("觸控裝置（沒有精確指標）不自動聚焦密碼欄，避免彈出螢幕鍵盤", async () => {
+    fetchMock.mockImplementation(async () => json(200, {}));
+    pointer(false);
+    renderRoute("/login");
+    const input = await screen.findByLabelText("密碼");
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  it("有滑鼠或觸控板時自動聚焦密碼欄", async () => {
+    fetchMock.mockImplementation(async () => json(200, {}));
+    pointer(true);
+    renderRoute("/login");
+    const input = await screen.findByLabelText("密碼");
+    expect(document.activeElement).toBe(input);
   });
 });

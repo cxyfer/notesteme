@@ -18,6 +18,18 @@ export function readTheme(): Theme {
 export function applyTheme(theme: Theme, root: HTMLElement = document.documentElement) {
   if (theme === "system") delete root.dataset.theme;
   else root.dataset.theme = theme;
+  // theme-color（index.html）跟著手動選擇的主題；跟隨系統時還原成依 prefers-color-scheme
+  for (const m of root.ownerDocument.querySelectorAll<HTMLMetaElement>(
+    'meta[name="theme-color"][data-scheme]',
+  )) {
+    const scheme = m.dataset.scheme;
+    m.media =
+      theme === "system"
+        ? `(prefers-color-scheme: ${scheme})`
+        : scheme === theme
+          ? "all"
+          : "not all";
+  }
 }
 
 // 只在 saveTheme 時更新；localStorage 讀不到（隱私模式）時仍保留這次工作階段的選擇。

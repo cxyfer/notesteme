@@ -23,7 +23,7 @@ import { usePageTitle } from "../../shell/usePageTitle";
 import { formatUsdCents } from "../costs/money";
 import { mapActions } from "../item/actions";
 import { useItemDetail } from "../library/LibraryRow";
-import { BAND_STAGES, bandStatus, badgeStatus } from "../library/stageView";
+import { BAND_STAGES, bandStatus, badgeStatus, reasonLabel } from "../library/stageView";
 import { AlertsSection } from "./AlertsSection";
 import { browserTimeZone, fetchOverview, type Overview } from "./overviewQuery";
 import "../../styles/ui7.css";
@@ -305,27 +305,37 @@ function NeedRow({ n }: { n: NeedItem }) {
   actions.push({ label: t("overview.view"), onClick: openItem });
   if (actions[0]) actions[0].primary = true;
 
-  const reason = n.reason
-    ? t(`errorClass.${n.reason}`, {
-        defaultValue: t(`status.${n.reason}`, { defaultValue: n.reason }),
-      })
-    : t(`status.${n.status}`);
+  // 原因不重複區塊標題「需要你處理」：落在「需要你處理」（含空的或認不得的停住原因）時只寫步驟與訊息
+  const badge =
+    n.status === "blocked" ? badgeStatus({ status: "blocked", block_reason: n.reason }) : "failed";
+  // 失敗且類別是 needs_action 時寫「失敗」，不寫成「停住了」
+  const reason =
+    badge === "failed" && n.reason === "needs_action"
+      ? t("status.failed")
+      : badge === "needs_action" || n.reason === "needs_action"
+        ? undefined
+        : reasonLabel(t, n.reason, badge);
+  const message = reason
+    ? n.message
+      ? t("library.attentionMessage", { stage: stageName, reason, message: n.message })
+      : t("library.attentionNoMessage", { stage: stageName, reason })
+    : n.message
+      ? t("overview.needMessage", { stage: stageName, message: n.message })
+      : t("overview.needNoMessage", { stage: stageName });
+  // 說明框的第一行放影音標題（取代錯誤類別，區塊標題已經說明是「需要你處理」）
+  const title = (
+    <Link to="/items/$id" params={{ id: n.id }}>
+      {n.title || n.ref}
+    </Link>
+  );
   return (
     <li>
-      <p className="ov-need__title">
-        <Link to="/items/$id" params={{ id: n.id }}>
-          {n.title || n.ref}
-        </Link>
-      </p>
       <ErrorCallout
         error={null}
         live={false}
+        title={title}
         category={n.reason === "budget_blocked" ? "wait" : "needs_action"}
-        message={
-          n.message
-            ? t("library.attentionMessage", { stage: stageName, reason, message: n.message })
-            : t("library.attentionNoMessage", { stage: stageName, reason })
-        }
+        message={message}
         actions={actions}
       />
     </li>

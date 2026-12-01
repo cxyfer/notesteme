@@ -279,7 +279,9 @@
       "clearAll": "清除全部",
       "clearFilters": "清除筛选条件",
       "moreCount_other": "更多筛选（{{count}}）",
-      "hasNote": "只看有笔记的影音"
+      "hasNote": "只看有笔记的影音",
+      "toggle": "筛选",
+      "toggleCount_other": "筛选（{{count}}）"
     },
     "chips": {
       "q": "标题含「{{value}}」",
@@ -483,8 +485,8 @@
       "sourcesHint": "先用平台字幕，没有可用的平台字幕时按这个顺序改用下面的来源。取消勾选就是这次不用。",
       "sourcesNone": "处理方案没有设置平台字幕以外的来源。",
       "sourcesUnknown": "读不到全局的字幕来源设置，这次不能调整字幕来源。",
-      "moveUp": "把{{name}}往前移",
-      "moveDown": "把{{name}}往后移",
+      "moveUp": "把{{name, spacestart, spaceend}}往前移",
+      "moveDown": "把{{name, spacestart, spaceend}}往后移",
       "up": "往前",
       "down": "往后",
       "stages": "步骤",
@@ -831,7 +833,7 @@
       "found": "{{time}} 发现了 {{lang}} 的{{kind}}（{{source}}）。",
       "estimate": "改用它要从字幕步骤重新处理，预估花费 {{usd}}。",
       "noEstimate": "改用它要从字幕步骤重新处理，无法预估费用。",
-      "reprobe": "之后会再检查{{what}}：下次在 {{next}}，最晚到 {{until}}。",
+      "reprobe": "之后会再检查{{what, spacestart}}：下次在 {{next}}，最晚到 {{until}}。",
       "what": {
         "both": "字幕来源与 SponsorBlock",
         "sources": "字幕来源",
@@ -899,8 +901,8 @@
     "resumeAll": "继续处理",
     "pausedAll": "已暂停队列。",
     "resumedAll": "已继续处理。",
-    "pausedClass": "已暂停{{cls}}。",
-    "resumedClass": "{{cls}}已继续处理。",
+    "pausedClass": "已暂停{{cls, spacestart}}。",
+    "resumedClass": "{{cls, spaceend}}已继续处理。",
     "pausedBanner": "队列已暂停，新任务不会开始。",
     "lanes": "资源类别",
     "class": {
@@ -913,13 +915,13 @@
     "usage": "使用中 {{running}}，上限 {{limit}}，等待 {{waiting}}",
     "lanePaused": "已暂停",
     "pausedWithQueue": "随队列暂停",
-    "decrease": "{{cls}}的上限减 1",
-    "increase": "{{cls}}的上限加 1",
-    "limitOf": "{{cls}}的并行上限：",
+    "decrease": "{{cls, spaceend}}的上限减 1",
+    "increase": "{{cls, spaceend}}的上限加 1",
+    "limitOf": "{{cls, spaceend}}的并行上限：",
     "minus": "−",
     "plus": "+",
-    "pauseClass": "暂停{{cls}}",
-    "resumeClass": "继续{{cls}}",
+    "pauseClass": "暂停{{cls, spacestart}}",
+    "resumeClass": "继续{{cls, spacestart}}",
     "attention": "需要你处理",
     "attentionNone": "没有失败或停住的影音。",
     "attentionUnavailable": "无法获取需要处理的数量。",
@@ -2106,7 +2108,7 @@
     },
     "export": "导出 CSV",
     "chartTitle": "{{from}}～{{to}}（{{timezone}}）共 {{total}}",
-    "chartCaption": "按{{group}}的花费",
+    "chartCaption": "按{{group, spacestart, spaceend}}的花费",
     "bar": "长条",
     "amount": "金额",
     "calls": "调用次数",
@@ -2348,7 +2350,9 @@
       "dropped_other": "最近 24 小时有 {{formatted}} 则通知没有送出",
       "droppedLine": "{{notifier}} 的「{{event}}」通知没有送出。",
       "notifySettings": "查看通知设置"
-    }
+    },
+    "needMessage": "{{stage}}：{{message}}",
+    "needNoMessage": "{{stage}}停住了，打开音视频查看记录。"
   },
   "trash": {
     "title": "回收站",

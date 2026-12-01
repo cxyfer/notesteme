@@ -308,3 +308,33 @@ describe("筆記的逐行差異", () => {
     expect(diffLines("a\nb", "a\nb")).toEqual([]);
   });
 });
+
+describe("影音詳情：頻道顯示名稱並連到依頻道篩選的媒體庫", () => {
+  it("有頻道名稱時顯示名稱，連到 /library?channel=…，title 是頻道 ID；axe 無違規", async () => {
+    const { container } = open("/items/item-1", {
+      "GET /api/items/{id}": () => ({ ...detail(item(1)), channel_name: "頻道甲" }),
+    });
+    const link = await screen.findByRole("link", { name: "只看頻道 頻道甲" });
+    expect(link.textContent).toBe("頻道甲");
+    expect(link.getAttribute("title")).toBe("UCchan");
+    expect(link.getAttribute("href")).toBe("/library?channel=UCchan");
+    // 頻道 ID 不再以純文字出現
+    expect(screen.queryByText("UCchan")).toBeNull();
+    await expectNoA11yViolations(container);
+  });
+
+  it("頻道還沒有名稱時退回頻道 ID，沒有 title", async () => {
+    open("/items/item-1", { "GET /api/items/{id}": () => detail(item(1)) });
+    const link = await screen.findByRole("link", { name: "只看頻道 UCchan" });
+    expect(link.textContent).toBe("UCchan");
+    expect(link.hasAttribute("title")).toBe(false);
+  });
+
+  it("沒有頻道時不顯示頻道欄", async () => {
+    open("/items/item-1", {
+      "GET /api/items/{id}": () => detail(item(1, { channel_id: undefined })),
+    });
+    await screen.findByRole("heading", { name: "影片 1" });
+    expect(screen.queryByText("頻道", { selector: "dt" })).toBeNull();
+  });
+});

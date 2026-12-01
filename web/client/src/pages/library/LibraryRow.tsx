@@ -29,6 +29,7 @@ import {
   calloutCategory,
   headline,
   needsAttention,
+  reasonLabel,
   type ApiItem,
   type ApiItemDetail,
 } from "./stageView";
@@ -118,9 +119,12 @@ function LibraryRowInner({
   // metadata 完成後標題與長度才會出現：detail 比列表新
   const it: ApiItem = d ?? item;
   const title = it.title || t("library.untitled");
-  // 頻道名稱只在列表 API 有（ListedItem.channel_name）；詳情沒有，所以從列表的 item 取，沒有時退回頻道 ID
+  // 頻道名稱：詳情（較新）優先，其次是列表的 ListedItem.channel_name（頻道相同時），都沒有時退回頻道 ID
   const channelName =
-    (item.channel_id === it.channel_id ? item.channel_name : undefined) || it.channel_id || "";
+    d?.channel_name ||
+    (item.channel_id === it.channel_id ? item.channel_name : undefined) ||
+    it.channel_id ||
+    "";
   const stageName = (s: string) => t(`stage.${s}`, { defaultValue: s });
 
   const byStage = new Map((d?.stages ?? []).map((s) => [s.stage, s]));
@@ -299,9 +303,7 @@ function AttentionCallout({
     onClick: () => void navigate({ to: "/items/$id", params: { id: itemId } }),
   });
 
-  const reason = errorClass
-    ? t(`errorClass.${errorClass}`, { defaultValue: errorClass })
-    : t(`status.${badgeStatus(run)}`);
+  const reason = reasonLabel(t, errorClass, badgeStatus(run));
   const message = run.message
     ? t("library.attentionMessage", { stage: stageName, reason, message: run.message })
     : t("library.attentionNoMessage", { stage: stageName, reason });

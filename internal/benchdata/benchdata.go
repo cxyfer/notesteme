@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cxyfer/notesteme/internal/clock"
+	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/search"
 	"github.com/cxyfer/notesteme/internal/store"
@@ -272,7 +273,8 @@ func writeItem(ctx context.Context, r *store.Repo, dir, snap string, s *itemSpec
 		state := store.StageState{Status: store.StatusSkipped}
 		switch {
 		case stage == pipeline.StageSegment && s.failSeg:
-			state = store.StageState{Status: store.StatusFailed, ErrorClass: "transient", Message: "benchdata: 模擬失敗"}
+			// 與正式流程重試用盡後寫入的狀態相同（pipeline 的 engine），畫面上看到的是真實的類別與文案
+			state = store.StageState{Status: store.StatusFailed, ErrorClass: string(errclass.ClassRetryable), Message: "重試多次仍然失敗。"}
 		case slices.Contains(doneStages, stage), stage == pipeline.StageTranslate && s.translated != nil:
 			state = store.StageState{Status: store.StatusDone}
 		}

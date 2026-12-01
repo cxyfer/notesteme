@@ -213,6 +213,8 @@ function ItemView({
   const navigate = useNavigate();
   const id = d.id;
   const title = d.title || t("library.untitled");
+  // 頻道名稱（詳情 API 的 channel_name）；頻道還沒有名稱時退回頻道 ID
+  const channelName = d.channel_name || d.channel_id || "";
   const stages = useMemo(() => orderedStages(d.stages ?? []), [d.stages]);
   const runs = useRuns(id);
   const outputs = useOutputs(id);
@@ -567,7 +569,17 @@ function ItemView({
         {d.channel_id && (
           <div>
             <dt>{t("item.meta.channel")}</dt>
-            <dd>{d.channel_id}</dd>
+            <dd>
+              {/* 連到依頻道篩選的媒體庫（同媒體庫列的點頻道）；可及名稱包含可見的頻道名稱 */}
+              <Link
+                to="/library"
+                search={{ channel: d.channel_id }}
+                aria-label={t("library.filterChannel", { channel: channelName })}
+                title={channelName !== d.channel_id ? d.channel_id : undefined}
+              >
+                {channelName}
+              </Link>
+            </dd>
           </div>
         )}
         <div>

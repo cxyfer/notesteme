@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -160,5 +162,17 @@ describe("搜尋頁", () => {
       .click(await screen.findByRole("link", { name: "在字幕內容中搜尋「log」" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/search"));
     expect(router.state.location.search).toEqual({ q: "log" });
+  });
+});
+
+describe("搜尋表單的版面（ui5.css）", () => {
+  // jsdom 不排版：讀規則斷言。按鈕與輸入框都用 1lh 算，不再估計成 font-14 × 1.5（實際行高是 1.6／1.4）
+  const css = readFileSync("src/styles/ui5.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  it("按鈕的上緣與高度和輸入框對齊", () => {
+    expect(css).not.toContain("var(--font-14) * 1.5");
+    expect(css).toMatch(/\.search-form > \.button\s*\{[^}]*margin-top:\s*calc\(1lh/);
+    expect(css).toMatch(
+      /\.search-form > \.field > \.field__input,\s*\.search-form > \.button\s*\{[^}]*block-size:\s*calc\(1lh/,
+    );
   });
 });

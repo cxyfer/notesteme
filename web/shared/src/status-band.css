@@ -162,7 +162,8 @@
   transform: translateX(-50%);
   white-space: nowrap;
 }
-.sband__tick:first-child {
+/* 刻度的對齊：0 靠左、結尾靠右、其餘置中；用明確的修飾類別，不用 :first-child（只剩結尾時會被它蓋掉） */
+.sband__tick--start {
   transform: none;
 }
 .sband__tick--end {

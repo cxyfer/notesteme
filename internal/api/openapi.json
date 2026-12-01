@@ -3237,6 +3237,10 @@
           "channel_id": {
             "type": "string"
           },
+          "channel_name": {
+            "description": "頻道名稱；沒有頻道或頻道還沒有名稱時省略",
+            "type": "string"
+          },
           "chapters": {
             "description": "章節，依開始時間排序；沒有章節時是空陣列，chapters 步驟沒有產生過產出時沒有這個欄位",
             "items": {

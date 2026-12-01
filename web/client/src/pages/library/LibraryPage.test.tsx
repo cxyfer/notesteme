@@ -1,6 +1,8 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { queryKeys } from "../../api/queryKeys";
 import { invalidationTable } from "../../events/invalidation";
@@ -9,6 +11,7 @@ import { expectNoA11yViolations } from "../../test/axe";
 import { detail, item, stage } from "../../test/fixtures";
 import { apiError, mockApi, type MockRequest } from "../../test/mockApi";
 import { renderRoute, signIn } from "../../test/render";
+import { NARROW } from "../../shell/media";
 
 type Item = ReturnType<typeof item>;
 
@@ -333,6 +336,24 @@ describe("媒體庫：分組（LIB-R4）", () => {
     );
   });
 
+  it("列上的頻道名稱以詳情（較新）優先，列表的名稱其次", async () => {
+    mockApi({
+      "GET /api/items": () => ({
+        items: [item(1, { channel_id: "UCa", channel_name: "舊名" })],
+        total: 1,
+      }),
+      "GET /api/items/{id}": () => ({
+        ...detail(item(1, { channel_id: "UCa" }), [stage("metadata", "done")]),
+        channel_name: "新名",
+      }),
+      "GET /api/profiles": () => ({ profiles: [] }),
+      "GET /api/views": () => ({ views: [] }),
+    });
+    await openLibrary();
+    expect(await screen.findByRole("button", { name: "只看頻道 新名" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "只看頻道 舊名" })).toBeNull();
+  });
+
   it("跨頁的組在讀完之後顯示確定的數量；點頻道名稱用頻道 ID 篩選", async () => {
     const api = libraryApi(
       [
@@ -470,6 +491,21 @@ describe("媒體庫：需要處理的列與鍵盤", () => {
     expect(await screen.findByText("已排入重新處理，從校正開始")).toBeTruthy();
   });
 
+  it("認不得的錯誤類別代碼不顯示原文，改用狀態文字", async () => {
+    libraryApi(items(1), {
+      stages: () => [
+        stage("transcript", "done"),
+        stage("correct", "failed", { error_class: "transient", message: "重試多次仍然失敗。" }),
+      ],
+    });
+    await openLibrary();
+    const row = within(await screen.findByRole("list", { name: "影音列表" })).getAllByRole(
+      "listitem",
+    )[0]!;
+    expect(await within(row).findByText("校正：失敗。重試多次仍然失敗。")).toBeTruthy();
+    expect(row.textContent).not.toContain("transient");
+  });
+
   it("需要你處理（blocked）依原因顯示，並提供前往設定", async () => {
     libraryApi(items(1), {
       stages: () => [
@@ -519,5 +555,51 @@ describe("媒體庫：需要處理的列與鍵盤", () => {
     await screen.findByText("校正：失敗");
     await userEvent.click(screen.getByRole("button", { name: "更多篩選" }));
     await expectNoA11yViolations(document.body);
+  });
+});
+
+describe("媒體庫：窄螢幕的篩選按鈕（design-language §8.1）", () => {
+  /** jsdom 沒有 matchMedia：只讓 767px 以下的查詢成立 */
+  function narrow() {
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) =>
+        ({
+          matches: query === NARROW,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("767px 以下：篩選條件收成一個按鈕，計數不含標題搜尋，已套用的條件仍可見", async () => {
+    narrow();
+    libraryApi(items(3));
+    const { container } = await openLibrary("/library?platform=youtube&lang=en&q=abc");
+    const toggle = await screen.findByRole("button", { name: "篩選（2）" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("combobox", { name: "平台" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^更多篩選/ })).toBeNull();
+    // 已套用的條件仍在
+    expect(screen.getByText("平台是 YouTube")).toBeTruthy();
+    await userEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("combobox", { name: "平台" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "更多篩選（1）" })).toBeTruthy();
+    await expectNoA11yViolations(container);
+  });
+
+  it("寬螢幕不渲染篩選按鈕，篩選列直接可見", async () => {
+    libraryApi(items(3));
+    await openLibrary("/library");
+    expect(screen.queryByRole("button", { name: /^篩選/ })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "平台" })).toBeTruthy();
+  });
+
+  it("library.css：收合的篩選列真的會隱藏（.filters__row 的 display:flex 會蓋掉 UA 的 [hidden]）", () => {
+    const css = readFileSync("src/styles/library.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.filters__row\[hidden\]\s*\{[^}]*display:\s*none/);
   });
 });

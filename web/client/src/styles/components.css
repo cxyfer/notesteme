@@ -133,6 +133,8 @@
   translate: -50% -50%;
   width: min(480px, calc(100vw - 32px));
   max-height: calc(100vh - 64px);
+  /* 對話框貼合目前可見的高度（手機網址列展開時底部不被遮住） */
+  max-height: calc(100dvh - 64px);
   overflow: auto;
 }
 .drawer {

@@ -8,14 +8,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cxyfer/notesteme/internal/benchdata"
+	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 )
+
+var knownClasses = []errclass.Class{errclass.ClassRetryable, errclass.ClassWait, errclass.ClassNeedsAction,
+	errclass.ClassBudgetBlocked, errclass.ClassPermanent}
 
 func TestGenerateWritesUsableDataDir(t *testing.T) {
 	ctx := context.Background()
@@ -51,6 +56,24 @@ func TestGenerateWritesUsableDataDir(t *testing.T) {
 		}
 		if len(cur) != want {
 			t.Errorf("影音 %d 的現行字幕 = %d 份，預期 %d", i, len(cur), want)
+		}
+		// 失敗的步驟用正式的錯誤類別（不是不存在的代碼，否則畫面會顯示原始字串）。
+		runs, err := st.Read().StageRunsByItem(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failed := 0
+		for _, run := range runs {
+			if run.Status != store.StatusFailed {
+				continue
+			}
+			failed++
+			if !slices.Contains(knownClasses, errclass.Class(run.ErrorClass)) {
+				t.Errorf("影音 %d 的 %s 失敗類別 = %q，不是 errclass 的類別", i, run.Stage, run.ErrorClass)
+			}
+		}
+		if (i == 5) != (failed == 1) {
+			t.Errorf("影音 %d 的失敗步驟 = %d", i, failed)
 		}
 		for _, a := range cur {
 			b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(a.Path)))
