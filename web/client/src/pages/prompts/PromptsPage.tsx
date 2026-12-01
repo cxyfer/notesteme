@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
 import { Button, EmptyState, ErrorCallout, Spinner } from "../../components";
-import { formatDateTime } from "../../i18n";
+import { formatDateTime, hasTime } from "../../i18n";
 import { usePageTitle } from "../../shell/usePageTitle";
 import { promptUsers } from "../profiles/profileModel";
 import { NewPromptDialog } from "./NewPromptDialog";
@@ -115,9 +115,11 @@ function PromptRow({
           </>
         )}
       </p>
-      <p className="tune-row__meta secondary">
-        {t("prompts.updatedAt", { at: formatDateTime(prompt.updated_at) })}
-      </p>
+      {hasTime(prompt.updated_at) && (
+        <p className="tune-row__meta secondary">
+          {t("prompts.updatedAt", { at: formatDateTime(prompt.updated_at) })}
+        </p>
+      )}
     </li>
   );
 }

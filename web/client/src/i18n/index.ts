@@ -129,6 +129,13 @@ export function formatNumber(n: number, lang: Language = currentLanguage()) {
   return numberFormat(lang).format(n);
 }
 
+/** 後端用 Unix epoch（或空值）表示「沒有時間」，例如內建的 prompt 與處理方案 */
+export function hasTime(d: Date | string | null | undefined): boolean {
+  if (!d) return false;
+  const ms = typeof d === "string" ? Date.parse(d) : d.getTime();
+  return Number.isFinite(ms) && ms > 0;
+}
+
 export function formatDateTime(d: Date | string, lang: Language = currentLanguage()) {
   return dateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(
     typeof d === "string" ? new Date(d) : d,

@@ -321,6 +321,17 @@ describe("影音詳情：字幕句列表", () => {
     expect(screen.getByTitle("依停頓推算")).toBeTruthy();
   });
 
+  it("來源時間的句子沒有記號也保留第二欄，文字落在第三欄（不會被擠成一字一行）", async () => {
+    itemApi();
+    const { container } = await openItem("/items/item-1?mode=source");
+    await screen.findByText("比如说daily stand-up");
+    for (const row of container.querySelectorAll(".cue")) {
+      // 時間、timing 記號（或空的佔位）、文字：三個子元素對應三欄 grid
+      expect(row.children).toHaveLength(3);
+      expect(row.children[1]!.classList.contains("cue__timing")).toBe(true);
+    }
+  });
+
   it("差異模式逐字標出 LLM 改了什麼（合併的句子也對得上）", async () => {
     itemApi();
     const { container } = await openItem("/items/item-1?mode=diff");
