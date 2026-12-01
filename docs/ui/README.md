@@ -1088,7 +1088,7 @@ owner 於 2026-12-01 選定 Liquid Glass 方向，並核准登入頁的 mockup�
   - 資料固定，用固定種子的亂數，不呼叫 API。
   - 純裝飾：`aria-hidden`、不能聚焦、不接收指標事件。
   - viewBox 等於 ResizeObserver 量到的像素大小，所以文字與三角形不會被拉伸。
-  - Client 與 Hub 都以檔案路徑 lazy 載入。
+  - Client 與 Hub 都以檔案路徑 lazy 載入。這個 chunk 讀取失敗時不畫背景，登入頁照常顯示（原本整頁換成路由的「Something went wrong!」）；登入頁本身的 chunk 與其他 lazy route 的處理不變。
 - **其他共用檔案**：
   - `login-glass.css`：版面、玻璃、欄位、膠囊按鈕、各種退路。
   - `loginGlow.ts`：柔光的座標直接寫進 CSS 變數，不經過 React state。
@@ -1104,6 +1104,7 @@ owner 於 2026-12-01 選定 Liquid Glass 方向，並核准登入頁的 mockup�
   - **焦點框**：欄位的焦點框改用 outline 畫（mockup 是 box-shadow），強制色彩模式下也看得到。
   - **停用的主要按鈕**（鎖定倒數、送出中）：mockup 是半透明的 Ink 底加 Sheet 字。這裡改成玻璃欄位的底色、`--glass-edge` 邊框、`--on-glass-secondary` 字，倒數秒數的對比 ≥ 4.5:1；不用全站 `.button:disabled` 的半透明。
   - **「顯示密碼」按下後焦點留在切換鈕上**：mockup 會把焦點移回密碼欄。留在切換鈕上，螢幕閱讀器才會讀出 `aria-pressed` 的新狀態。
+  - **訊息列用 `role="alert"`**：mockup 是 `aria-live="polite"`。送出後的錯誤立即朗讀；每次失敗重新掛載，同樣的訊息再出現時也會再讀一次。
 - **對比**：`src/styles/contrast.test.ts` 從 CSS 讀出實際的值計算，算法在 `web/shared/src/glassContrast.ts`。下表是最低值。
 
 | 組合（門檻） | Client 淺色 | Client 深色 | Hub 淺色 | Hub 深色 |
@@ -1130,11 +1131,18 @@ owner 於 2026-12-01 選定 Liquid Glass 方向，並核准登入頁的 mockup�
   - 手機與否以視窗寬度判斷（`matchMedia('(max-width: 520px)')`，與 CSS 的 `@media` 相同）：Hub 的 `.main` 有左右留白、桌面有傳統捲軸時，容器寬度比視窗窄，不再出現「背景用手機配置、卡片用桌面配置」。
   - 手機配置的時間帶中線讀 `.login` 實際算出的 `padding-top`（`34dvh`），所以 Client 與 Hub 的卡片上緣都對齊時間帶中線；視窗 `resize`（含網址列伸縮改變 dvh）時重新量。
 - **訊息列**：事先保留兩行高度（48px）。en、zh-Hans 的鎖定訊息與網路錯誤會折成兩行，只保留一行時卡片會在訊息出現時長高。代價是欄位與按鈕之間比 mockup 多 24px 的空白。
-- **鎖定訊息帶秒數**：「連續失敗太多次，登入暫停 N 秒。」N 是鎖定當下的 `retry_after_s`，之後不變，所以 `role="alert"` 只朗讀一次。停用的按鈕不在 Tab 順序裡，只把秒數放在按鈕上時，鍵盤與螢幕閱讀器使用者聽不到要等多久。
+  - 320px 時卡片仍會跳動：en 的網路錯誤、伺服器回的「尚未設定登入密碼」（zh 與 en 都是）會折成三行，卡片長高 24px（Chromium 與 Firefox 實測；360px 以上都在兩行內）。保留高度維持 48px，不為最窄的寬度讓所有寬度多 24px 空白。
+- **鎖定訊息帶秒數**：「連續失敗太多次，登入暫停 N 秒。」N 是鎖定當下的 `retry_after_s`，之後不變，所以 `role="alert"` 只朗讀一次。停用的按鈕不在 Tab 順序裡，只把秒數放在按鈕上時，鍵盤與螢幕閱讀器使用者聽不到要等多久。英文分單複數（`login.lockedNotice_one`／`_other`）：1 秒是「1 second」。
+- **窄螢幕**（2026-12-01 修正）：`.login` 是沒有 `grid-template-columns` 的 grid，欄寬取內容的 min-content（密碼欄的固有寬度），OIDC 按鈕又不折行（`white-space: nowrap`）。卡片因此比視窗寬，右側被 `overflow: hidden` 切掉：Chromium 在 320～360px 且啟用 OIDC 時、Firefox 在 320～340px（沒有 OIDC 也會），主機名稱長的時候 390px 也會。
+  - 修正（`login-glass.css`，只在 `.login` 底下）：`grid-template-columns: minmax(0, 1fr)`；外框按鈕折行，沒有斷點的主機名稱也斷開（`overflow-wrap: anywhere`）。主機名稱不用省略號截斷：使用者要看得到自己要登入哪裡。
+  - 驗證：Chromium 與 Firefox，320／360／375／390px × zh-Hant／zh-Hans／en × 沒有 OIDC、accounts.google.com、login.microsoftonline.com、sso.auth.mycompany-internal.example.com。卡片都在視窗內、左右留白相同，「顯示密碼」完整，沒有水平捲軸，按鈕文字都在按鈕內。單行的按鈕仍是 48px；1280px 的卡片仍是 392px。Hub 的登入頁沒有這個問題，修正前後的截圖逐像素相同。
+  - e2e：`web/client/e2e/layout.spec.ts` 的 320px（以 `page.route` 模擬 `/api/auth/methods` 啟用 OIDC，主機 login.microsoftonline.com），本機 Chromium 與 Firefox 通過。
 
-**待 owner 追認（mockup 有，但這次沒有明確要求的行為變更）**
+**owner 委託 advisor 驗證（2026-12-01）：mockup 有，但這次沒有明確要求的行為變更**
 
-1. **錯誤改成欄位下方的訊息列**：不再用錯誤說明框（`ErrorCallout`）。訊息列事先保留兩行高度，出現時卡片不跳動。
+以下五項與 design-language.md §5.6 由 owner 委託 advisor 驗證，實質上都通過。這是 advisor 的驗證結果，不代表 owner 已經同意。
+
+1. **錯誤改成欄位下方的訊息列**：不再用錯誤說明框（`ErrorCallout`）。訊息列事先保留兩行高度；320px 時少數訊息折成三行，卡片長高 24px（見上面的「訊息列」）。
    - 密碼錯誤時，密碼欄標 `aria-invalid`，以 `aria-describedby` 連到訊息列。
    - 網路錯誤與 5xx 也顯示在這裡，內容是一般的錯誤說明。
 2. **「顯示密碼」切換鈕**：只在登入頁，在本地實作，`TextField` 的預設不變。名稱固定，狀態用 `aria-pressed` 表示。
@@ -1143,9 +1151,11 @@ owner 於 2026-12-01 選定 Liquid Glass 方向，並核准登入頁的 mockup�
    - 訊息改成「連續失敗太多次，登入暫停 N 秒。」（`login.lockedNotice`）：N 是鎖定當下的秒數、之後不變，只宣告一次，不每秒朗讀。
    - 原本的 `login.locked`（「請在 N 秒後再試」，跟著倒數更新）仍給設定頁的修改密碼用。
 5. **登入頁改成 lazy route**：為了守住初始 JS 的預算。第一次打開登入頁會多讀一個小 chunk。
+   - chunk 讀取失敗時的處理與其他 lazy route 相同：自動重新載入一次，仍失敗就顯示路由預設的英文錯誤畫面。
 
-**沒有驗證的部分**
+**驗證結果（owner 委託 advisor，2026-12-01）**
 
-- 瀏覽器 e2e（Playwright 的 a11y、motion、layout）這次沒有跑。
-- 本機用 Chromium 看過 1280／390px 的淺色與深色。
-- Firefox、WebKit 與 Safari 的 `corner-shape`、`backdrop-filter` 都還沒有實測。
+- 通過：訊息列、「顯示密碼」切換鈕、隱藏的帳號欄、按鈕上的倒數、lazy 的登入頁、design-language.md §5.6。
+- Chromium 模擬，Client 與 Hub 都通過：強制色彩、觸控、`prefers-reduced-transparency`、`prefers-reduced-motion`。
+- 瀏覽器 e2e：`layout.spec.ts` 的 320px 登入頁在本機 Chromium、Firefox 通過（見上面的「窄螢幕」）。
+- 還沒有測：真正的 Safari（含 `corner-shape`、`backdrop-filter`）、真正的 Windows 高對比、螢幕閱讀器、密碼管理器的儲存與自動填入。
