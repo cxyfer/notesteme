@@ -1158,4 +1158,4 @@ owner 於 2026-12-01 選定 Liquid Glass 方向，並核准登入頁的 mockup�
 - 通過：訊息列、「顯示密碼」切換鈕、隱藏的帳號欄、按鈕上的倒數、lazy 的登入頁、design-language.md §5.6。
 - Chromium 模擬，Client 與 Hub 都通過：強制色彩、觸控、`prefers-reduced-transparency`、`prefers-reduced-motion`。
 - 瀏覽器 e2e：`layout.spec.ts` 的 320px 登入頁在本機 Chromium、Firefox 通過（見上面的「窄螢幕」）。
-- 還沒有測：真正的 Safari（含 `corner-shape`、`backdrop-filter`）、真正的 Windows 高對比、螢幕閱讀器、密碼管理器的儲存與自動填入。
+- 還沒有測：Firefox、WebKit 與 Safari 的 `corner-shape`、`backdrop-filter` 呈現（本機 Firefox 截圖中玻璃後面的時間帶沒有模糊，原因未確認）、真正的 Windows 高對比、螢幕閱讀器、密碼管理器的儲存與自動填入。

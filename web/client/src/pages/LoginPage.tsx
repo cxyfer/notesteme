@@ -182,7 +182,7 @@ export function LoginPage() {
               <Icon icon={reveal ? EyeSlash : Eye} />
             </button>
           </div>
-          {/* 事先保留兩行高度：訊息出現時卡片不跳動 */}
+          {/* 事先保留兩行高度；320px 時較長的訊息折成三行，卡片會長高（pages.md §13） */}
           <div className="login__message" id={messageId}>
             {message && (
               <p key={attempt} role="alert" data-kind={locked ? "wait" : undefined}>

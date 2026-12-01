@@ -255,7 +255,7 @@
   outline-offset: -2px;
 }
 
-/* 錯誤：欄位下方，事先保留兩行高度（en、zh-Hans 的鎖定訊息與網路錯誤會折成兩行），出現時卡片不跳動 */
+/* 錯誤：欄位下方，事先保留兩行高度（en、zh-Hans 的鎖定訊息與網路錯誤會折成兩行）；320px 時較長的訊息折成三行，卡片會長高 */
 .login__message {
   min-height: 48px;
   margin: 6px 0 10px 20px;
