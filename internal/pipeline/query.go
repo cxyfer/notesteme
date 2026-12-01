@@ -26,9 +26,11 @@ func (p *Pipeline) Items(ctx context.Context) ([]store.Item, error) {
 
 // Detail 是影音的詳情：各步驟的狀態，以及最近一次 Probe 各來源的結果（SRC-R17）。
 type Detail struct {
-	Item    store.Item
-	Stages  []store.StageRun
-	Sources []store.Probe
+	Item store.Item
+	// ChannelName 是頻道名稱（同列表的 ItemPage.ChannelNames）；沒有頻道或頻道還沒有名稱時是空字串。
+	ChannelName string
+	Stages      []store.StageRun
+	Sources     []store.Probe
 	// Attempts 是各步驟（以 stage run ID 為 key）最近一個任務已經嘗試的次數；還沒有任務的步驟不在其中。
 	Attempts map[string]int
 	// SponsorSegments 是現行的 SponsorBlock 片段（SPB-R4）；步驟沒有執行過（沒有產出）時是 nil，沒有片段時是空切片。
@@ -124,6 +126,12 @@ func (p *Pipeline) Item(ctx context.Context, id string) (Detail, error) {
 		return Detail{}, err
 	}
 	d := Detail{Item: it, Stages: stages, Sources: probes, Attempts: attempts, Batches: batches, Running: running}
+	// 頻道名稱：和列表同一套規則（沒有名稱的頻道視為沒有）
+	names, err := channelNames(ctx, r, []store.Item{it})
+	if err != nil {
+		return Detail{}, err
+	}
+	d.ChannelName = names[it.ChannelID]
 	if d.Reprobe, d.BetterSource, err = reprobeDetail(ctx, r, id); err != nil {
 		return Detail{}, err
 	}

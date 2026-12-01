@@ -5,6 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!-- 主題在 JS 載入前跟隨系統（CSS 的 color-scheme）；CSP 不允許 inline script，不在這裡防閃爍。 -->
     <meta name="color-scheme" content="light dark" />
+    <!-- 瀏覽器介面（網址列、PWA 標題列）的顏色＝頁面背景 --surface-app（tokens.css 的 Opal／Booth）。
+         data-scheme 給 theme.ts：手動選擇主題時改寫 media。manifest 的 theme_color 是 Ink（icon 的底色），刻意不同。 -->
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      data-scheme="light"
+      content="#ecefee"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      data-scheme="dark"
+      content="#131a24"
+    />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <!-- PWA（ENTRY-R3）：manifest 與 service worker 由 Go 的頁面路由提供 -->
     <link rel="manifest" href="/manifest.webmanifest" />

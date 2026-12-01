@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Button, ErrorCallout, StatusBadge, useToast, type ErrorAction } from "../../components";
 import { formatDateTime } from "../../i18n";
 import { STAGES } from "../library/filters";
-import { badgeStatus, calloutCategory, type ApiStage } from "../library/stageView";
+import { badgeStatus, calloutCategory, reasonLabel, type ApiStage } from "../library/stageView";
 import { mapActions, type ActionKind } from "./actions";
 import { stageConfig, type ApiRun } from "./data";
 
@@ -101,9 +101,7 @@ function StageRow({
     actions.push({ label: t("item.stages.showRuns"), onClick: handlers.onShowRuns });
   }
 
-  const reason = stage.error_class
-    ? t(`errorClass.${stage.error_class}`, { defaultValue: stage.error_class })
-    : t(`status.${status}`);
+  const reason = reasonLabel(t, stage.error_class, status);
 
   return (
     <li className="stage" data-stage={stage.stage} data-status={stage.status}>

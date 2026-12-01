@@ -15,7 +15,14 @@
   flex: 0 1 10rem;
 }
 .search-form > .button {
-  margin-top: calc(var(--font-14) * 1.5 + var(--space-1));
+  /* 與輸入框對齊：上方讓出一行標籤加 .field 的 gap。按鈕是 font: inherit，1lh 等於 .field__label 的行高（中文 1.6、英文 1.4） */
+  margin-top: calc(1lh + var(--space-1));
+}
+/* 輸入框與按鈕同高：一行文字加 .field__input 上下各 6px 的 padding 與 1px 的框線（= 1lh + 12px + 2px，2px 是框線，沒有 token）。
+   兩邊都寫明高度：Firefox 的 input 行高可能大於 1lh，只給按鈕補 padding 時英文會差約 2.4px。 */
+.search-form > .field > .field__input,
+.search-form > .button {
+  block-size: calc(1lh + var(--space-3) + 2px);
 }
 .search-results {
   display: flex;

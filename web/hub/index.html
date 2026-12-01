@@ -5,6 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!-- 主題在 JS 載入前跟隨系統；CSP 不允許 inline script。 -->
     <meta name="color-scheme" content="light dark" />
+    <!-- 瀏覽器介面（網址列）的顏色＝頁面背景 --surface-app（Hub 的 tokens.css 的 Opal／Booth，和 Client 不同）。
+         data-scheme 給 theme.ts：手動選擇主題時改寫 media。 -->
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      data-scheme="light"
+      content="#f1ede3"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      data-scheme="dark"
+      content="#141b18"
+    />
     <meta name="referrer" content="same-origin" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Notesteme Hub</title>

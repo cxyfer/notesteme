@@ -41,6 +41,8 @@
   --state-ok-text: light-dark(var(--color-signal), var(--color-signal-lit));
   --rule: light-dark(rgb(95 104 116 / 0.24), rgb(151 161 173 / 0.22));
   --density-fill: light-dark(rgb(31 42 58 / 0.14), rgb(227 232 238 / 0.12));
+  /* 佇列名額的空位（半高的段）：非文字元件，在 Sheet／Panel 上至少 3:1（contrast.test.ts） */
+  --slot-idle: light-dark(rgb(31 42 58 / 0.52), rgb(227 232 238 / 0.45));
   --density-line: light-dark(rgb(31 42 58 / 0.55), rgb(227 232 238 / 0.55));
   --chapter: light-dark(rgb(31 42 58 / 0.4), rgb(227 232 238 / 0.38));
   --shadow-float: light-dark(0 8px 24px rgb(31 42 58 / 0.16), 0 8px 24px rgb(0 0 0 / 0.4));

@@ -14,6 +14,7 @@
 // 在底軌上拖曳選取範圍（onSelectRange、selection）；底軌裝飾圖層的文字版本（describedBy）；畫面圖層（marks）。
 
 import {
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -242,7 +243,7 @@ function CompactBands({
   );
 }
 
-/** 刻度間距：讓整條大約有 4～10 個刻度 */
+/** 刻度間距：大約 4～10 個刻度；量得到寬度時再依 TICK_GAP_PX 放寬（layoutTicks） */
 const TICK_STEPS = [
   5, 10, 15, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200,
 ];
@@ -250,6 +251,103 @@ const TICK_STEPS = [
 export function tickInterval(d: number): number {
   for (const step of TICK_STEPS) if (d / step <= 10) return step;
   return TICK_STEPS[TICK_STEPS.length - 1]!;
+}
+
+/** 刻度標籤之間至少留這麼多 px（= tokens 的 --space-2；token 改了要同步） */
+export const TICK_GAP_PX = 8;
+/** 窄螢幕的長片需要更大的間距：接在 TICK_STEPS 之後 */
+const WIDE_STEPS = [10800, 14400, 21600, 43200];
+
+/** 一個時間刻度：start 靠左（0）、end 靠右（總長）、mid 置中 */
+export interface BandTick {
+  t: number;
+  edge: "start" | "mid" | "end";
+}
+
+/**
+ * 刻度的時間與對齊方式。widthPx 是刻度列寬，labelPx 是最寬標籤的寬（用結尾標籤：時間值最大、tabular-nums，
+ * 前提是 formatTime 的字數隨時間值不減）。
+ * 量不到（任一為 0，例如第一次排版前、jsdom）時回傳舊的刻度集合：tickInterval 的步距加結尾。
+ * 量得到時：
+ *  1) 步距取「d/step <= 10」且「step 換成 px >= 1.5 × labelPx + gapPx」的最小值
+ *     （0 的標籤靠左，第一個置中的刻度要多讓半個標籤，才不會一開頭就被省略、間距不均）；
+ *  2) 0 與結尾一律保留；中間刻度（置中）碰到 0 或結尾的標籤（各留 gapPx）就省略；
+ *  3) 連 0 與結尾都放不下時只留結尾（總長比 0 有用）。
+ */
+export function layoutTicks(
+  d: number,
+  widthPx: number,
+  labelPx: number,
+  gapPx = TICK_GAP_PX,
+): BandTick[] {
+  if (!(d > 0) || !Number.isFinite(d)) return [];
+  const measured = widthPx > 0 && labelPx > 0;
+  let step = tickInterval(d);
+  if (measured) {
+    const minStep = ((labelPx * 1.5 + gapPx) / widthPx) * d;
+    step =
+      [...TICK_STEPS, ...WIDE_STEPS].find((s) => d / s <= 10 && s >= minStep) ??
+      d;
+  }
+  const out: BandTick[] = [];
+  for (let t = 0; t < d; t += step)
+    out.push({ t, edge: t === 0 ? "start" : "mid" });
+  out.push({ t: d, edge: "end" });
+  if (!measured) return out;
+  if (labelPx * 2 + gapPx > widthPx) return out.filter((k) => k.edge === "end");
+  const lo = labelPx + gapPx; // 0 的標籤靠左：[0, labelPx]
+  const hi = widthPx - labelPx - gapPx; // 結尾標籤靠右：[widthPx - labelPx, widthPx]
+  return out.filter((k) => {
+    if (k.edge !== "mid") return true;
+    const x = (k.t / d) * widthPx;
+    return x - labelPx / 2 >= lo && x + labelPx / 2 <= hi;
+  });
+}
+
+/** 完整版的時間刻度列：量刻度列寬與結尾標籤寬，用 layoutTicks 避免標籤互相重疊（窄螢幕、結尾附近） */
+function BandTicks({
+  d,
+  formatTime,
+}: {
+  d: number;
+  formatTime: (s: number) => string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLSpanElement>(null);
+  const [size, setSize] = useState({ w: 0, label: 0 });
+  const endText = d > 0 ? formatTime(d) : "";
+  // useLayoutEffect：第一次繪製前就量好，避免重疊的刻度閃一下
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      const label = endRef.current?.offsetWidth ?? 0;
+      setSize((p) => (p.w === w && p.label === label ? p : { w, label }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    // 結尾標籤的寬度也會變（例如字型載入完成）
+    if (endRef.current) ro.observe(endRef.current);
+    return () => ro.disconnect();
+  }, [d, endText]); // 不依賴 formatTime 的 identity（預設值每次渲染都是新函式）
+  const ticks = layoutTicks(d, size.w, size.label);
+  return (
+    <div className="sband__ticks" aria-hidden="true" ref={ref}>
+      {ticks.map((k) => (
+        <span
+          key={k.edge === "end" ? "end" : k.t}
+          ref={k.edge === "end" ? endRef : undefined}
+          className={`sband__tick sband__tick--${k.edge}`}
+          style={{ left: k.edge === "end" ? "100%" : pct(k.t, d) }}
+        >
+          {k.edge === "end" ? endText : formatTime(k.t)}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 function clamp(v: number, d: number) {
@@ -348,9 +446,6 @@ function FullBand({
     onSeek?.(clamp(next, d));
   }
 
-  const ticks: number[] = [];
-  if (d)
-    for (let t = 0, step = tickInterval(d); t < d; t += step) ticks.push(t);
   // 正在處理或失敗的時間範圍，也淡淡標在底軌上（§6.1 的「處理範圍」圖層）
   const ranges = d
     ? visible.flatMap((s) =>
@@ -366,21 +461,7 @@ function FullBand({
 
   return (
     <div className={cls}>
-      <div className="sband__ticks" aria-hidden="true">
-        {ticks.map((t) => (
-          <span key={t} className="sband__tick" style={{ left: pct(t, d) }}>
-            {formatTime(t)}
-          </span>
-        ))}
-        {d > 0 && (
-          <span
-            className="sband__tick sband__tick--end"
-            style={{ left: "100%" }}
-          >
-            {formatTime(d)}
-          </span>
-        )}
-      </div>
+      <BandTicks d={d} formatTime={formatTime} />
       <div className="sband__body">
         <div
           className="sband__slider"

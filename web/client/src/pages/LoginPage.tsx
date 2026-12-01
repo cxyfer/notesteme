@@ -6,6 +6,7 @@
 // next 同樣由後端以 SafeNext 檢查（AUTH-R17）。登入方式取自免驗證的 GET /api/auth/methods，失敗時不顯示按鈕。
 // 背景是一條淡化的時間帶（pages.md §13）：固定的示意資料、純裝飾（aria-hidden、不能點），
 // 登入前不能露出任何實際內容，所以不呼叫任何 API；不用「處理中」（有動畫）的狀態。
+// 密碼欄只在有滑鼠或觸控板時自動聚焦：觸控裝置一進頁面就彈出螢幕鍵盤，會把卡片與背景推開。
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
@@ -16,6 +17,7 @@ import { isApiError } from "../api/errors";
 import { authMethodsQuery } from "../auth/insecure";
 import { safeRedirect } from "../auth/session";
 import { Button, ErrorCallout, TextField } from "../components";
+import { canAutoFocus } from "../shell/media";
 import { usePageTitle } from "../shell/usePageTitle";
 
 const route = getRouteApi("/login");
@@ -34,6 +36,8 @@ export function LoginPage() {
   const [error, setError] = useState<unknown>();
   const [lockedUntil, setLockedUntil] = useState<number>();
   const [now, setNow] = useState(() => Date.now());
+  // 只在第一次渲染判斷（之後接上滑鼠也不改變）
+  const [focusPassword] = useState(canAutoFocus);
   const methods = useQuery(authMethodsQuery);
   const oidc = methods.data?.oidc;
   const requested = next ?? redirect;
@@ -102,7 +106,7 @@ export function LoginPage() {
           type="password"
           name="password"
           autoComplete="current-password"
-          autoFocus
+          autoFocus={focusPassword}
           required
           value={password}
           onChange={(e) => setPassword(e.target.value)}

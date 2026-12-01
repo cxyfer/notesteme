@@ -1,10 +1,12 @@
 // 媒體庫的篩選列：標題搜尋、平台、錯誤類別、「更多篩選」（頻道、語言、時間來源、發布日、長度、各步驟的狀態），
 // 以及已套用條件的清單（可以個別移除或全部清除）。所有條件都在 URL（filters.ts）。
+// 767px 以下篩選列收成一個「篩選」按鈕（design-language.md §8.1），已套用的條件仍顯示。
 import { forwardRef, useEffect, useId, useState, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button, Icon } from "../../components";
 import { X } from "../../components/icons";
+import { NARROW, useMediaQuery } from "../../shell/media";
 import {
   AWAITING_USER,
   ERROR_CLASSES,
@@ -239,6 +241,13 @@ export function FilterBar({ search, onChange, onClear, appliedActions }: FilterB
   const [more, setMore] = useState(false);
   const panelId = useId();
   const chips = useAppliedChips(search, onChange);
+  // 767px 以下：篩選列收成一個「篩選」按鈕（design-language.md §8.1）；搜尋欄與已套用的條件仍顯示
+  const narrow = useMediaQuery(NARROW);
+  const [open, setOpen] = useState(false);
+  const collapsed = narrow && !open;
+  const rowId = useId();
+  // 按鈕上的數字：搜尋欄以外所有已套用的條件（status 每個勾選各算一個，和「更多篩選（N）」一致）
+  const activeCount = chips.filter((c) => c.key !== "q").length;
   // 筆記步驟只有「完成」一個條件時才算「有筆記」（還有其他筆記狀態時是 OR，意思不同）
   const noteStatus = (search.status ?? []).filter((s) => s.startsWith("note:"));
   const hasNote = noteStatus.length === 1 && noteStatus[0] === HAS_NOTE;
@@ -255,7 +264,19 @@ export function FilterBar({ search, onChange, onClear, appliedActions }: FilterB
 
   return (
     <div className="filters">
-      <div className="filters__row">
+      {narrow && (
+        <Button
+          className="filters__toggle"
+          aria-expanded={open}
+          aria-controls={rowId}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {activeCount > 0
+            ? t("library.filters.toggleCount", { count: activeCount })
+            : t("library.filters.toggle")}
+        </Button>
+      )}
+      <div id={rowId} className="filters__row" hidden={collapsed}>
         <SelectFilter
           label={t("library.filters.platform")}
           value={search.platform}
@@ -297,7 +318,7 @@ export function FilterBar({ search, onChange, onClear, appliedActions }: FilterB
         </Button>
       </div>
 
-      <div id={panelId} className="filters__panel" hidden={!more}>
+      <div id={panelId} className="filters__panel" hidden={!more || collapsed}>
         <div className="filters__grid">
           <TextFilter
             label={t("library.filters.channel")}

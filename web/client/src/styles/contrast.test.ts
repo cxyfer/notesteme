@@ -54,4 +54,23 @@ describe("token 對比", () => {
   it("Cue 於 Opal 不足 3:1（規則：淺色主題的黃色記號一律加 Ink 邊）", () => {
     expect(contrast(color("cue"), color("opal"))).toBeLessThan(3);
   });
+
+  it("佇列名額的空位（--slot-idle，半透明）疊在 Sheet／Panel 上 ≥ 3:1", () => {
+    const m =
+      /--slot-idle:\s*light-dark\(rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\),\s*rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)\)/.exec(
+        css,
+      );
+    if (!m) throw new Error("tokens.css 沒有 --slot-idle");
+    const v = m.slice(1).map(Number);
+    const blend = (rgb: number[], a: number, bg: string) =>
+      "#" +
+      rgb
+        .map((c, i) => Math.round(a * c + (1 - a) * parseInt(bg.slice(1 + i * 2, 3 + i * 2), 16)))
+        .map((c) => c.toString(16).padStart(2, "0"))
+        .join("");
+    const light = blend(v.slice(0, 3), v[3]!, color("sheet"));
+    const dark = blend(v.slice(4, 7), v[7]!, color("panel"));
+    expect(contrast(light, color("sheet"))).toBeGreaterThanOrEqual(3);
+    expect(contrast(dark, color("panel"))).toBeGreaterThanOrEqual(3);
+  });
 });

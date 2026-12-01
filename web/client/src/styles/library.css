@@ -38,6 +38,14 @@
   align-items: flex-end;
   gap: var(--space-3);
 }
+/* 767px 以下收合（FilterBar 的 hidden）：.filters__row 的 display:flex 會蓋掉 UA 的 [hidden] */
+.filters__row[hidden] {
+  display: none;
+}
+/* 「篩選」按鈕只在窄螢幕渲染；.filters 是直向 flex，不要拉滿整行 */
+.filters__toggle {
+  align-self: flex-start;
+}
 .filter__field {
   min-width: 160px;
 }
@@ -167,6 +175,7 @@
 /* ---------- 虛擬列表 ---------- */
 .vlist {
   position: relative;
+  height: max(360px, calc(100vh - 260px)); /* 舊瀏覽器的 fallback */
   height: max(360px, calc(100dvh - 260px));
   overflow: auto;
   overscroll-behavior: contain;
@@ -523,6 +532,7 @@
     flex: 1 1 140px;
   }
   .vlist {
+    height: max(320px, calc(100vh - 300px)); /* 舊瀏覽器的 fallback */
     height: max(320px, calc(100dvh - 300px));
   }
 }

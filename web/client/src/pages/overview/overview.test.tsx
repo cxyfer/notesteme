@@ -41,6 +41,73 @@ describe("總覽", () => {
     await expectNoA11yViolations(container);
   });
 
+  it("需要你處理每項只有標題、原因與按鈕，不重複區塊標題；認不得的原因代碼不顯示原文", async () => {
+    const need = (id: string, over: Record<string, unknown>) => ({
+      id,
+      ref: `yt:${id}`,
+      title: `標題 ${id}`,
+      stage: "segment",
+      status: "blocked" as const,
+      reason: "needs_action",
+      message: "",
+      actions: [] as string[],
+      ...over,
+    });
+    overviewApi({
+      "GET /api/overview": () =>
+        overview({
+          needs_you: {
+            items: [
+              need("item-a", { message: "YouTube 要求登入。" }),
+              need("item-b", {
+                stage: "translate",
+                reason: "budget_blocked",
+                message: "本月預算已用完。",
+                actions: ["調整預算"],
+              }),
+              need("item-c", {
+                status: "failed",
+                reason: "retryable",
+                message: "重試多次仍然失敗。",
+              }),
+              need("item-d", {
+                status: "failed",
+                reason: "transient",
+                message: "重試多次仍然失敗。",
+              }),
+              need("item-e", { message: "" }),
+              need("item-f", { status: "failed", message: "" }),
+            ],
+            total: 6,
+          },
+        }),
+    });
+    signIn();
+    const { container } = renderRoute("/");
+    const needs = (await screen.findByRole("heading", { name: "需要你處理" })).closest("section")!;
+    // 「需要你處理」只剩區塊標題
+    expect(within(needs).getAllByText("需要你處理", { exact: true })).toHaveLength(1);
+    const rows = within(needs).getAllByRole("listitem");
+    const row = (id: string) => rows.find((r) => r.querySelector(`a[href$='/items/${id}']`))!;
+    for (const id of ["item-a", "item-b", "item-c", "item-d", "item-e", "item-f"]) {
+      // 標題連結在說明框裡（第一行）
+      expect(row(id).querySelector(`.callout a[href$='/items/${id}']`)).not.toBeNull();
+    }
+    expect(row("item-a").textContent).toContain("分段：YouTube 要求登入。");
+    expect(row("item-a").textContent).not.toContain("：需要你處理。");
+    expect(row("item-b").textContent).not.toContain("稍後會自動重試");
+    expect(row("item-b").textContent).toContain("翻譯：超出預算。本月預算已用完。");
+    expect(row("item-c").textContent).toContain("分段：暫時錯誤。重試多次仍然失敗。");
+    expect(row("item-d").textContent).toContain("分段：失敗。重試多次仍然失敗。");
+    expect(row("item-e").textContent).toContain("分段停住了，打開影音查看紀錄。");
+    // 失敗（不是停住）且類別是 needs_action：寫「失敗」，不寫「停住了」
+    expect(row("item-f").textContent).toContain("分段：失敗。打開影音查看紀錄。");
+    expect(row("item-f").textContent).not.toContain("停住了");
+    expect(needs.textContent).not.toContain("transient");
+    expect(container.querySelector(".ov-need__title")).toBeNull();
+    await expectNoA11yViolations(container);
+  });
+
   it("進行中的告警列出訊息與持續時間，旁邊列出最近沒有送出的通知（OPS 的 @ui 場景）", async () => {
     const hourAgo = new Date(Date.now() - 3 * 3600_000).toISOString();
     const old = new Date(Date.now() - 3 * 86400_000).toISOString();

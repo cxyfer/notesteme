@@ -56,6 +56,22 @@ describe("佇列：頁頂的 Agent 領取上限（pages.md §6）", () => {
 });
 
 describe("佇列：通道", () => {
+  it("上限超過 8 時名額量條改成連續的比例條（data-dense）", async () => {
+    queueApi(() =>
+      queueStatus({
+        lanes: [{ class: "download", limit: 12, running: 3, waiting: 0, paused: false }],
+      }),
+    );
+    await openQueue();
+    const lane = within(screen.getByRole("list", { name: "資源類別" })).getAllByRole(
+      "listitem",
+    )[0]!;
+    const slots = lane.querySelector(".lane__slots")!;
+    expect(slots.hasAttribute("data-dense")).toBe(true);
+    expect(slots.querySelectorAll(".lane__slot")).toHaveLength(12);
+    expect(slots.querySelectorAll(".lane__slot[data-used]")).toHaveLength(3);
+  });
+
   it("每個資源類別一條通道：使用中、上限、等待；上限可以 +／−", async () => {
     let q = queueStatus();
     const api = queueApi(() => q, {
@@ -74,6 +90,8 @@ describe("佇列：通道", () => {
     expect(within(download).getByText("使用中 1，上限 2，等待 0")).toBeTruthy();
     expect(download.querySelectorAll(".lane__slot")).toHaveLength(2);
     expect(download.querySelectorAll(".lane__slot[data-used]")).toHaveLength(1);
+    // 8 格以內是分段的量條（不是連續的比例條）
+    expect(download.querySelector(".lane__slots")!.hasAttribute("data-dense")).toBe(false);
     expect(within(lanes).getByText("閒置，上限 1")).toBeTruthy();
     // 上限 1 不能再減
     expect(screen.getByRole("button", { name: "轉錄的上限減 1" })).toHaveProperty("disabled", true);
@@ -103,11 +121,11 @@ describe("佇列：通道", () => {
     });
     await openQueue();
     await expectHeaderAction("暫停佇列");
-    await userEvent.click(screen.getByRole("button", { name: "暫停LLM" }));
+    await userEvent.click(screen.getByRole("button", { name: "暫停 LLM" }));
     expect(JSON.parse(api.calls("POST", "/api/queue/pause")[0]!.init.body as string)).toEqual({
       class: "llm",
     });
-    expect(await screen.findByRole("button", { name: "繼續LLM" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "繼續 LLM" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "暫停佇列" }));
     expect(await screen.findByText("佇列已暫停，新任務不會開始。")).toBeTruthy();
     expect(JSON.parse(api.calls("POST", "/api/queue/pause")[1]!.init.body as string)).toEqual({});

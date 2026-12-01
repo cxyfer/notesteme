@@ -1,6 +1,6 @@
 // 佇列（docs/ui/pages.md §6；LIB-R8、PIPE-R8、R10、R15）。
 //
-//   - 每個資源類別一條通道：方格數是並行上限、實心是使用中；上限可以直接 +／−（PATCH /api/queue/limits）；
+//   - 每個資源類別一條通道：量條分段數是並行上限、實心是使用中（超過 8 段畫成連續的比例條）；上限可以直接 +／−（PATCH /api/queue/limits）；
 //     每個類別與整個佇列都可以暫停／繼續。
 //   - 任務列表：執行中與等待中的任務，包含 Agent 的任務（AGT A13）：被 Agent 領取的顯示是哪個 Agent 與租約剩多少時間，
 //     並可以改用 API 處理（POST /api/tasks/{id}/switch-executor）。通道的使用中／等待只算內建 worker（AGT-R2）。
@@ -333,7 +333,8 @@ function Lanes({
         return (
           <li key={l.class} className="lane" data-class={l.class}>
             <h2 className="lane__name">{name}</h2>
-            <span className="lane__slots" aria-hidden="true">
+            {/* 名額量條：數字已寫在旁邊的摘要，量條本身不給輔助技術 */}
+            <span className="lane__slots" aria-hidden="true" data-dense={slots > 8 || undefined}>
               {Array.from({ length: slots }, (_, i) => (
                 <span key={i} className="lane__slot" data-used={i < l.running || undefined} />
               ))}

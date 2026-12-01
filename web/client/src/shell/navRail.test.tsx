@@ -105,6 +105,13 @@ describe("768–1279px 的窄側欄", () => {
   });
 });
 
+describe("導覽底部（base.css）", () => {
+  it("登出與偏好設定的標籤一樣靠左（.button 預設置中）", () => {
+    const css = readFileSync("src/styles/base.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.nav__footer > \.button\s*\{[^}]*justify-content:\s*flex-start/);
+  });
+});
+
 describe("窄側欄的 CSS（base.css）", () => {
   const css = readFileSync("src/styles/base.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const start = css.indexOf("@media (min-width: 768px) and (max-width: 1279px) {");

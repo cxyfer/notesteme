@@ -1,5 +1,6 @@
 // i18n（ADR-0008、NFR-I18N-1～3）：繁中（預設）、简中、English。
 // 字典在 src/i18n/locales；新增字串時三種語言一起加，npm run check:i18n 會檢查 key 一致。
+// 中文模板中緊貼 placeholder、值可能是英數（例如「LLM」「Provider」）時，用 {{x, spacestart}}／{{x, spaceend}}。
 import i18next from "i18next";
 import { initReactI18next } from "react-i18next";
 
@@ -64,6 +65,10 @@ export function currentLanguage(): Language {
   return (LANGUAGES as readonly string[]).includes(l) ? (l as Language) : DEFAULT_LANGUAGE;
 }
 
+// 中文與英數之間加半形空格（repo 慣例）：只看值在模板交界的那一側，不改值的內文
+const LATIN_EDGE_START = /^[A-Za-z0-9]/;
+const LATIN_EDGE_END = /[A-Za-z0-9]$/;
+
 // <html lang> 跟隨 UI 語言：CSS 的 :lang() 依它切換中文字型堆疊（design-language.md §4.2）。
 function syncDocumentLang(lang: string) {
   if (typeof document !== "undefined") document.documentElement.lang = lang;
@@ -82,6 +87,15 @@ export function initI18n(lang: Language = detectLanguage()) {
       supportedLngs: [...LANGUAGES],
       interpolation: { escapeValue: false }, // React 已經會跳脫
       returnNull: false,
+    });
+    // {{x, spacestart}}：值以英數開頭時前面補空格；{{x, spaceend}}：值以英數結尾時後面補空格
+    i18next.services.formatter?.add("spacestart", (v: unknown) => {
+      const s = String(v);
+      return LATIN_EDGE_START.test(s) ? ` ${s}` : s;
+    });
+    i18next.services.formatter?.add("spaceend", (v: unknown) => {
+      const s = String(v);
+      return LATIN_EDGE_END.test(s) ? `${s} ` : s;
     });
     i18next.on("languageChanged", syncDocumentLang);
   }
