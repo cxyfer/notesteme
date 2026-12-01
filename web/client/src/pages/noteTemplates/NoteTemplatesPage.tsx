@@ -42,9 +42,11 @@ export function NoteTemplatesPage() {
     <>
       <div className="page__head">
         <h1 className="page__title">{t("pages.noteTemplates.title")}</h1>
-        <Button onClick={() => setCreating(list[0]?.id ?? "video-notes")}>
-          {t("noteTemplates.new")}
-        </Button>
+        <div className="page__actions">
+          <Button onClick={() => setCreating(list[0]?.id ?? "video-notes")}>
+            {t("noteTemplates.new")}
+          </Button>
+        </div>
       </div>
       <p className="secondary page__lead">{t("noteTemplates.lead")}</p>
       {templates.isPending && <Spinner label={t("common.loading")} showLabel />}

@@ -6,6 +6,7 @@ import { expectNoA11yViolations } from "../../test/axe";
 import { item } from "../../test/fixtures";
 import { NOTE_MD, noteTemplate } from "../../test/m4Fixtures";
 import { apiError, json, mockApi, type MockHandler } from "../../test/mockApi";
+import { expectHeaderAction } from "../../test/pageHead";
 import { renderRoute, signIn } from "../../test/render";
 
 /** CodeMirror 的編輯區（contenteditable，由 aria-labelledby 取名「模板內文」） */
@@ -36,6 +37,7 @@ describe("筆記模板：列表", () => {
     signIn();
     const { container } = renderRoute("/note-templates");
     await screen.findByRole("heading", { level: 1, name: "筆記模板" });
+    await expectHeaderAction("新增模板");
     expect(await screen.findByRole("link", { name: "Video Notes 預設" })).toBeTruthy();
     expect(screen.getByText("內建")).toBeTruthy();
     expect(screen.getByText("v3")).toBeTruthy();

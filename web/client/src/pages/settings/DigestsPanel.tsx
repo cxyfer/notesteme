@@ -146,12 +146,13 @@ function DigestRow({ d, onEdit }: { d: Digest; onEdit: () => void }) {
     <li className="settings-row">
       <div className="settings-row__main">
         <span className="settings-row__name">
-          {d.id} · {schedule(d)}
-          {!d.enabled && ` · ${t("settings.notify.disabled")}`}
+          {d.enabled ? d.id : t("settings.notify.idDisabled", { id: d.id })}
         </span>
+        <span className="settings-row__meta">{schedule(d)}</span>
         <span className="settings-row__meta">
           {t(`settings.digest.scope.${d.scope}`, { defaultValue: d.scope })}
-          {" · "}
+        </span>
+        <span className="settings-row__meta">
           {t("settings.digest.sendTo", {
             list: (d.notifiers ?? []).join(t("common.listSeparator")),
           })}

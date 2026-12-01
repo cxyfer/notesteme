@@ -25,7 +25,9 @@ export function ProfilesPage() {
     <>
       <div className="page__head">
         <h1 className="page__title">{t("pages.profiles.title")}</h1>
-        <Button onClick={() => setCreating(true)}>{t("profiles.new")}</Button>
+        <div className="page__actions">
+          <Button onClick={() => setCreating(true)}>{t("profiles.new")}</Button>
+        </div>
       </div>
       <p className="secondary page__lead">{t("profiles.lead")}</p>
       {profiles.isPending && <Spinner label={t("common.loading")} />}

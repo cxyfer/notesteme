@@ -213,7 +213,9 @@
   "video": {
     "compare": "比较",
     "compareHint": "勾选两个字幕版本，在共同的时间带上并排比较。",
-    "compareNeedsDownload": "登录并有下载权限后可以并排比较字幕。"
+    "compareNeedsDownload": "登录并有下载权限后可以并排比较字幕。",
+    "codeLabel": "视频 ID",
+    "channelLabel": "频道"
   },
   "compare": {
     "title": "并排比较",

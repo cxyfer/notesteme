@@ -40,8 +40,14 @@ describe("設定：彙整（DIG-R8～R11）", () => {
       }),
     });
     const { container } = await open();
-    const row = (await screen.findByText(/^morning · 每天 08:00/)).closest("li")!;
-    expect(within(row).getByText(/送到 ops/)).toBeTruthy();
+    const row = (await screen.findByText("morning", { selector: ".settings-row__name" })).closest(
+      "li",
+    )!;
+    // design-language.md §8：排程、範圍、送到哪裡各自一行，不用「A · B · C」串接
+    expect(within(row).getByText("每天 08:00（Asia/Taipei）")).toBeTruthy();
+    expect(within(row).getByText("只有訂閱帶進來的影音")).toBeTruthy();
+    expect(within(row).getByText("送到 ops")).toBeTruthy();
+    expect(row.textContent).not.toContain("·");
     await expectNoA11yViolations(container);
     await userEvent.setup().click(within(row).getByRole("button", { name: "預覽" }));
     expect(await within(row).findByText(/每日彙整：2026-11-24/)).toBeTruthy();
@@ -96,7 +102,9 @@ describe("設定：彙整（DIG-R8～R11）", () => {
     });
     await open();
     const user = userEvent.setup();
-    const row = (await screen.findByText(/^morning · /)).closest("li")!;
+    const row = (await screen.findByText("morning", { selector: ".settings-row__name" })).closest(
+      "li",
+    )!;
     await user.click(within(row).getByRole("button", { name: "編輯" }));
     const dialog = await screen.findByRole("dialog", { name: "編輯彙整 morning" });
     await user.selectOptions(within(dialog).getByLabelText("包含哪些影音"), "all");

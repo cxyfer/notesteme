@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { expectNoA11yViolations } from "../../test/axe";
 import { defaultRoutes } from "../../test/fixtures";
 import { mockApi } from "../../test/mockApi";
+import { expectHeaderAction } from "../../test/pageHead";
 import { renderRoute, signIn } from "../../test/render";
 import { trashed } from "../../test/ui7Fixtures";
 import { daysLeft } from "./TrashPage";
@@ -31,6 +32,7 @@ describe("垃圾桶", () => {
     const api = mockApi({ ...defaultRoutes(), "DELETE /api/trash": () => ({}) });
     signIn();
     renderRoute("/trash");
+    await expectHeaderAction("清空垃圾桶");
     await userEvent.click(await screen.findByRole("button", { name: "清空垃圾桶" }));
     const dialog = await screen.findByRole("dialog", { name: "清空垃圾桶中的 1 部影音？" });
     expect(within(dialog).getByText(/已花費的金額仍會保留在成本紀錄中/)).toBeTruthy();

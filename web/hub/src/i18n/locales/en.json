@@ -213,7 +213,9 @@
   "video": {
     "compare": "Compare",
     "compareHint": "Tick two subtitle versions to compare them side by side on a shared timeline.",
-    "compareNeedsDownload": "Sign in with download permission to compare subtitles side by side."
+    "compareNeedsDownload": "Sign in with download permission to compare subtitles side by side.",
+    "codeLabel": "Video ID",
+    "channelLabel": "Channel"
   },
   "compare": {
     "title": "Side-by-side comparison",

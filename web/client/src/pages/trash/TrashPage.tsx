@@ -64,9 +64,11 @@ export function TrashPage() {
       <div className="page__head">
         <h1 className="page__title">{t("trash.title")}</h1>
         {items.length > 0 && (
-          <Button variant="danger" onClick={() => setConfirm({})}>
-            {t("trash.empty")}
-          </Button>
+          <div className="page__actions">
+            <Button variant="danger" onClick={() => setConfirm({})}>
+              {t("trash.empty")}
+            </Button>
+          </div>
         )}
       </div>
       {list.isPending ? (

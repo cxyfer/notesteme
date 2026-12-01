@@ -177,8 +177,12 @@ function NotifierRow({ n, onEdit }: { n: Notifier; onEdit: () => void }) {
     <li className="settings-row">
       <div className="settings-row__main">
         <span className="settings-row__name">
-          {n.id} · {t(`settings.notify.kind.${n.kind}`, { defaultValue: n.kind })}
-          {!n.enabled && ` · ${t("settings.notify.disabled")}`}
+          {n.enabled ? n.id : t("settings.notify.idDisabled", { id: n.id })}
+        </span>
+        <span className="settings-row__meta">
+          {t("settings.notify.kindField", {
+            kind: t(`settings.notify.kind.${n.kind}`, { defaultValue: n.kind }),
+          })}
         </span>
         <span className="settings-row__meta break-anywhere">{configSummary(t, n)}</span>
         <span className="settings-row__meta">
@@ -440,6 +444,24 @@ function NotifierDialog({ current, onClose }: { current?: Notifier; onClose: () 
   );
 }
 
+/** 狀態欄寫成一句話（design-language.md §8：不用「A · B · C」串接） */
+function stateText(
+  t: ReturnType<typeof useTranslation>["t"],
+  n: { state: string; attempts: number; last_error?: string | null },
+): string {
+  const state = t(`settings.notify.state.${n.state}`, { defaultValue: n.state });
+  const retried = n.attempts > 1;
+  if (retried && n.last_error)
+    return t("settings.notify.stateAttemptsError", {
+      state,
+      count: n.attempts,
+      error: n.last_error,
+    });
+  if (retried) return t("settings.notify.stateAttempts", { state, count: n.attempts });
+  if (n.last_error) return t("settings.notify.stateError", { state, error: n.last_error });
+  return state;
+}
+
 function RecentNotifications() {
   const { t } = useTranslation();
   const query = useQuery({
@@ -472,11 +494,7 @@ function RecentNotifications() {
                   <td className="num">{formatDateTime(n.created_at)}</td>
                   <td>{n.notifier}</td>
                   <td>{t(`settings.notify.event.${n.event}`, { defaultValue: n.event })}</td>
-                  <td>
-                    {t(`settings.notify.state.${n.state}`, { defaultValue: n.state })}
-                    {n.attempts > 1 && ` · ${t("settings.notify.attempts", { count: n.attempts })}`}
-                    {n.last_error && ` · ${n.last_error}`}
-                  </td>
+                  <td>{stateText(t, n)}</td>
                 </tr>
               ))}
             </tbody>

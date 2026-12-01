@@ -72,10 +72,18 @@ export function VideoPage() {
       <h1 id="video-title" className="page__title">
         {video.title || videoLabel(video)}
       </h1>
-      <p className="secondary">
-        <span className="mono">{videoLabel(video)}</span>
-        {video.channel_title ? ` · ${video.channel_title}` : ""}
-      </p>
+      <dl className="facts">
+        <div>
+          <dt>{t("video.codeLabel")}</dt>
+          <dd className="mono">{videoLabel(video)}</dd>
+        </div>
+        {video.channel_title && (
+          <div>
+            <dt>{t("video.channelLabel")}</dt>
+            <dd>{video.channel_title}</dd>
+          </div>
+        )}
+      </dl>
       {pair.length === 2 && canDownload ? (
         <CompareView
           a={pair[0]!}

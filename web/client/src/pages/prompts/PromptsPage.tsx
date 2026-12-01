@@ -32,7 +32,9 @@ export function PromptsPage() {
     <>
       <div className="page__head">
         <h1 className="page__title">{t("pages.prompts.title")}</h1>
-        <Button onClick={() => setCreating(true)}>{t("prompts.new")}</Button>
+        <div className="page__actions">
+          <Button onClick={() => setCreating(true)}>{t("prompts.new")}</Button>
+        </div>
       </div>
       <p className="secondary page__lead">{t("prompts.lead")}</p>
       {prompts.isPending && <Spinner label={t("common.loading")} />}

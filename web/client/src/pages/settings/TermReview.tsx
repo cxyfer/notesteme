@@ -238,7 +238,11 @@ function ReviewList({ filter }: { filter: Filter }) {
             <section key={ch?.id ?? ""} className="term-review__group">
               <h4 className="term-review__channel">
                 {ch?.title || ch?.key || t("settings.glossary.review.noChannel")}
-                {ch?.key && ch.title && <span className="secondary"> · {ch.key}</span>}
+                {ch?.key && ch.title && (
+                  <span className="secondary">
+                    {t("settings.glossary.review.channelKey", { key: ch.key })}
+                  </span>
+                )}
               </h4>
               <ul className="settings-rows">
                 {group.map((r) => (
@@ -324,27 +328,30 @@ function Row({
         <div className="settings-row__main">
           <span className="settings-row__name">{r.term}</span>
           <span className="settings-row__meta">
-            {formatDateTime(r.created_at)}
-            {" · "}
+            {t("settings.glossary.suggestedAt", { time: formatDateTime(r.created_at) })}
+          </span>
+          <span className="settings-row__meta">
             {item?.id ? (
-              <Link to="/items/$id" params={{ id: item.id }}>
-                {item.title || item.ref}
-              </Link>
+              <>
+                {t("settings.glossary.review.sourceLabel")}
+                <Link to="/items/$id" params={{ id: item.id }}>
+                  {item.title || item.ref}
+                </Link>
+              </>
             ) : (
               t("settings.glossary.review.noItem")
             )}
-            {!pending && (
-              <>
-                {" · "}
-                {r.state === "accepted"
-                  ? t("settings.glossary.review.acceptedAs", {
-                      term: r.decided_term ?? r.term,
-                      scope: scopeLabel(r.decided_scope ?? SCOPES[0]),
-                    })
-                  : t("settings.glossary.state.rejected")}
-              </>
-            )}
           </span>
+          {!pending && (
+            <span className="settings-row__meta">
+              {r.state === "accepted"
+                ? t("settings.glossary.review.acceptedAs", {
+                    term: r.decided_term ?? r.term,
+                    scope: scopeLabel(r.decided_scope ?? SCOPES[0]),
+                  })
+                : t("settings.glossary.state.rejected")}
+            </span>
+          )}
           {error && <span className="field__error">{error}</span>}
         </div>
       </div>

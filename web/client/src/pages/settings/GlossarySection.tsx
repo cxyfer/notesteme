@@ -267,16 +267,15 @@ function Candidates({ channel }: { channel: string }) {
               <div className="settings-row__main">
                 <span className="settings-row__name">{c.term}</span>
                 <span className="settings-row__meta">
-                  {formatDateTime(c.created_at)}
-                  {c.item_id && (
-                    <>
-                      {" · "}
-                      <Link to="/items/$id" params={{ id: c.item_id }}>
-                        {t("settings.glossary.fromItem")}
-                      </Link>
-                    </>
-                  )}
+                  {t("settings.glossary.suggestedAt", { time: formatDateTime(c.created_at) })}
                 </span>
+                {c.item_id && (
+                  <span className="settings-row__meta">
+                    <Link to="/items/$id" params={{ id: c.item_id }}>
+                      {t("settings.glossary.fromItem")}
+                    </Link>
+                  </span>
+                )}
               </div>
               <div className="settings-row__actions">
                 <Button

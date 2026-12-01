@@ -1087,6 +1087,7 @@
         "builtin": "Built-in",
         "config_file": "Config file"
       },
+      "meta": "Kind: {{kind}}; Type: {{type}}; Source: {{source}}",
       "commandReadOnly": "Command provider: can only be defined in the config file and is shown read-only here.",
       "test": "Test connection",
       "testLabel": "Test connection: {{name}}",
@@ -1269,6 +1270,7 @@
       "candidatesTitle": "Term candidates for {{channel}}",
       "candidatesHint": "Terms the model suggested while correcting, waiting for your approval. Accepted terms are added to this channel's glossary; nothing is added automatically.",
       "noCandidates": "No term candidates are waiting for approval.",
+      "suggestedAt": "Suggested {{time}}",
       "fromItem": "Source media",
       "accept": "Accept",
       "reject": "Reject",
@@ -1300,7 +1302,9 @@
         "tooMany": "You can decide at most 100 terms at once.",
         "select": "Select {{term}}",
         "noChannel": "(Channel deleted)",
+        "channelKey": " ({{key}})",
         "noItem": "Source media deleted",
+        "sourceLabel": "Source: ",
         "acceptedAs": "Accepted as “{{term}}”, {{scope}}",
         "scope": "Add to",
         "scopeOf": "Where to add {{term}}",
@@ -1446,6 +1450,7 @@
       "id": "id",
       "idRule": "Lowercase letters, digits and hyphens, up to 40 characters.",
       "kindLabel": "Type",
+      "kindField": "Type: {{kind}}",
       "kind": {
         "ntfy": "ntfy",
         "discord": "Discord",
@@ -1483,7 +1488,7 @@
       "endsWith": "Ends in {{last4}}",
       "telegramSummary": "Chat {{chat}}, bot token ends in {{last4}}",
       "webhookSummary": "{{host}}, ends in {{last4}}",
-      "disabled": "Turned off",
+      "idDisabled": "{{id}} (turned off)",
       "test": "Send test notification",
       "testOk": "Test notification sent (HTTP {{status}})",
       "testFailed": "Test notification failed: {{message}}",
@@ -1512,8 +1517,11 @@
         "sent": "Sent",
         "dropped": "Dropped"
       },
-      "attempts_one": "1 attempt",
-      "attempts_other": "{{count}} attempts"
+      "stateAttempts_one": "{{state}} after {{count}} attempt",
+      "stateAttempts_other": "{{state}} after {{count}} attempts",
+      "stateError": "{{state}}: {{error}}",
+      "stateAttemptsError_one": "{{state}} after {{count}} attempt: {{error}}",
+      "stateAttemptsError_other": "{{state}} after {{count}} attempts: {{error}}"
     },
     "budget": {
       "thisMonth": "This month ({{month}})",
@@ -1537,6 +1545,7 @@
       "alertsHint": "Checked every 15 minutes. When a condition clears, its alert disappears from here and a resolved notification is sent per your notification settings.",
       "noAlerts": "No alerts right now.",
       "since": "Since {{time}}, for {{elapsed}}",
+      "keyLabel": "Applies to: ",
       "kind": {
         "backup_failed": "Backup failed",
         "stuck_task": "Task not progressing",
@@ -2014,6 +2023,7 @@
     "col": {
       "source": "Channel",
       "platform": "Platform",
+      "kind": "Type",
       "schedule": "Checks",
       "lastChecked": "Last checked",
       "nextCheck": "Next check",
@@ -2316,6 +2326,7 @@
     "none": "No transcript contains “{{q}}”.",
     "total_one": "{{formatted}} matching line",
     "total_other": "{{formatted}} matching lines",
+    "hitMeta": "{{variant}} ({{lang}})",
     "fromLibrary": "Search transcripts",
     "fromLibraryQ": "Search transcripts for “{{q}}”"
   },

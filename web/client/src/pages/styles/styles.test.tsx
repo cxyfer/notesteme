@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { expectNoA11yViolations } from "../../test/axe";
 import { item } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
+import { expectHeaderAction } from "../../test/pageHead";
 import { renderRoute, signIn } from "../../test/render";
 import { style } from "../../test/tuneFixtures";
 import { compactPatch, validatePatch } from "./styleModel";
@@ -219,6 +220,7 @@ describe("字幕樣式：列表", () => {
     });
     signIn();
     const { router } = renderRoute("/styles");
+    await expectHeaderAction("匯入 .ass 樣式");
     await userEvent.click(await screen.findByRole("button", { name: "匯入 .ass 樣式" }));
     const dialog = await screen.findByRole("dialog", { name: "匯入 .ass 樣式" });
     const file = new File(["[V4+ Styles]\nStyle: Default"], "Anime.ass", { type: "text/plain" });

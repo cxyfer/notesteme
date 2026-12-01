@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { expectNoA11yViolations } from "../../test/axe";
 import { item } from "../../test/fixtures";
 import { apiError, json, mockApi } from "../../test/mockApi";
+import { expectHeaderAction } from "../../test/pageHead";
 import { renderRoute, signIn } from "../../test/render";
 import { profile, promptSummary, promptVersion } from "../../test/tuneFixtures";
 import { groupOf, scanVariables } from "./promptModel";
@@ -94,6 +95,7 @@ describe("Prompt 庫：列表", () => {
     promptsApi();
     signIn();
     const { container } = renderRoute("/prompts");
+    await expectHeaderAction("新增 prompt");
     const correct = within(
       (await screen.findByRole("heading", { name: "校正" })).closest("section")!,
     );
