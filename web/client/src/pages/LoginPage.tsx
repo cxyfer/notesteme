@@ -124,7 +124,7 @@ export function LoginPage() {
   const locked = isApiError(error) && error.code === "login_locked";
   let message: string | undefined;
   if (invalid) message = t("login.invalidPassword");
-  else if (locked) message = t("login.lockedNotice", { seconds: error.body.retry_after_s ?? 60 });
+  else if (locked) message = t("login.lockedNotice", { count: error.body.retry_after_s ?? 60 });
   else if (error !== undefined) message = describeError(t, error);
   const messageId = `${id}-message`;
   const passwordId = `${id}-password`;

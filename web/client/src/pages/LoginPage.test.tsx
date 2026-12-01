@@ -1,5 +1,6 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FINE_POINTER } from "../shell/media";
@@ -148,6 +149,26 @@ describe("登入頁", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("鎖定（en）：1 秒用單數「1 second」", async () => {
+    await act(async () => {
+      await i18next.changeLanguage("en");
+    });
+    fetchMock.mockImplementation(async (input) =>
+      input === "/api/auth/methods"
+        ? json(200, {})
+        : json(429, { code: "login_locked", message: "locked", retry_after_s: 1 }),
+    );
+    renderRoute("/login");
+    const input = await screen.findByLabelText("Password");
+    await userEvent.type(input, "x");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Too many failed attempts. Sign-in is paused for 1 second.");
+    expect(i18next.t("login.lockedNotice", { count: 60 })).toBe(
+      "Too many failed attempts. Sign-in is paused for 60 seconds.",
+    );
   });
 
   it("其他錯誤（例如 500）也顯示在欄位下方，用一般的錯誤說明", async () => {

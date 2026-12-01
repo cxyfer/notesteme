@@ -88,7 +88,7 @@
     "locked": "连续失败次数过多，请在 {{seconds}} 秒后再试。",
     "oidc": "用 {{host}} 登录",
     "showPassword": "显示密码",
-    "lockedNotice": "连续失败次数过多，登录暂停 {{seconds}} 秒。",
+    "lockedNotice_other": "连续失败次数过多，登录暂停 {{count}} 秒。",
     "retryIn": "{{seconds}} 秒后可再试",
     "or": "或"
   },

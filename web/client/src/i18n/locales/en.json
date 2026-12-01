@@ -88,7 +88,8 @@
     "locked": "Too many failed attempts. Try again in {{seconds}} seconds.",
     "oidc": "Sign in with {{host}}",
     "showPassword": "Show password",
-    "lockedNotice": "Too many failed attempts. Sign-in is paused for {{seconds}} seconds.",
+    "lockedNotice_one": "Too many failed attempts. Sign-in is paused for {{count}} second.",
+    "lockedNotice_other": "Too many failed attempts. Sign-in is paused for {{count}} seconds.",
     "retryIn": "Try again in {{seconds}} s",
     "or": "or"
   },
