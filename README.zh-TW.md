@@ -17,13 +17,13 @@ Notesteme 是自行架設的服務，把影音（YouTube、Bilibili、Podcast、
 
 ## 功能
 
-- **匯入**：YouTube、Bilibili、Podcast RSS 與本機檔案（上傳或 inbox 資料夾）。字幕來源依你設定的語言順序嘗試，每個結果都經過品質檢查，不合格就換下一個來源。失敗時會給出分類過的原因與修正方式。
+- **匯入**：YouTube、Bilibili、Podcast RSS 與本機檔案（上傳或 inbox 資料夾）。平台字幕軌依你設定的語言順序挑選；沒有合適的時，依序嘗試 fallback 來源（Supadata、ASR），它們的結果要通過品質檢查（語言、純音樂、涵蓋率、重複句）才會採用。平台字幕軌不做品質檢查；付費來源的結果因涵蓋率或重複句被拒、又沒有其他來源可用時，仍會採用。失敗時會給出分類過的原因與修正方式。
 - **字幕**：取得平台字幕，沒有時用 ASR 轉錄。輸出 SRT、VTT、ASS（雙語、可設樣式）與 TXT，也可以把在外部編輯過的字幕匯入成新版本。時間戳取自來源，不由 LLM 產生。
 - **LLM 處理**：斷句、校正、句群翻譯與中文繁簡轉換（OpenCC）；prompt 可切換，模型可依步驟分別設定，並支援 prompt caching。
 - **筆記**：自動章節、SponsorBlock 標記、關鍵畫面擷取與選圖、筆記模板，可輸出到 vault（檔案系統或 git）並觸發 hook。
 - **訂閱與維運**：頻道、播放清單與合集的訂閱與排程，OPML 與 Google Takeout 匯入，摘要與每日／每週彙整通知，成本估算與預算，Batch API，字幕全文搜尋，每日備份與還原。
 - **Web UI**：媒體庫、影音詳情、任務佇列、Prompt 庫、處理方案、字幕樣式、筆記模板、訂閱、成本與設定。支援繁體中文、簡體中文與英文，有淺色與深色主題，內嵌在 binary 裡。
-- **CLI 與 MCP**：CLI 與 MCP 的能力和 Web UI 相同。MCP 提供 stdio（`notesteme mcp`）與 Streamable HTTP（`/mcp`，bearer token）兩種方式。
+- **CLI 與 MCP**：CLI 涵蓋 Web UI 的大部分功能。MCP 是給 Agent 用的較窄子集：新增影音、查詢影音與字幕、匯入編輯過的字幕、關鍵畫面、筆記、搜尋、列出與建立訂閱、繼續暫停的影音，以及領取、延長、提交與釋放 LLM 任務；不能修改或刪除訂閱，也不能管理設定。MCP 提供 stdio（`notesteme mcp`）與 Streamable HTTP（`/mcp`，bearer token）兩種方式。
 - **Hub**：獨立的 `notesteme-hub` 服務，用來分享校對後的字幕與筆記，並保留完整的來源紀錄（模型、prompt 版本、語言）。提供 OAuth 登入、權限、投票與檢舉、下架申請與自己的 MCP，使用 Postgres 與 S3 相容儲存。Client 不需要 Hub 也能完整運作。
 - **部署**：`linux/amd64` 與 `linux/arm64` 的 Docker image，並附 Client（local 與 VPS profile）與 Hub 的 Compose 檔。
 

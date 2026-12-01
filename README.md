@@ -17,13 +17,13 @@ The goals, scope and milestones are in [`docs/plan.md`](docs/plan.md) (in Chines
 
 ## Features
 
-- **Ingest**: YouTube, Bilibili, podcast RSS and local files (upload or an inbox folder). Subtitle sources are tried in your language order, each result goes through a quality check, and a failing source falls back to the next. Failures carry a classified reason and a suggested fix.
+- **Ingest**: YouTube, Bilibili, podcast RSS and local files (upload or an inbox folder). Platform subtitle tracks are picked by your language order. When none fits, fallback sources (Supadata, ASR) are tried in order, and their results go through a quality check (language, music-only, coverage, repeated lines) before they are accepted. Platform tracks are not quality-checked, and a paid result that fails coverage or repetition is still kept when no other source gives a usable one. Failures carry a classified reason and a suggested fix.
 - **Subtitles**: platform subtitles, or ASR when there are none. Export SRT, VTT, ASS (bilingual, with styles) and TXT, and import subtitles you edited elsewhere as a new version. Timestamps come from the source, not from an LLM.
 - **LLM processing**: segmentation, correction, sentence-group translation and Chinese script conversion (OpenCC), with switchable prompts, per-step model settings and prompt caching.
 - **Notes**: automatic chapters, SponsorBlock marks, key-frame extraction and selection, note templates, output to a vault (filesystem or git) and hooks.
 - **Subscriptions and operations**: channels, playlists and collections with scheduling, OPML and Google Takeout import, summary and digest notifications, cost estimates and budgets, the Batch API, full-text subtitle search, daily backups and restore.
 - **Web UI**: library, item detail, queue, prompts, profiles, subtitle styles, note templates, subscriptions, costs and settings. Traditional Chinese, Simplified Chinese and English, light and dark themes, embedded in the binary.
-- **CLI and MCP**: the CLI and MCP expose the same abilities as the Web UI. MCP is available over stdio (`notesteme mcp`) and Streamable HTTP (`/mcp`, bearer token).
+- **CLI and MCP**: the CLI covers most of what the Web UI does. MCP is a narrower subset aimed at agents: ingest, query items and transcripts, import edited subtitles, frames, notes, search, list and create subscriptions, continue paused items, and claim, extend, submit and release LLM tasks. It cannot edit or delete subscriptions or manage settings. MCP runs over stdio (`notesteme mcp`) and Streamable HTTP (`/mcp`, bearer token).
 - **Hub**: a separate `notesteme-hub` service for sharing proofread subtitles and notes with full provenance (models, prompt versions, languages). OAuth sign-in, permissions, votes and reports, takedown requests and its own MCP, on Postgres and S3-compatible storage. The Client works without it.
 - **Deployment**: Docker images for `linux/amd64` and `linux/arm64`, with Compose files for the Client (local and VPS profiles) and the Hub.
 
