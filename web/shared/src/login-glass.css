@@ -26,6 +26,8 @@
 
   position: relative;
   display: grid;
+  /* 欄寬不取內容的 min-content（密碼欄的固有寬度）：窄螢幕上卡片才不會比視窗寬、被 overflow 切掉 */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: var(--space-6) var(--space-4)
     calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
@@ -301,6 +303,12 @@
   border-color: var(--glass-edge);
   color: var(--text-primary);
   box-shadow: inset 0 1px 0 var(--glass-rim);
+  /* 「用 <主機名稱> 登入」：窄螢幕上折行（主機名稱沒有斷點時也斷開），完整顯示要登入的地方，不截斷。
+     上下的 padding 在單行時被 min-height 蓋過，高度仍是 48px */
+  padding-block: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 .login .button--outline:hover:not(:disabled) {
   border-color: var(--text-secondary);
