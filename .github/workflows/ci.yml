@@ -13,7 +13,7 @@ name: CI
 # 而 compose、arm64 執行、hub 重啟後資料還在這幾項 release.yml 自己沒有再驗。
 #
 # 只動到說明文件的變更不跑（push、pull_request）：docs/ 底下只有 docs/specs 會被測試讀取（features 的規格一致性檢查），
-# 其餘文件與根目錄的 README.md、RELEASING.md 不進任何建置或測試。workflow_call 不受 paths 影響，發布前一定完整執行。
+# 其餘文件與根目錄的 README.md、README.zh-TW.md、RELEASING.md 不進任何建置或測試。workflow_call 不受 paths 影響，發布前一定完整執行。
 # paths 依序比對、後面的規則覆蓋前面的，所以 docs/specs/** 要放在 !docs/** 之後。
 on:
   push:
@@ -24,6 +24,7 @@ on:
       - "!docs/**"
       - "docs/specs/**"
       - "!README.md"
+      - "!README.zh-TW.md"
       - "!RELEASING.md"
   pull_request:
     paths:
@@ -32,6 +33,7 @@ on:
       - "!docs/**"
       - "docs/specs/**"
       - "!README.md"
+      - "!README.zh-TW.md"
       - "!RELEASING.md"
   workflow_dispatch:
   # 發布 image 的 workflow 會先呼叫這裡的檢查，tag 指向未驗證的 commit 時不會發布。
