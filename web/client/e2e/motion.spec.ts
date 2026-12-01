@@ -5,12 +5,19 @@ import type { Page } from "@playwright/test";
 
 import { expect, test, waitReady } from "./support/test";
 
-/** 目前還在跑（running）的動畫與轉場 */
+/**
+ * 目前還在跑（running）的動畫與轉場。reduce 時 base.css 把長度縮成 0.01ms，虛擬列表每次改樣式都會產生這種轉場，
+ * 到下一個 frame 前仍是 running；總長 activeDuration（長度×次數）超過 1ms 的才算，無限重複的仍抓得到。
+ */
 async function running(page: Page) {
   return page.evaluate(() =>
     document
       .getAnimations()
-      .filter((a) => a.playState === "running")
+      .filter(
+        (a) =>
+          a.playState === "running" &&
+          Number(a.effect?.getComputedTiming().activeDuration ?? 0) > 1,
+      )
       .map((a) => {
         const e = a.effect as KeyframeEffect | null;
         const t = e?.target as Element | null;
@@ -70,8 +77,8 @@ test.describe("NFR-A11Y-3 reduced-motion", () => {
             const tick = () => {
               for (const a of document.getAnimations()) {
                 const timing = a.effect?.getComputedTiming();
-                // 0.01ms 的「動畫」等於沒有動畫；超過 1ms 的才算
-                if (a.playState === "running" && Number(timing?.duration ?? 0) > 1) {
+                // 和 running() 同一個條件：總長超過 1ms 的才算
+                if (a.playState === "running" && Number(timing?.activeDuration ?? 0) > 1) {
                   const t = (a.effect as KeyframeEffect).target as Element | null;
                   found.add(`${a.constructor.name} on ${t?.getAttribute("class")?.split(" ")[0]}`);
                 }
