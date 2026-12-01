@@ -389,10 +389,13 @@ func (t handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	select {
 	case <-w.committed:
 	case <-ctx.Done():
-		_ = pr.CloseWithError(ctx.Err())
+	}
+	// handler 看到取消就回傳時，committed 與 ctx.Done() 可能同時就緒，select 會隨機挑一個；取消優先。
+	if err := ctx.Err(); err != nil {
+		_ = pr.CloseWithError(err)
 		<-done
 		cancel()
-		return nil, ctx.Err()
+		return nil, err
 	}
 	return &http.Response{
 		Status:        fmt.Sprintf("%d %s", w.status, http.StatusText(w.status)),
