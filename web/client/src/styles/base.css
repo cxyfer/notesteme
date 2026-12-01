@@ -371,43 +371,22 @@ h3 {
 }
 
 /* ---------- Login ---------- */
+/* 登入（pages.md §13）：版面、玻璃與背景時間帶在 web/shared/src/login-glass.css；這裡是 Client 的高度與玻璃 token。
+   玻璃 token 疊在最壞的背景色上（淺色：Ink 的步驟帶；深色：Paper 的步驟帶、Cue 的播放頭）驗證對比，見 contrast.test.ts。 */
 .login {
   min-height: 100vh;
   min-height: 100svh;
-  display: grid;
-  place-items: center;
-  padding: var(--space-4);
-  position: relative;
-  overflow: hidden;
-}
-/* 背景的淡化時間帶（pages.md §13）：橫跨整個視窗、卡片後方，只是裝飾 */
-.login__ribbon {
-  position: absolute;
-  inset-inline: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  padding-inline: var(--space-4);
-  opacity: 0.35;
-  pointer-events: none;
-}
-.login__ribbon .sband {
-  --sband-track-h: 72px;
-  --sband-band-h: 6px;
-}
-.login__card {
-  position: relative;
-  width: min(360px, 100%);
-  background: var(--surface-panel);
-  border-radius: var(--radius-container);
-  padding: var(--space-8) var(--space-6);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-.login__mark {
-  margin: 0;
-  font-size: var(--font-24);
-  letter-spacing: -0.01em;
+  /* 玻璃本身：Sheet／Panel 半透明（mockup 是 0.62／0.64，為了對比加厚） */
+  --glass-fill: light-dark(rgb(250 251 250 / 0.78), rgb(27 36 49 / 0.84));
+  /* 欄位與玻璃按鈕的底 */
+  --glass-control: light-dark(rgb(255 255 255 / 0.62), rgb(19 26 36 / 0.55));
+  /* 欄位與玻璃按鈕的邊框（非文字元件 ≥ 3:1）：Pewter／Pewter Dim */
+  --glass-edge: light-dark(#5f6874, #97a1ad);
+  /* 指標柔光（soft-light）；深色以一般疊色估計上限 */
+  --glass-glow: light-dark(rgb(255 255 255 / 0.42), rgb(227 232 238 / 0.08));
+  /* 玻璃上的文字：背後可能是 Ink／Paper 的步驟帶，原本的 Pewter／Fault 不到 4.5:1，加深（深色加亮）一階 */
+  --on-glass-secondary: light-dark(#474f5a, #c8ced6);
+  --on-glass-failed: light-dark(#972f1f, #ffb8ad);
 }
 
 /* ---------- Settings（docs/ui/pages.md §12：左側分區、右側表單） ---------- */

@@ -3,6 +3,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { glassContrastCases } from "@shared/glassContrast";
+
 // vitest 的工作目錄是 web/hub（Hub 的配色見 tokens.css；對比門檻同 Client）。
 const css = readFileSync("src/styles/tokens.css", "utf8");
 const color = (name: string) => {
@@ -48,5 +50,17 @@ describe("token 對比", () => {
 
   it("Cue 於 Opal 不足 3:1（規則：淺色主題的黃色記號一律加 Ink 邊）", () => {
     expect(contrast(color("cue"), color("opal"))).toBeLessThan(3);
+  });
+});
+
+describe("登入頁的玻璃（pages.md §14，web/shared/src/login-glass.css）", () => {
+  // 玻璃疊在背景時間帶最壞的顏色上（淺色 Ink、深色 Paper／Cue），算法見 web/shared/src/glassContrast.ts
+  const { cases } = glassContrastCases(
+    css,
+    readFileSync("src/styles/base.css", "utf8"),
+    readFileSync("../shared/src/login-glass.css", "utf8"),
+  );
+  it.each(cases)("$theme：$what = $ratio（≥ $min）", ({ ratio, min }) => {
+    expect(ratio).toBeGreaterThanOrEqual(min);
   });
 });

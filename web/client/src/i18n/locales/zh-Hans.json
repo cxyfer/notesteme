@@ -86,7 +86,11 @@
     "submitting": "登录中…",
     "invalidPassword": "密码不正确。",
     "locked": "连续失败次数过多，请在 {{seconds}} 秒后再试。",
-    "oidc": "用 {{host}} 登录"
+    "oidc": "用 {{host}} 登录",
+    "showPassword": "显示密码",
+    "lockedNotice": "连续失败次数过多，登录暂停 {{seconds}} 秒。",
+    "retryIn": "{{seconds}} 秒后可再试",
+    "or": "或"
   },
   "errors": {
     "unauthorized": "尚未登录或登录已失效。",

@@ -7,6 +7,7 @@ import "./styles/base.css";
 import "./styles/components.css";
 import "@shared/status-band.css";
 import "@shared/diff.css";
+import "@shared/login-glass.css";
 import "./styles/library.css";
 import "./styles/tune.css";
 import "./styles/item.css";

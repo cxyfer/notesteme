@@ -184,22 +184,34 @@ h3 {
   }
 }
 
-/* ---------- 登入 ---------- */
+/* ---------- 登入（pages.md §14；玻璃與背景時間帶在 web/shared/src/login-glass.css） ---------- */
+/* 玻璃 token 依 Hub 的配色，疊在最壞的背景色上驗證對比（src/styles/contrast.test.ts）。 */
 .login {
   min-height: 70vh;
-  display: grid;
-  place-items: center;
-  padding: var(--space-4);
+  /* 玻璃本身：Sheet／Panel 半透明（mockup 是 0.62／0.64，為了對比加厚） */
+  --glass-fill: light-dark(rgb(253 251 246 / 0.78), rgb(28 37 33 / 0.84));
+  /* 欄位與玻璃按鈕的底 */
+  --glass-control: light-dark(rgb(255 255 255 / 0.62), rgb(20 27 24 / 0.55));
+  /* 欄位與玻璃按鈕的邊框（非文字元件 ≥ 3:1）：Pewter／Pewter Dim */
+  --glass-edge: light-dark(#5a615b, #9ba59d);
+  /* 指標柔光（soft-light）；深色以一般疊色估計上限 */
+  --glass-glow: light-dark(rgb(255 255 255 / 0.42), rgb(230 233 227 / 0.08));
+  /* 玻璃上的文字：背後可能是 Ink／Paper 的步驟帶，原本的 Pewter／Fault 不到 4.5:1，加深（深色加亮）一階 */
+  --on-glass-secondary: light-dark(#454c47, #c9cfc9);
+  --on-glass-failed: light-dark(#922e1c, #ffbaa9);
 }
-.login__card {
-  width: min(400px, 100%);
-  background: var(--surface-panel);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-container);
-  padding: var(--space-8) var(--space-6);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+/* 共用的 .login（login-glass.css）經由 hub.css 在這個檔案之後載入，所以用 .main .login 提高權重。
+   Hub 的 .login 只是內容區裡的一塊：不裁切（overflow: visible），卡片的落影（往下約 68px）才不會在盒子底緣
+   被切成一條硬邊；上下各留 72px，播放頭在卡片外露出一段，落影也落在盒子裡。 */
+.main .login {
+  overflow: visible;
+  padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+}
+/* 手機的 padding-top（34dvh）沿用共用的規則，只改桌面 */
+@media (min-width: 521px) {
+  .main .login {
+    padding-top: 72px;
+  }
 }
 .login__card h1 {
   margin: 0;

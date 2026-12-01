@@ -219,7 +219,7 @@ UI-1～UI-3 疊在這個骨架上。開發方式與專案慣例（目錄、路�
 | Prompt 庫、處理方案、字幕樣式 | 完成（UI-3a，見 10.8） | `web/client/src/pages/{prompts,profiles,styles}` |
 | 設定各分區、詞彙表與術語候選、設定匯出與匯入 | 完成（UI-3b，見 10.10；後端沒有的部分見 10.10 的「未做」） | `web/client/src/pages/settings` |
 | 影音詳情、佇列 | 完成（UI-2，見 10.6） | `web/client/src/pages/item`、`src/pages/queue` |
-| 登入頁背景的淡化時間帶（§13） | 完成（2026-11-25，見 10.28）：用 UI-1 的 `StatusBand`，固定示意資料、`aria-hidden`、lazy 載入 | `src/pages/{LoginPage,LoginRibbon}.tsx` |
+| 登入頁背景的時間帶（§13） | 完成（2026-11-25，見 10.28）；2026-12-01 換成 Liquid Glass 與 Client／Hub 共用的 `LoginBackdrop`（固定示意資料、`aria-hidden`、lazy 載入，見 10.35） | `src/pages/LoginPage.tsx`、`web/shared/src/{LoginBackdrop.tsx,login-glass.css}` |
 | 768–1279px 的收合導覽（只剩圖示） | 完成（2026-11-25，Phosphor Icons 一併引入，見 10.31） | `src/shell/{AppShell.tsx,media.ts,navIcons.ts}`、`src/styles/base.css` |
 | 訂閱、成本、筆記模板、設定的通知與預算、影音詳情的畫面與筆記 | 完成（UI-4，見 10.12） | `src/pages/{subscriptions,costs,noteTemplates}`、`src/pages/settings`、`src/pages/item/NotePanels.tsx` |
 | 字幕全文搜尋、術語審核、bundle 匯出與匯入、系統告警與備份、摘要與彙整、更好的字幕來源 | 完成（UI-5，見 10.14） | `src/pages/search`、`src/pages/settings`、`src/pages/item`、`src/pages/library` |
@@ -1052,3 +1052,82 @@ CI 實測：第一次全綠的是 scratch 分支的 run [45580704096](https://gi
 12. **手機的篩選列**：依 design-language.md §8.1，767px 以下篩選列收成一個「篩選（N）」按鈕（N 不含標題搜尋），搜尋欄與已套用的條件仍顯示。窄螢幕上媒體庫的其他堆疊（搜尋提示、儲存的檢視、選取列、長度放到標題下方）不在這次範圍。
 
 真實瀏覽器的檢查在 `web/client/e2e/layout.spec.ts`：搜尋表單的按鈕對齊（1280／375px）、詳情的頻道連結、導覽底部的登出靠左、375px 的時間刻度間距至少 8px、窄螢幕的篩選按鈕真的會收合。本機跑過 Chromium 與 Firefox；WebKit 在本機缺系統函式庫無法啟動，第一次執行會在 browser.yml。
+
+### 10.35 登入頁的 Liquid Glass（Client 與 Hub）（2026-12-01）
+
+owner 於 2026-12-01 選定 Liquid Glass 方向，並核准登入頁的 mockup。範圍只有 Client 與 Hub 的登入頁；規則記在 design-language.md §5.6，頁面規格在 pages.md §13、§14。
+
+**owner 的決定（已確認）**
+
+1. 背景用產品自己的時間帶，不用抽象的色塊。
+2. 圓角照 mockup：玻璃卡片 36px，支援 `corner-shape: squircle` 時 56px；欄位與按鈕是膠囊形（999px）。
+3. 卡片邊緣有跟著指標的柔光；觸控（coarse 指標）與 `prefers-reduced-motion` 時不畫。
+4. 範圍只有 Client 與 Hub 的登入頁。之後其他固定的外框分批改；捲動的列表列一律不用玻璃（PERF-10）。
+
+**實作**
+
+- **共用元件**：`web/shared/src/LoginBackdrop.tsx` 把 mockup 的 `drawRibbon()` 改寫成 React＋SVG。
+  - 資料固定，用固定種子的亂數，不呼叫 API。
+  - 純裝飾：`aria-hidden`、不能聚焦、不接收指標事件。
+  - viewBox 等於 ResizeObserver 量到的像素大小，所以文字與三角形不會被拉伸。
+  - Client 與 Hub 都以檔案路徑 lazy 載入。
+- **其他共用檔案**：
+  - `login-glass.css`：版面、玻璃、欄位、膠囊按鈕、各種退路。
+  - `loginGlow.ts`：柔光的座標直接寫進 CSS 變數，不經過 React state。
+- **取代舊元件**：Client 舊的 `LoginRibbon`（淡化的 `StatusBand`）已移除。
+- **Client 的初始 JS**：登入頁新增的程式讓初始 JS 從 288.9 KB 增加到 290.5 KB，所以登入頁改成 lazy route（同總覽、媒體庫）。改完後是 288.6 KB／300 KB，「顯示密碼」的圖示也跟著登入頁的 chunk 載入。Hub 的初始 JS 是 164.0 KB（原本 163.1 KB）。
+- **與 mockup 不同的地方**：
+  - **玻璃的填色比 mockup 厚**：淺色 0.62 → 0.78，深色 0.64 → 0.84。`backdrop-filter` 拿掉了 `brightness()`（深色會把背後的亮色再提亮）。原因：mockup 的對比是算在模糊後的波形上，這次要求以實際背景中最壞的顏色計算。
+    - 最壞的顏色：淺色是 Ink 的步驟帶；深色是 Paper 的步驟帶與 Cue 的播放頭。
+    - 計算方式：不算模糊。`saturate(1.6)` 在 sRGB 與 linearRGB 各算一次，取較差的值。深色的指標柔光用一般疊色估上限。
+    - 在 mockup 的填色下，Pewter／Fault 只有約 2.4:1，Pewter Dim／Fault Lit 只有約 1.5～1.8:1。
+  - **玻璃上的文字色另外加深**：次要文字與錯誤文字改用 `--on-glass-secondary`、`--on-glass-failed`（淺色更深，深色更亮）。
+  - **欄位邊框**：用 Pewter／Pewter Dim 的實線（≥ 3:1），不用 mockup 的 14% 淡邊。
+  - **焦點框**：欄位的焦點框改用 outline 畫（mockup 是 box-shadow），強制色彩模式下也看得到。
+  - **停用的主要按鈕**（鎖定倒數、送出中）：mockup 是半透明的 Ink 底加 Sheet 字。這裡改成玻璃欄位的底色、`--glass-edge` 邊框、`--on-glass-secondary` 字，倒數秒數的對比 ≥ 4.5:1；不用全站 `.button:disabled` 的半透明。
+  - **「顯示密碼」按下後焦點留在切換鈕上**：mockup 會把焦點移回密碼欄。留在切換鈕上，螢幕閱讀器才會讀出 `aria-pressed` 的新狀態。
+- **對比**：`src/styles/contrast.test.ts` 從 CSS 讀出實際的值計算，算法在 `web/shared/src/glassContrast.ts`。下表是最低值。
+
+| 組合（門檻） | Client 淺色 | Client 深色 | Hub 淺色 | Hub 深色 |
+|---|---|---|---|---|
+| 主要文字於玻璃（4.5） | 9.05 | 6.56 | 8.44 | 6.61 |
+| `--on-glass-secondary` 於玻璃（4.5） | 5.18 | 5.10 | 5.61 | 5.12 |
+| `--on-glass-failed` 於玻璃（4.5） | 4.79 | 4.89 | 5.07 | 4.96 |
+| 主要文字於欄位／玻璃按鈕（4.5） | 12.23 | 10.41 | 11.28 | 10.48 |
+| `--on-glass-secondary` 於欄位（倒數按鈕、顯示密碼）（4.5） | 7.00 | 8.10 | 7.50 | 8.11 |
+| `--glass-edge` 於玻璃（3） | 3.53 | 3.09 | 4.05 | 3.19 |
+| 焦點框於玻璃（3） | 9.05 | 5.13 | 8.44 | 3.74 |
+
+  不透明的退路（Sheet／Panel）上全部 ≥ 5.4。
+
+- **偏好設定**：
+  - `prefers-reduced-transparency` 或不支援 `backdrop-filter`：改用不透明的 Sheet／Panel。
+  - `prefers-reduced-motion`：不畫柔光，轉場立即完成。
+  - 強制色彩：拿掉背景與光影。
+  - `corner-shape` 放在 `@supports` 裡；backdrop-filter 有 `-webkit-` 前綴。
+  - 手機版的 `34dvh` 前一行有 `34vh` 的 fallback（Client 與 Hub 的 `src/styles/viewport.test.ts` 一併掃 `web/shared/src`，任何數值的 dvh／svh 前面都要有同屬性的 vh）。
+  - 不載入外部字型，時間軸的數字用 app 已有的 Barlow Semi Condensed 600。
+- **Hub**：內容與行為不變，都放進玻璃卡片：登入方式列表、讀取中、錯誤、空狀態、「你已經以 … 登入」、不依 email 合併的說明、下架申請的連結。時間帶畫在頂端列與頁尾之間的內容區。
+  - `.login` 不是整個視窗，而且共用的 `login-glass.css` 有 `overflow: hidden`：Hub 改成 `overflow: visible`（`.main .login`，因為 `hub.css` 較晚載入），卡片的落影（往下約 68px）不會在盒子底緣被切成一條硬邊。桌面上下各留 72px，手機只加下方的 72px，播放頭在卡片外露出一段後停在 `.login` 的邊緣。
+  - 手機與否以視窗寬度判斷（`matchMedia('(max-width: 520px)')`，與 CSS 的 `@media` 相同）：Hub 的 `.main` 有左右留白、桌面有傳統捲軸時，容器寬度比視窗窄，不再出現「背景用手機配置、卡片用桌面配置」。
+  - 手機配置的時間帶中線讀 `.login` 實際算出的 `padding-top`（`34dvh`），所以 Client 與 Hub 的卡片上緣都對齊時間帶中線；視窗 `resize`（含網址列伸縮改變 dvh）時重新量。
+- **訊息列**：事先保留兩行高度（48px）。en、zh-Hans 的鎖定訊息與網路錯誤會折成兩行，只保留一行時卡片會在訊息出現時長高。代價是欄位與按鈕之間比 mockup 多 24px 的空白。
+- **鎖定訊息帶秒數**：「連續失敗太多次，登入暫停 N 秒。」N 是鎖定當下的 `retry_after_s`，之後不變，所以 `role="alert"` 只朗讀一次。停用的按鈕不在 Tab 順序裡，只把秒數放在按鈕上時，鍵盤與螢幕閱讀器使用者聽不到要等多久。
+
+**待 owner 追認（mockup 有，但這次沒有明確要求的行為變更）**
+
+1. **錯誤改成欄位下方的訊息列**：不再用錯誤說明框（`ErrorCallout`）。訊息列事先保留兩行高度，出現時卡片不跳動。
+   - 密碼錯誤時，密碼欄標 `aria-invalid`，以 `aria-describedby` 連到訊息列。
+   - 網路錯誤與 5xx 也顯示在這裡，內容是一般的錯誤說明。
+2. **「顯示密碼」切換鈕**：只在登入頁，在本地實作，`TextField` 的預設不變。名稱固定，狀態用 `aria-pressed` 表示。
+3. **隱藏的帳號欄**：`autocomplete="username"`，固定值 `notesteme`，讓密碼管理器能存下並自動填入。
+4. **鎖定倒數改到按鈕上**：停用的按鈕顯示「N 秒後可再試」。
+   - 訊息改成「連續失敗太多次，登入暫停 N 秒。」（`login.lockedNotice`）：N 是鎖定當下的秒數、之後不變，只宣告一次，不每秒朗讀。
+   - 原本的 `login.locked`（「請在 N 秒後再試」，跟著倒數更新）仍給設定頁的修改密碼用。
+5. **登入頁改成 lazy route**：為了守住初始 JS 的預算。第一次打開登入頁會多讀一個小 chunk。
+
+**沒有驗證的部分**
+
+- 瀏覽器 e2e（Playwright 的 a11y、motion、layout）這次沒有跑。
+- 本機用 Chromium 看過 1280／390px 的淺色與深色。
+- Firefox、WebKit 與 Safari 的 `corner-shape`、`backdrop-filter` 都還沒有實測。

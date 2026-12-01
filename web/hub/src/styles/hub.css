@@ -1,6 +1,7 @@
 /* Hub UI 各頁的樣式（M5-S9）。token 見 tokens.css；共用元件的樣式在 components.css。 */
 @import "@shared/status-band.css";
 @import "@shared/diff.css";
+@import "@shared/login-glass.css";
 
 .mono {
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;

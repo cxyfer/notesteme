@@ -3,6 +3,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { glassContrastCases } from "@shared/glassContrast";
+
 // vitest 的工作目錄是 web/client。
 const css = readFileSync("src/styles/tokens.css", "utf8");
 const color = (name: string) => {
@@ -72,5 +74,17 @@ describe("token 對比", () => {
     const dark = blend(v.slice(4, 7), v[7]!, color("panel"));
     expect(contrast(light, color("sheet"))).toBeGreaterThanOrEqual(3);
     expect(contrast(dark, color("panel"))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("登入頁的玻璃（pages.md §13，web/shared/src/login-glass.css）", () => {
+  // 玻璃疊在背景時間帶最壞的顏色上（淺色 Ink、深色 Paper／Cue），算法見 web/shared/src/glassContrast.ts
+  const { cases } = glassContrastCases(
+    css,
+    readFileSync("src/styles/base.css", "utf8"),
+    readFileSync("../shared/src/login-glass.css", "utf8"),
+  );
+  it.each(cases)("$theme：$what = $ratio（≥ $min）", ({ ratio, min }) => {
+    expect(ratio).toBeGreaterThanOrEqual(min);
   });
 });
