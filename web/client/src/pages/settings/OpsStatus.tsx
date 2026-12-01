@@ -38,13 +38,13 @@ export function OpsStatus({ alerts, backup }: { alerts: Alert[] | null; backup: 
                       time: formatDateTime(a.since),
                       elapsed: formatElapsed(now - new Date(a.since).getTime()),
                     })}
-                    {a.key && (
-                      <>
-                        {" · "}
-                        <code>{a.key}</code>
-                      </>
-                    )}
                   </span>
+                  {a.key && (
+                    <span className="settings-row__meta">
+                      {t("settings.ops.keyLabel")}
+                      <code>{a.key}</code>
+                    </span>
+                  )}
                 </div>
               </li>
             ))}

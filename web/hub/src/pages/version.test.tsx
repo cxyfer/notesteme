@@ -153,6 +153,11 @@ describe("影片頁與比較", () => {
     const { router } = renderRoute("/videos/youtube/abc123");
     // 標題是使用者上傳的文字：原樣顯示
     expect(await screen.findByRole("heading", { level: 1, name: "<b>Talk</b>" })).toBeTruthy();
+    // design-language.md §8：影片 ID 與頻道是有名稱的欄位，不用「A · B · C」串接
+    const facts = screen.getByText("影片 ID").closest("dl")!;
+    expect(within(facts).getByText("youtube:abc123")).toBeTruthy();
+    expect(within(facts).getByText("Chan").previousElementSibling!.textContent).toBe("頻道");
+    expect(facts.textContent).not.toContain("·");
     expect(screen.getByRole("heading", { level: 2, name: "字幕 · 校正 · en" })).toBeTruthy();
     const boxes = screen.getAllByRole("checkbox", { name: "比較" });
     await userEvent.click(boxes[0]!);

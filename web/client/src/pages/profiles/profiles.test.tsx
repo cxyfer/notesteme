@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { expectNoA11yViolations } from "../../test/axe";
 import { apiError, mockApi } from "../../test/mockApi";
+import { expectHeaderAction } from "../../test/pageHead";
 import { renderRoute, signIn } from "../../test/render";
 import { profile, promptSummary, style } from "../../test/tuneFixtures";
 import { mergePatch, promptUsers, setPath, stripNulls } from "./profileModel";
@@ -96,6 +97,7 @@ describe("處理方案：列表", () => {
     signIn();
     const { container } = renderRoute("/profiles");
     await screen.findByRole("heading", { level: 1, name: "處理方案" });
+    await expectHeaderAction("新增處理方案");
     expect(await screen.findByRole("link", { name: "standard" })).toBeTruthy();
     expect(screen.getByText("預設")).toBeTruthy();
     expect(screen.getByText(/校正 API 處理，翻譯 不執行/)).toBeTruthy();

@@ -440,7 +440,7 @@ UI-1～UI-3 疊在這個骨架上。開發方式與專案慣例（目錄、路�
 | 計價表：內建與覆寫、確認日期與過期、確認內建計價表、新增或覆寫單價（已有單價時先確認舊價 → 新價）、移除覆寫（確認） | 完成 | `src/pages/costs/PricesPanel.tsx` |
 | 筆記模板列表（內建在前、版本、檢查數）、新增與複製（`from`） | 完成 | `src/pages/noteTemplates/NoteTemplatesPage.tsx` |
 | 筆記模板編輯（三欄）：模板內文、名稱、「閱讀」按鈕、可用變數、五項自動檢查（全部取消時送 `checks: []`）、另存新版本（422 顯示在內文旁）；內建唯讀只能複製；中欄連到 `note-default`、`note-map-default`；右欄用一部影音的筆記預覽已儲存的版本（`<id>@<版本>`），`409 no_note` 顯示說明（10.24 改成有修改時用草稿預覽、內文改用 CodeMirror） | 完成 | `NoteTemplateEditorPage.tsx` |
-| 設定的「通知」分區：端點列表（種類、主機／末四碼、事件、啟用狀態）、新增與編輯（四種 notifier 的欄位、密鑰只寫不讀、七個事件）、傳送測試通知與結果、停用與刪除（確認）、最近的通知（outbox） | 完成 | `src/pages/settings/NotificationsSection.tsx` |
+| 設定的「通知」分區：端點列表（類型、主機／末四碼、事件、啟用狀態）、新增與編輯（四種 notifier 的欄位、密鑰只寫不讀、七個事件）、傳送測試通知與結果、停用與刪除（確認）、最近的通知（outbox） | 完成 | `src/pages/settings/NotificationsSection.tsx` |
 | 設定的「預算」分區：月預算、單部上限、提醒門檻、預算時區；本月花費、預留與剩餘 | 完成 | `src/pages/settings/BudgetSection.tsx` |
 | 影音詳情的「畫面」分頁：印樣（只看選中的／全部候選）、時間（點擊跳播）、章節、圖說、排除原因、張數摘要與不足提示 | 完成 | `src/pages/item/NotePanels.tsx` |
 | 影音詳情的「筆記」分頁：閱讀字體渲染（標題、段落、清單、callout、表格、程式碼、連結只留 http／https 與站內路徑（2026-11-25 依 NFR-SEC-2 修正，原本放行 mailto，見 10.31）、wikilink 轉文字）、同一部影音的時間連結點擊跳播、`![[…frame_NNNN.jpg]]` 對應到畫面圖片、自動檢查、寫入 vault 的路徑與 commit、過時提示與「重新產生筆記」、下載 Markdown | 完成 | `NotePanels.tsx`、`src/notes` |
@@ -709,7 +709,7 @@ pages.md §12 的「服務與金鑰」要求每個 provider 都有「測試連�
 | 模型停用公告的資料 | 機制已有；目前沒有資料：2026-11-25 查證，程式內建的唯一模型 `whisper-large-v3-turbo` 不在 Groq 的官方停用清單，LLM 的模型都是使用者輸入的（見 SEC 待決問題） | `internal/providers.Deprecations` |
 
 1. **兩個清單**：API key 的清單（7 個服務商，照抄後端白名單）與 provider 目錄是不同的東西：目錄的 id 可以是設定檔中的任意名稱（例如 `whisperx`），而 `mistral`、`openai-compatible` 的 key 沒有對應的 provider 可以測試。所以 provider 目錄是獨立的面板，排在 API key 之後、Supadata 之前；原本的「命令類型的 provider」面板併進來，說明放在面板最後。
-2. **列的內容**：id 原樣顯示（不翻譯），下面一行是「種類 · type · 來源」；`command` 多一行「只能在設定檔中定義，這裡唯讀顯示」；停用公告每個模型一行（實線左框，和「尚未提供」的虛線區分）；`testable: false` 的按鈕停用並說明原因。目錄沒有任何新增、修改、刪除的按鈕。
+2. **列的內容**：id 原樣顯示（不翻譯），下面一行是~~「種類 · type · 來源」~~「種類：LLM；類型：anthropic；來源：內建」（**更正（2026-12-01，owner 決定）**：依 [design-language.md §8](design-language.md#8-取捨紀錄對照常見套版樣式的修正)，中繼資料不用「A · B · C」串接，改成有名稱的欄位；其他列的同類改動見 10.34）；`command` 多一行「只能在設定檔中定義，這裡唯讀顯示」；停用公告每個模型一行（實線左框，和「尚未提供」的虛線區分）；`testable: false` 的按鈕停用並說明原因。目錄沒有任何新增、修改、刪除的按鈕。
 3. **測試連線的按鈕**：可見文字是「測試連線」，可存取名稱是「測試連線：<id>」（含可見文字，WCAG 2.5.3）；請求帶 `?kind=`，同一個 id 有兩種 provider 時不會測錯。成功顯示「連線成功（N ms）。」（`role="status"`），`command` 顯示「找到指令且可以執行；沒有實際執行。」；不用後端的 `message`，三種語言才一致。
 4. **失敗的顯示**：用 `ErrorCallout`。`upstream_failed` 改用後端的訊息（含 provider 與狀態碼），因為前端字典的 `errors.upstream_failed` 是講 yt-dlp 的；`needs_action` 的 `actions` 是後端的文字，接在訊息後面（「建議動作：設定 API key。」），沿用 Prompt 庫試跑的做法；不做成按鈕，因為「設定 API key」就在同一頁上方。
 5. **還沒有改用的地方**：處理方案與試跑面板的 provider 欄位仍是文字輸入加內建 `datalist`（10.8 第 8 點）；改用目錄要決定是否列出設定檔的 LLM provider 與怎麼處理不在目錄中的舊值，留給之後的切片。
@@ -1052,3 +1052,21 @@ CI 實測：第一次全綠的是 scratch 分支的 run [45580704096](https://gi
 12. **手機的篩選列**：依 design-language.md §8.1，767px 以下篩選列收成一個「篩選（N）」按鈕（N 不含標題搜尋），搜尋欄與已套用的條件仍顯示。窄螢幕上媒體庫的其他堆疊（搜尋提示、儲存的檢視、選取列、長度放到標題下方）不在這次範圍。
 
 真實瀏覽器的檢查在 `web/client/e2e/layout.spec.ts`：搜尋表單的按鈕對齊（1280／375px）、詳情的頻道連結、導覽底部的登出靠左、375px 的時間刻度間距至少 8px、窄螢幕的篩選按鈕真的會收合。本機跑過 Chromium 與 Firefox；WebKit 在本機缺系統函式庫無法啟動，第一次執行會在 browser.yml。
+
+### 10.34 中繼資料不用「A · B · C」串接；頁首動作一律靠右（2026-12-01）
+
+一次稽核找到兩類與設計文件不一致的地方。owner 在 2026-12-01 決定兩條原則：中繼資料依 design-language.md §8，頁首動作放在標題列右側。逐處的寫法、範圍（訂閱詳情、字幕搜尋、Hub 影片頁也一併修改；Hub 的 `kindLabel` 等沒有修改）與佇列頁首的調整，都是「（2026-12-01，由實作者暫定，待 owner 追認）」。
+
+1. **中繼資料**：依 [design-language.md §8](design-language.md#8-取捨紀錄對照常見套版樣式的修正)，項目的中繼資料改成有名稱的欄位（「標籤：值」，同一行多個欄位用「；」分開）或自然語句；名稱列放識別名稱，停用時寫成「id（已停用）」；其他事實各自一行。分隔符號與標籤都在字典中；只有值要做成連結或 `<code>` 時，才在 JSX 中把元素接在字典的標籤（如「來源：」「對象：」）或整句（如頻道標題的「（{{key}}）」）後面。改動的地方：
+   - 設定 › 服務與金鑰的 provider 列：「LLM · anthropic · 內建」→「種類：LLM；類型：anthropic；來源：內建」（10.25 第 2 點已更正）。
+   - 通知端點列：「phone · ntfy · 已停用」→ 名稱「phone（已停用）」，下面一行「類型：ntfy」。ntfy、Discord 這類具體實作與 provider 列的 anthropic 同一層，所以通知端點表單的欄位名稱 `settings.notify.kindLabel` 也從「種類」改成「類型」；「種類」只留給 LLM／ASR 這類類別。
+   - 最近的通知的狀態欄：「已放棄 · 嘗試 6 次 · HTTP 500」→「已放棄，嘗試 6 次：HTTP 500」（另有只有次數、只有錯誤的句型）。
+   - 彙整列：「morning · 每天 08:00（Asia/Taipei）」與「只有訂閱帶進來的影音 · 送到 ops」→ 名稱「morning」，排程、範圍、「送到 ops」各一行。
+   - 系統告警：「從…起，已持續… · `/data`」→ 時間一行、「對象：`/data`」一行。
+   - 術語候選（頻道詞彙表）與術語審核：「時間 · 來源影音 · 已接受為…」→「提出於 <時間>」「來源：<影音>」（頻道詞彙表只有「來源影音」連結）與決定結果各一行；審核的頻道標題「頻道 · youtube:UC…」→「頻道（youtube:UC…）」。
+   - 訂閱詳情的「平台」：「YouTube · 頻道」→ 拆成「平台」與「種類」兩個欄位。
+   - 字幕搜尋結果：「en · 校正」→「校正（en）」。
+   - Hub 影片頁標題下：「youtube:abc123 · 頻道名稱」→「影片 ID」「頻道」兩個欄位（`facts`），與 Client 分享對話框的「影片 ID」、Hub 的「頻道 ID」「版本 ID」用語一致。
+
+   **沒有改的**：分頁標題（`usePageTitle` 的「頁 · Notesteme」是標題慣例，不是項目的中繼資料）；Hub 的版本名稱 `kindLabel`（「字幕 · 校正 · en」，當作標題、連結與頁面標題使用）與 Client 分享到 Hub 對話框中對應的版本名稱，這些是一個東西的名字，不是並列的事實，要改需另外決定；筆記 Markdown 的章節標題「## 標題 · [時間](連結)」是輸出格式（NOTE 規格），不是 UI。
+2. **頁首動作**：頁面層級的動作一律放在標題列右側的 `.page__actions`，窄螢幕放不下時換行（[pages.md](pages.md) 開頭的規則）。處理方案、Prompt 庫、字幕樣式、筆記模板、垃圾桶原本把按鈕緊接在 h1 後面，改成包在 `.page__actions` 中；佇列原本靠「Agent 同時認領上限」那段文字的 `margin-left: auto` 推到右邊，讀不到這個設定時「暫停佇列」就緊接在 h1 後面，現在兩者一起放進 `.page__actions`。佇列「失敗的任務」的 h2 列是區塊標題，不是頁首，不在這條規則內；媒體庫標題旁的總數不是動作。測試：`src/test/pageHead.ts` 的 `expectHeaderAction`，在六頁的既有測試中各檢查一次。

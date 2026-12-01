@@ -134,11 +134,11 @@ function ProviderCatalogRow({ provider: p }: { provider: ProviderInfo }) {
       <div className="settings-row__main">
         <span className="settings-row__name">{p.id}</span>
         <span className="settings-row__meta">
-          {[
-            t(`settings.services.kind.${p.kind}`),
-            p.type,
-            t(`settings.services.definedIn.${p.defined_in}`),
-          ].join(" · ")}
+          {t("settings.services.meta", {
+            kind: t(`settings.services.kind.${p.kind}`),
+            type: p.type,
+            source: t(`settings.services.definedIn.${p.defined_in}`),
+          })}
         </span>
         {isCommand && (
           <span className="settings-row__meta">{t("settings.services.commandReadOnly")}</span>

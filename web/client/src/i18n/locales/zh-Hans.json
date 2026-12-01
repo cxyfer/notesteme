@@ -1036,6 +1036,7 @@
         "builtin": "内置",
         "config_file": "配置文件"
       },
+      "meta": "种类：{{kind}}；类型：{{type}}；来源：{{source}}",
       "commandReadOnly": "command 类型：只能在配置文件中定义，这里只读显示。",
       "test": "测试连接",
       "testLabel": "测试连接：{{name}}",
@@ -1214,6 +1215,7 @@
       "candidatesTitle": "{{channel}} 的术语候选",
       "candidatesHint": "校正时模型提出、等待你核准的词。接受后加入这个频道的词汇表；不会自动加入。",
       "noCandidates": "没有等待核准的术语候选。",
+      "suggestedAt": "提出于 {{time}}",
       "fromItem": "来源音视频",
       "accept": "接受",
       "reject": "拒绝",
@@ -1243,7 +1245,9 @@
         "tooMany": "一次最多决定 100 项。",
         "select": "选择 {{term}}",
         "noChannel": "（频道已删除）",
+        "channelKey": "（{{key}}）",
         "noItem": "来源音视频已删除",
+        "sourceLabel": "来源：",
         "acceptedAs": "已接受为“{{term}}”，{{scope}}",
         "scope": "加到哪里",
         "scopeOf": "{{term}} 要加到哪里",
@@ -1387,7 +1391,8 @@
       "optional": "选填",
       "id": "id",
       "idRule": "小写英文字母、数字与 -，最多 40 个字符。",
-      "kindLabel": "种类",
+      "kindLabel": "类型",
+      "kindField": "类型：{{kind}}",
       "kind": {
         "ntfy": "ntfy",
         "discord": "Discord",
@@ -1425,7 +1430,7 @@
       "endsWith": "末四码 {{last4}}",
       "telegramSummary": "Chat {{chat}}，bot token 末四码 {{last4}}",
       "webhookSummary": "{{host}}，末四码 {{last4}}",
-      "disabled": "已停用",
+      "idDisabled": "{{id}}（已停用）",
       "test": "发送测试通知",
       "testOk": "已发送测试通知（HTTP {{status}}）",
       "testFailed": "测试通知没有送达：{{message}}",
@@ -1454,7 +1459,9 @@
         "sent": "已发送",
         "dropped": "已放弃"
       },
-      "attempts_other": "尝试 {{count}} 次"
+      "stateAttempts_other": "{{state}}，尝试 {{count}} 次",
+      "stateError": "{{state}}：{{error}}",
+      "stateAttemptsError_other": "{{state}}，尝试 {{count}} 次：{{error}}"
     },
     "budget": {
       "thisMonth": "本月（{{month}}）",
@@ -1478,6 +1485,7 @@
       "alertsHint": "每 15 分钟检查一次。条件解除后告警会从这里消失，并按通知设置发送解除通知。",
       "noAlerts": "目前没有告警。",
       "since": "从 {{time}} 起，已持续 {{elapsed}}",
+      "keyLabel": "对象：",
       "kind": {
         "backup_failed": "备份失败",
         "stuck_task": "任务没有进展",
@@ -1950,6 +1958,7 @@
     "col": {
       "source": "频道",
       "platform": "平台",
+      "kind": "种类",
       "schedule": "检查频率",
       "lastChecked": "上次检查",
       "nextCheck": "下次检查",
@@ -2244,6 +2253,7 @@
     "loading": "搜索中…",
     "none": "没有字幕含有“{{q}}”。",
     "total_other": "{{formatted}} 句符合",
+    "hitMeta": "{{variant}}（{{lang}}）",
     "fromLibrary": "搜索字幕内容",
     "fromLibraryQ": "在字幕内容中搜索“{{q}}”"
   },

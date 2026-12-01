@@ -99,6 +99,9 @@ describe("搜尋頁", () => {
     expect(container.querySelector("b")).toBeNull();
     expect(screen.getByText(/<b>/)).toBeTruthy();
     expect(screen.getByRole("heading", { level: 2, name: "影片 1" })).toBeTruthy();
+    // design-language.md §8：版本與語言寫成「校正（en）」，不用「A · B · C」串接
+    const metas = [...container.querySelectorAll(".search-hit__meta")].map((m) => m.textContent);
+    expect(metas).toEqual(["校正（en）", "校正（en）"]);
     await expectNoA11yViolations(container);
 
     await userEvent.setup().click(screen.getByRole("link", { name: /01:00/ }));

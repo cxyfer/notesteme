@@ -62,8 +62,14 @@ describe("設定：通知", () => {
     notifyApi();
     const { container } = await open("notifications");
     expect(await screen.findByText(/hooks\.example\.com，末四碼 abcd/)).toBeTruthy();
-    expect(screen.getByText(/phone · ntfy · 已停用/)).toBeTruthy();
-    expect(await screen.findByText(/已放棄 · 嘗試 6 次 · HTTP 500/)).toBeTruthy();
+    // design-language.md §8：名稱列只放 id，類型是有名稱的欄位，狀態寫成一句話
+    const phone = screen.getByText("phone（已停用）", { selector: ".settings-row__name" });
+    const phoneRow = phone.closest("li")!;
+    expect(within(phoneRow).getByText("類型：ntfy")).toBeTruthy();
+    const state = await screen.findByText("已放棄，嘗試 6 次：HTTP 500");
+    expect(state.tagName).toBe("TD");
+    for (const el of [...screen.getAllByRole("listitem"), state])
+      expect(el.textContent).not.toContain("·");
     await expectNoA11yViolations(container);
   });
 
@@ -82,7 +88,7 @@ describe("設定：通知", () => {
     await user.click(await screen.findByRole("button", { name: "新增通知端點" }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("id"), "hook");
-    await user.selectOptions(within(dialog).getByLabelText("種類"), "webhook");
+    await user.selectOptions(within(dialog).getByLabelText("類型"), "webhook");
     await user.type(within(dialog).getByLabelText("網址"), SECRET);
     await user.type(within(dialog).getByLabelText("簽章用的 secret"), "short");
     await user.click(within(dialog).getByRole("button", { name: "儲存變更" }));
@@ -102,7 +108,9 @@ describe("設定：通知", () => {
     const api = notifyApi({ "PATCH /api/notifiers/{id}": () => notifier("ops") });
     const user = userEvent.setup();
     await open("notifications");
-    const row = (await screen.findByText(/^ops · webhook/)).closest("li")!;
+    const row = (await screen.findByText("ops", { selector: ".settings-row__name" })).closest(
+      "li",
+    )!;
     await user.click(within(row).getByRole("button", { name: "編輯" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/已設定（末四碼 abcd）/)).toBeTruthy();
@@ -131,7 +139,9 @@ describe("設定：通知", () => {
     });
     const user = userEvent.setup();
     await open("notifications");
-    const row = (await screen.findByText(/^ops · webhook/)).closest("li")!;
+    const row = (await screen.findByText("ops", { selector: ".settings-row__name" })).closest(
+      "li",
+    )!;
     await user.click(within(row).getByRole("button", { name: "傳送測試通知" }));
     expect(await within(row).findByText(/測試通知沒有送達：通知端點回應 HTTP 404/)).toBeTruthy();
 

@@ -1036,6 +1036,7 @@
         "builtin": "內建",
         "config_file": "設定檔"
       },
+      "meta": "種類：{{kind}}；類型：{{type}}；來源：{{source}}",
       "commandReadOnly": "command 類型：只能在設定檔中定義，這裡唯讀顯示。",
       "test": "測試連線",
       "testLabel": "測試連線：{{name}}",
@@ -1214,6 +1215,7 @@
       "candidatesTitle": "{{channel}} 的術語候選",
       "candidatesHint": "校正時模型提出、等待你核可的詞。接受後加進這個頻道的詞彙表；不會自動加入。",
       "noCandidates": "沒有等待核可的術語候選。",
+      "suggestedAt": "提出於 {{time}}",
       "fromItem": "來源影音",
       "accept": "接受",
       "reject": "拒絕",
@@ -1243,7 +1245,9 @@
         "tooMany": "一次最多決定 100 項。",
         "select": "選取 {{term}}",
         "noChannel": "（頻道已刪除）",
+        "channelKey": "（{{key}}）",
         "noItem": "來源影音已刪除",
+        "sourceLabel": "來源：",
         "acceptedAs": "已接受為「{{term}}」，{{scope}}",
         "scope": "加到哪裡",
         "scopeOf": "{{term}} 要加到哪裡",
@@ -1387,7 +1391,8 @@
       "optional": "選填",
       "id": "id",
       "idRule": "小寫英文字母、數字與 -，最多 40 個字元。",
-      "kindLabel": "種類",
+      "kindLabel": "類型",
+      "kindField": "類型：{{kind}}",
       "kind": {
         "ntfy": "ntfy",
         "discord": "Discord",
@@ -1425,7 +1430,7 @@
       "endsWith": "末四碼 {{last4}}",
       "telegramSummary": "Chat {{chat}}，bot token 末四碼 {{last4}}",
       "webhookSummary": "{{host}}，末四碼 {{last4}}",
-      "disabled": "已停用",
+      "idDisabled": "{{id}}（已停用）",
       "test": "傳送測試通知",
       "testOk": "已送出測試通知（HTTP {{status}}）",
       "testFailed": "測試通知沒有送達：{{message}}",
@@ -1454,7 +1459,9 @@
         "sent": "已送出",
         "dropped": "已放棄"
       },
-      "attempts_other": "嘗試 {{count}} 次"
+      "stateAttempts_other": "{{state}}，嘗試 {{count}} 次",
+      "stateError": "{{state}}：{{error}}",
+      "stateAttemptsError_other": "{{state}}，嘗試 {{count}} 次：{{error}}"
     },
     "budget": {
       "thisMonth": "本月（{{month}}）",
@@ -1478,6 +1485,7 @@
       "alertsHint": "每 15 分鐘檢查一次。條件解除後告警會從這裡消失，並依通知設定送出解除通知。",
       "noAlerts": "目前沒有告警。",
       "since": "從 {{time}} 起，已持續 {{elapsed}}",
+      "keyLabel": "對象：",
       "kind": {
         "backup_failed": "備份失敗",
         "stuck_task": "任務沒有進展",
@@ -1950,6 +1958,7 @@
     "col": {
       "source": "頻道",
       "platform": "平台",
+      "kind": "種類",
       "schedule": "檢查頻率",
       "lastChecked": "上次檢查",
       "nextCheck": "下次檢查",
@@ -2244,6 +2253,7 @@
     "loading": "搜尋中…",
     "none": "沒有字幕含有「{{q}}」。",
     "total_other": "{{formatted}} 句符合",
+    "hitMeta": "{{variant}}（{{lang}}）",
     "fromLibrary": "搜尋字幕內容",
     "fromLibraryQ": "在字幕內容中搜尋「{{q}}」"
   },

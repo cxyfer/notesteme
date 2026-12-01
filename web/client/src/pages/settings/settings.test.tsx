@@ -165,7 +165,7 @@ function settingsApi(routes: Record<string, MockHandler> = {}) {
           id: "c1",
           term: "码农高天",
           state: "pending",
-          item_id: "",
+          item_id: "i1",
           created_at: "2026-11-20T00:00:00Z",
         },
         {
@@ -278,7 +278,9 @@ describe("服務與金鑰", () => {
       "voxtral",
       "whisperx",
     ]);
-    expect(within(rows[0]!).getByText("LLM · anthropic · 內建")).toBeTruthy();
+    // design-language.md §8：中繼資料是有名稱的欄位，不用「A · B · C」串接
+    expect(within(rows[0]!).getByText("種類：LLM；類型：anthropic；來源：內建")).toBeTruthy();
+    for (const r of rows) expect(r.textContent).not.toContain("·");
     expect(
       within(rows[0]!).getByText(
         /停用公告：模型 fake-model-1 在 2099-01-31 停止服務。 建議改用 fake-model-2。/,
@@ -605,7 +607,13 @@ describe("詞彙表與術語候選", () => {
         return { id: "c1", term: "码农高天", state: "accepted", item_id: "", created_at: "" };
       },
     });
-    await userEvent.click(await openChannel());
+    const accept = await openChannel();
+    // design-language.md §8：提出時間與來源影音各自一行，不用「A · B · C」串接
+    const row = accept.closest("li")!;
+    expect(within(row).getByText(/^提出於 /)).toBeTruthy();
+    expect(within(row).getByRole("link", { name: "來源影音" })).toBeTruthy();
+    expect(row.textContent).not.toContain("·");
+    await userEvent.click(accept);
     expect(await screen.findByText("已接受 码农高天，已加進頻道詞彙表")).toBeTruthy();
     expect(body).toEqual({ state: "accepted" });
     expect(api.calls("PATCH", "/api/channels/youtube%3AUC123/term-candidates/c1")).toHaveLength(1);

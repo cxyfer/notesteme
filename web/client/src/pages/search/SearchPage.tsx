@@ -217,7 +217,10 @@ function Hit({ r }: { r: Result }) {
         {r.after && <span className="search-hit__context"> {r.after}</span>}
       </span>
       <span className="search-hit__meta secondary">
-        {r.lang} · {t(`item.cues.modes.${r.variant}`, { defaultValue: r.variant })}
+        {t("search.hitMeta", {
+          variant: t(`item.cues.modes.${r.variant}`, { defaultValue: r.variant }),
+          lang: r.lang,
+        })}
       </span>
     </Link>
   );
