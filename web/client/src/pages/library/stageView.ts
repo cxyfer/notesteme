@@ -1,9 +1,11 @@
 // 步驟狀態 → 畫面上的狀態（StatusBadge、StatusBand、狀態欄的文字）。
+import type { TFunction } from "i18next";
+
 import type { components } from "../../api/schema";
 import type { Status } from "../../components";
 import type { BandStatus } from "@shared";
 
-import { STAGES, type ErrorClass, type Stage } from "./filters";
+import { ERROR_CLASSES, STAGES, type ErrorClass, type Stage } from "./filters";
 
 export type ApiStage = components["schemas"]["Stage"];
 export type ApiItem = components["schemas"]["ListedItem"];
@@ -34,6 +36,21 @@ export function badgeStatus(s: Pick<ApiStage, "status" | "block_reason">): Statu
     default:
       return "pending";
   }
+}
+
+/**
+ * 停住或失敗的原因（block_reason 或 error_class）→ 在地化文字。
+ * 認不得的代碼（例如舊資料、假資料的 "transient"）不顯示原文，改用 fallback 狀態的文字。
+ */
+export function reasonLabel(
+  t: TFunction,
+  reason: string | null | undefined,
+  fallback: Status,
+): string {
+  if (reason === "awaiting_user") return t("status.awaiting_user");
+  if (reason && (ERROR_CLASSES as readonly string[]).includes(reason))
+    return t(`errorClass.${reason}`);
+  return t(`status.${fallback}`);
 }
 
 export function bandStatus(s: Pick<ApiStage, "status"> | undefined): BandStatus {

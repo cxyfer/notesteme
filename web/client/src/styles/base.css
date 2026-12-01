@@ -104,11 +104,15 @@ h3 {
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   min-height: 100vh;
+  /* 手機的網址列：100vh 是收起時的高度，內容不多也會捲動；svh 是展開時的高度，捲動時不重排（上一行是舊瀏覽器的 fallback） */
+  min-height: 100svh;
 }
 .nav {
   position: sticky;
   top: 0;
   height: 100vh;
+  /* sticky 側欄跟著目前可見的高度（工具列收合時，底部的「更多」與登出仍在畫面內） */
+  height: 100dvh;
   /* 很矮的視窗（例如 1000×400）：項目比視窗高時在側欄裡捲動，不溢出到版面外 */
   overflow-y: auto;
   display: flex;
@@ -161,6 +165,13 @@ h3 {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2);
+}
+/* 登出與上面偏好設定的標籤一樣靠左（.button 預設置中）。
+   同一個 footer 也在「偏好設定與登出」與「更多」對話框裡，規則一起套用。
+   仍是整列寬，點擊範圍不變；文字對齊標籤（只差 1px 框線）。 */
+.nav__footer > .button {
+  justify-content: flex-start;
+  padding-inline: 0;
 }
 .icon {
   flex: none;
@@ -362,6 +373,7 @@ h3 {
 /* ---------- Login ---------- */
 .login {
   min-height: 100vh;
+  min-height: 100svh;
   display: grid;
   place-items: center;
   padding: var(--space-4);

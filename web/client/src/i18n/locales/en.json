@@ -281,7 +281,10 @@
       "clearFilters": "Clear filters",
       "moreCount_other": "More filters ({{count}})",
       "moreCount_one": "More filters ({{count}})",
-      "hasNote": "Only items with a note"
+      "hasNote": "Only items with a note",
+      "toggle": "Filters",
+      "toggleCount_one": "Filters ({{count}})",
+      "toggleCount_other": "Filters ({{count}})"
     },
     "chips": {
       "q": "Title contains “{{value}}”",
@@ -2419,7 +2422,9 @@
       "dropped_other": "{{formatted}} notifications were not delivered in the last 24 hours",
       "droppedLine": "The “{{event}}” notification to {{notifier}} was not delivered.",
       "notifySettings": "View notification settings"
-    }
+    },
+    "needMessage": "{{stage}}: {{message}}",
+    "needNoMessage": "{{stage}} is stopped. Open the item to see its log."
   },
   "trash": {
     "title": "Trash",

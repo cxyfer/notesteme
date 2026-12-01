@@ -178,6 +178,8 @@ src/
 
 `tokens.css` 用 `light-dark()` 與 `color-scheme`：JS 載入前跟隨系統（`prefers-color-scheme`）；使用者選擇的主題存在 `localStorage`（`notesteme.theme`），由 `main.tsx` 在第一次渲染前套用成 `<html data-theme>`。CSP 不允許 inline script，所以手動選擇與系統不同時，載入 JS 之前可能短暫看到系統的主題。
 
+`index.html` 的兩個 `theme-color` meta（網址列與 PWA 標題列的顏色）與 tokens 的 Opal／Booth（`--surface-app`）相同，`src/styles/themeColor.test.ts` 會比對；手動選擇主題時由 `applyTheme` 改寫它們的 `media`。manifest 的 `theme_color` 是 Ink（和 icon 的底色一致，用在 splash），刻意和 meta 不同。
+
 ### Bundle 預算
 
 初始載入的 JS（gzip）< 300KB（NFR-PERF-10，UI-0 約 137KB，UI-1 約 174KB，UI-3a 約 198KB；CodeMirror 在 `/prompts/$id` 的 lazy chunk）。`npm run check:bundle` 計算 `index.html` 直接引用的 module script 與 modulepreload。加入大型相依（CodeMirror、TanStack Table）時放在 lazy route 裡。

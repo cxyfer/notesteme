@@ -477,7 +477,7 @@ describe("新增抽屜", () => {
         .getAllByRole("checkbox")
         .map((c) => c.parentElement!.textContent),
     ).toEqual(["Supadata", "Groq 語音轉錄"]);
-    await userEvent.click(within(sources).getByRole("button", { name: "把Groq 語音轉錄往前移" }));
+    await userEvent.click(within(sources).getByRole("button", { name: "把 Groq 語音轉錄往前移" }));
     // 步驟：處理方案沒有開啟的不能打開
     const stages = within(dialog).getByRole("group", { name: "步驟" });
     expect(within(stages).getByRole("checkbox", { name: /關鍵畫面/ })).toHaveProperty(
@@ -547,7 +547,7 @@ describe("新增抽屜", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "調整這次的設定" }));
     const sources = within(dialog).getByRole("group", { name: "字幕來源" });
     await userEvent.click(
-      await within(sources).findByRole("button", { name: "把Groq 語音轉錄往前移" }),
+      await within(sources).findByRole("button", { name: "把 Groq 語音轉錄往前移" }),
     );
     await userEvent.selectOptions(within(dialog).getByLabelText("處理方案"), "notes");
     expect(

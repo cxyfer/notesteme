@@ -1,4 +1,5 @@
 // 錯誤說明框（UI 原則 3：出錯時告訴使用者怎麼修）：錯誤類別、訊息、可以直接處理的按鈕。
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { describeError } from "../api/describeError";
@@ -20,6 +21,8 @@ export interface ErrorCalloutProps {
   error: unknown;
   /** 省略時依狀態碼推測：網路錯誤與 5xx 是 retryable，其餘是 needs_action */
   category?: ErrorCategory;
+  /** 取代類別那一行（例如列表裡放項目標題，區塊標題已經說明類別時）；省略時顯示錯誤類別 */
+  title?: ReactNode;
   /** 覆寫顯示的訊息（例如頁面自己有更具體的說明） */
   message?: string;
   actions?: ErrorAction[];
@@ -39,6 +42,7 @@ export function ErrorCallout({
   error,
   category,
   message,
+  title,
   actions = [],
   live = true,
 }: ErrorCalloutProps) {
@@ -47,7 +51,7 @@ export function ErrorCallout({
   return (
     <div className="callout" role={live ? "alert" : undefined} data-category={cat}>
       <Icon icon={WarningCircle} size={16} className="callout__icon" />
-      <p className="callout__category">{t(`errors.category.${cat}`)}</p>
+      <p className="callout__category">{title ?? t(`errors.category.${cat}`)}</p>
       <p className="callout__message">{message ?? describeError(t, error)}</p>
       {actions.length > 0 && (
         <div className="callout__actions">

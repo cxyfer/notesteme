@@ -821,3 +821,36 @@ func sha256hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
+
+// 詳情帶頻道名稱（同列表的 ChannelNames）；頻道沒有名稱時是空字串。
+func TestItemDetailChannelName(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	res, err := r.p.Ingest(ctx, IngestRequest{URL: "https://youtu.be/abc123xxxxx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := res[0].Item
+	if d, err := r.p.Item(ctx, it.ID); err != nil || d.ChannelName != "" {
+		t.Fatalf("沒有頻道：%q, %v", d.ChannelName, err)
+	}
+	for _, c := range []struct {
+		ch   store.Channel
+		want string
+	}{
+		{store.Channel{Platform: "youtube", ExternalID: "UCx", Title: "Fireship"}, "Fireship"},
+		{store.Channel{Platform: "youtube", ExternalID: "UCempty"}, ""},
+	} {
+		chID, err := r.st.Write().UpsertChannel(ctx, c.ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.st.Write().UpdateItemMeta(ctx, it.ID, store.ItemMeta{Title: it.Title, ChannelID: chID}); err != nil {
+			t.Fatal(err)
+		}
+		d, err := r.p.Item(ctx, it.ID)
+		if err != nil || d.Item.ChannelID != chID || d.ChannelName != c.want {
+			t.Errorf("頻道 %s：ChannelName = %q（預期 %q）, %v", c.ch.ExternalID, d.ChannelName, c.want, err)
+		}
+	}
+}

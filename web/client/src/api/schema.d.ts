@@ -3029,6 +3029,8 @@ export interface components {
       /** @description 事後發現的更好字幕來源（SRC-R23）；沒有時是 null */
       better_source: components["schemas"]["ItemBetterSource"] | null;
       channel_id?: string;
+      /** @description 頻道名稱；沒有頻道或頻道還沒有名稱時省略 */
+      channel_name?: string;
       /** @description 章節，依開始時間排序；沒有章節時是空陣列，chapters 步驟沒有產生過產出時沒有這個欄位 */
       chapters?: components["schemas"]["Chapter"][];
       /** Format: date-time */

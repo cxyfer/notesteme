@@ -284,6 +284,7 @@
   position: relative;
 }
 .cues__list.vlist {
+  height: max(320px, calc(100vh - 420px)); /* 舊瀏覽器的 fallback */
   height: max(320px, calc(100dvh - 420px));
 }
 .cues__follow {
@@ -510,19 +511,31 @@
   font-size: var(--font-16);
   font-weight: 600;
 }
+/* 並行名額：扁長條，不是方格（1:1 的空心方格看起來像缺字的 □）；已用的是實心滿高，空位是半高、至少 3:1 的 --slot-idle */
 .lane__slots {
   display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
+  align-items: center;
+  gap: var(--space-1);
+  inline-size: calc(var(--space-8) * 5); /* 160px：固定寬度，上限多少都不會撐開欄位 */
+  max-inline-size: 100%;
+  block-size: var(--space-2);
+}
+.lane__slots[data-dense] {
+  gap: 0; /* 超過 8 格就是連續的比例條：1～64 格都放得進 160px */
 }
 .lane__slot {
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid var(--state-done);
-  border-radius: 2px;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: var(--space-1);
+  border-radius: var(--radius-mark);
+  background: var(--slot-idle);
 }
 .lane__slot[data-used] {
+  block-size: var(--space-2);
   background: var(--state-done);
+}
+.lane__slots[data-dense] .lane__slot {
+  border-radius: 0;
 }
 .lane__controls {
   display: flex;

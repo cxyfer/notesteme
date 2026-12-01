@@ -468,3 +468,52 @@ func TestCuesCorruptArtifactReruns(t *testing.T) {
 		t.Errorf("重新處理後 = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// 詳情與其他回傳 ItemDetail 的路由都帶頻道名稱（同列表的 channel_name）；沒有頻道或頻道沒有名稱時省略。
+func TestItemDetailChannelName(t *testing.T) {
+	r := newItemsRig(t)
+	ctx := context.Background()
+	id := decode[itemsBody](t, r.owner("POST", "/api/items", `{"url":"https://youtu.be/abc123xxxxx"}`)).Items[0].ID
+	other := decode[itemsBody](t, r.owner("POST", "/api/items", `{"url":"https://youtu.be/other000001"}`)).Items[0].ID
+	noChan := decode[itemsBody](t, r.owner("POST", "/api/items", `{"url":"https://youtu.be/nochan00001"}`)).Items[0].ID
+	if err := r.worker.RunUntilIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	setChannel := func(itemID string, ch store.Channel) string {
+		t.Helper()
+		chID, err := r.st.Write().UpsertChannel(ctx, ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		it, err := r.st.Read().ItemByID(ctx, itemID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.st.Write().UpdateItemMeta(ctx, itemID, store.ItemMeta{Title: it.Title, ChannelID: chID}); err != nil {
+			t.Fatal(err)
+		}
+		return chID
+	}
+	chID := setChannel(id, store.Channel{Platform: "youtube", ExternalID: "UCx", Title: "Fireship"})
+	setChannel(other, store.Channel{Platform: "youtube", ExternalID: "UCempty"})
+
+	d := decode[ItemDetail](t, r.owner("GET", "/api/items/"+id, ""))
+	if d.ChannelID != chID || d.ChannelName != "Fireship" {
+		t.Errorf("詳情的頻道 = %v %q", d.ChannelID, d.ChannelName)
+	}
+	// 另一條回傳 ItemDetail 的路由（重跑）也有名稱。
+	rec := r.owner("POST", "/api/items/"+id+"/rerun", `{"from":"normalize"}`)
+	if rec.Code != 202 {
+		t.Fatalf("rerun = %d %s", rec.Code, rec.Body)
+	}
+	if got := decode[ItemDetail](t, rec).ChannelName; got != "Fireship" {
+		t.Errorf("rerun 的 channel_name = %q", got)
+	}
+	// 頻道沒有名稱、或沒有頻道：沒有 channel_name 這個 key。
+	for _, x := range []string{other, noChan} {
+		raw := decode[map[string]any](t, r.owner("GET", "/api/items/"+x, ""))
+		if v, ok := raw["channel_name"]; ok {
+			t.Errorf("%s 不應有 channel_name：%v", x, v)
+		}
+	}
+}
