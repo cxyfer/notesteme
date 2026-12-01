@@ -53,6 +53,12 @@ describe("設定：系統告警與備份（OPS）", () => {
     );
     expect(screen.getByText("磁碟空間不足")).toBeTruthy();
     expect(screen.getByText("/data 已使用 93%。")).toBeTruthy();
+    // design-language.md §8：對象是有名稱的欄位，不接在時間後面
+    const target = screen.getByText(
+      (_, el) =>
+        el?.classList.contains("settings-row__meta") === true && el.textContent === "對象：/data",
+    );
+    expect(target.closest("li")!.textContent).not.toContain("·");
     expect(screen.getAllByText(/已持續 2 小時/)).toHaveLength(2);
     // 認不得的種類原樣顯示
     expect(screen.getByText("new_kind")).toBeTruthy();

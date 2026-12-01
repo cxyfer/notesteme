@@ -174,12 +174,14 @@ export function QueuePage() {
     <div className="queue">
       <div className="page__head">
         <h1 className="page__title">{t("pages.queue.title")}</h1>
-        <AgentMaxClaims />
-        {q && (
-          <Button onClick={togglePauseAll} disabled={control.isPending}>
-            {q.paused ? t("queue.resumeAll") : t("queue.pauseAll")}
-          </Button>
-        )}
+        <div className="page__actions">
+          <AgentMaxClaims />
+          {q && (
+            <Button onClick={togglePauseAll} disabled={control.isPending}>
+              {q.paused ? t("queue.resumeAll") : t("queue.pauseAll")}
+            </Button>
+          )}
+        </div>
       </div>
 
       {q?.paused && (

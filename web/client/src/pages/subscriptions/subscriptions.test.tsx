@@ -218,6 +218,13 @@ describe("訂閱：詳情", () => {
     await screen.findByRole("heading", { level: 1, name: "码农高天" });
     expect(await screen.findByRole("link", { name: "新影片" })).toBeTruthy();
     expect(screen.getByText("略過：Shorts")).toBeTruthy();
+    // design-language.md §8：平台與種類是兩個欄位，不用「A · B · C」串接
+    const platform = screen.getByText("平台", { selector: "dt" }).nextElementSibling!;
+    expect(platform.textContent).toBe("YouTube");
+    expect(screen.getByText("種類", { selector: "dt" }).nextElementSibling!.textContent).toBe(
+      "頻道",
+    );
+    expect(platform.closest("dl")!.textContent).not.toContain("·");
     expect((screen.getByLabelText("檢查頻率") as HTMLSelectElement).value).toBe("6h");
     await expectNoA11yViolations(container);
   });

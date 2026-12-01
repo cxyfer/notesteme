@@ -6,6 +6,7 @@ import { invalidationTable } from "../../events/invalidation";
 import { expectNoA11yViolations } from "../../test/axe";
 import { detail, item, queueStatus, stage } from "../../test/fixtures";
 import { apiError, mockApi, type MockHandler } from "../../test/mockApi";
+import { expectHeaderAction } from "../../test/pageHead";
 import { renderRoute, signIn } from "../../test/render";
 import { filterTasks, validateQueueSearch, type QueueTask } from "./filters";
 
@@ -101,6 +102,7 @@ describe("佇列：通道", () => {
       },
     });
     await openQueue();
+    await expectHeaderAction("暫停佇列");
     await userEvent.click(screen.getByRole("button", { name: "暫停LLM" }));
     expect(JSON.parse(api.calls("POST", "/api/queue/pause")[0]!.init.body as string)).toEqual({
       class: "llm",

@@ -40,8 +40,14 @@ describe("設定：術語審核（GLOS-R7）", () => {
     const api = reviewApi();
     const { container } = await open();
     const groups = screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent);
-    expect(groups).toEqual(["頻道 c1 · youtube:UCc1", "頻道 c2 · youtube:UCc2"]);
+    expect(groups).toEqual(["頻道 c1（youtube:UCc1）", "頻道 c2（youtube:UCc2）"]);
     expect(screen.getByText(/來源影音已刪除/)).toBeTruthy();
+    // design-language.md §8：提出時間與來源各自一行，不用「A · B · C」串接
+    const row = screen.getByText("Kubernetees").closest("li")!;
+    expect(within(row).getByText(/^提出於 /)).toBeTruthy();
+    expect(within(row).getByRole("link").parentElement!.textContent).toMatch(/^來源：/);
+    for (const el of [...screen.getAllByRole("heading", { level: 4 }), row])
+      expect(el.textContent).not.toContain("·");
     expect(api.calls("GET", "/api/term-candidates")[0]!.url.search).toBe("?state=pending&limit=50");
     await expectNoA11yViolations(container);
   });

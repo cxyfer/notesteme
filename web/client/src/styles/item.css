@@ -575,8 +575,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* 在 .page__actions 裡，與「暫停佇列／繼續處理」按鈕並排；靠右由 .page__actions 負責 */
 .queue__agent-claims {
-  margin: 0 0 0 auto;
+  margin: 0;
+  align-self: center;
 }
 /* 紀錄分頁的產出版本與比較（LIB-R25） */
 .versions {

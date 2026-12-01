@@ -169,10 +169,11 @@ function SubscriptionView({ s }: { s: SubscriptionView }) {
         </div>
         <div>
           <dt>{t("subs.col.platform")}</dt>
-          <dd>
-            {t(`platform.${s.platform}`, { defaultValue: s.platform })} ·{" "}
-            {t(`subs.kind.${s.kind}`, { defaultValue: s.kind })}
-          </dd>
+          <dd>{t(`platform.${s.platform}`, { defaultValue: s.platform })}</dd>
+        </div>
+        <div>
+          <dt>{t("subs.col.kind")}</dt>
+          <dd>{t(`subs.kind.${s.kind}`, { defaultValue: s.kind })}</dd>
         </div>
         <div>
           <dt>{t("subs.col.lastChecked")}</dt>

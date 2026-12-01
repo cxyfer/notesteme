@@ -29,7 +29,9 @@ export function StylesPage() {
     <>
       <div className="page__head">
         <h1 className="page__title">{t("pages.styles.title")}</h1>
-        <Button onClick={() => setImporting(true)}>{t("styles.importOpen")}</Button>
+        <div className="page__actions">
+          <Button onClick={() => setImporting(true)}>{t("styles.importOpen")}</Button>
+        </div>
       </div>
       <p className="secondary page__lead">{t("styles.lead")}</p>
       {styles.isPending && <Spinner label={t("common.loading")} />}
