@@ -23,11 +23,11 @@ function rule(selectors: string): Record<string, string> {
 }
 
 describe("佇列的名額量條（.lane__slot）", () => {
-  it("空位是淡色半高的段，沒有描邊", () => {
+  it("空位是半高的段，沒有描邊", () => {
     const r = rule(".lane__slot");
     expect(r["border"]).toBeUndefined();
     expect(r["width"]).toBeUndefined();
-    expect(r["background"]).toBe("var(--density-fill)");
+    expect(r["background"]).toBe("var(--slot-idle)");
     expect(r["block-size"]).toBe("var(--space-1)");
     expect(r["border-radius"]).toBe("var(--radius-mark)");
   });
