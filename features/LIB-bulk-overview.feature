@@ -162,7 +162,7 @@ Feature: Bulk actions and the overview
       | body                                                                                | path    | message                    |
       | { "action": "mark_read", "ids": [] }                                                | ids     | 至少要選一部影音。         |
       | { "action": "pause", "ids": ["yt:bulk01xxxxx"] }                                    | action  | 不支援的批次動作 pause。   |
-      | { "action": "rerun", "ids": ["yt:bulk01xxxxx"], "from": "proofread" }               | from    | from 必須是 pipeline 的步驟。 |
+      | { "action": "rerun", "ids": ["yt:bulk01xxxxx"], "from": "nonexistent" }             | from    | from 必須是 pipeline 的步驟。 |
       | { "action": "change_profile", "ids": ["yt:bulk01xxxxx"], "profile": "nope", "from": "correct" } | profile | 找不到處理方案 nope。      |
 
   @LIB-08 @LIB-R16

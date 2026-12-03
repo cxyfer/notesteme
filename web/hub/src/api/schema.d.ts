@@ -2859,7 +2859,7 @@ export interface operations {
         lang?: string;
         /** @description transcript、chapters、note 或 frames */
         kind?: string;
-        /** @description source、normalized、segmented、corrected、translated 或 edited */
+        /** @description source、normalized、segmented、corrected、translated、proofread 或 edited */
         variant?: string;
         transcribe_model?: string;
         correct_model?: string;

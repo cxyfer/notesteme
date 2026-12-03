@@ -32,7 +32,7 @@ const geminiTokensPerSecond = 300
 // geminiSkippedStages 是 engine: gemini 時略過的步驟（GEM-R2）；metadata、sponsorblock、note、publish 照常執行。
 var geminiSkippedStages = map[string]bool{
 	StageTranscript: true, StageNormalize: true, StageSegment: true, StageCorrect: true,
-	StageTranslate: true, StageChapters: true, StageFrames: true,
+	StageTranslate: true, StageProofread: true, StageChapters: true, StageFrames: true,
 }
 
 // availabilityPattern 是可以放進訊息的 availability（yt-dlp 的值，例如 unlisted、subscriber_only）。

@@ -208,7 +208,7 @@ func FilterRange(cues []Cue, fromMS, toMS int64) []Cue {
 
 // variantPriority 為預設變體的優先順序（OUT-R2），由高到低。
 var variantPriority = []Variant{
-	VariantEdited, VariantTranslated, VariantCorrected, VariantSegmented, VariantNormalized,
+	VariantEdited, VariantProofread, VariantTranslated, VariantCorrected, VariantSegmented, VariantNormalized,
 }
 
 // PickVariant 依 OUT-R2 選出處理得最完整的變體。

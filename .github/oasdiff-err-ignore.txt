@@ -1,0 +1,2 @@
+# PR #40: 新增 proofread 階段至 GET /api/items/{id}/chunks 回應的 stage enum。
+GET /api/items/{id}/chunks added the new `proofread` enum value to the `chunks/items/stage` response property for the response status `200`

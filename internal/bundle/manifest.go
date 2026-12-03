@@ -66,9 +66,9 @@ type CreatedBy struct{ InstanceID, AppVersion string }
 // 產出的種類與字幕變體（BND-R6）。
 var (
 	Kinds    = []string{"transcript", "note", "chapters", "sponsor_segments", "frames"}
-	Variants = []string{"source", "normalized", "segmented", "corrected", "translated", "edited"}
+	Variants = []string{"source", "normalized", "segmented", "corrected", "translated", "proofread", "edited"}
 	// Platforms 是 item.platform 允許的值。
-	Platforms = []string{"youtube", "bilibili", "podcast", "local"}
+	Platforms = []string{"youtube", "bilibili", "podcast", "local", "subtitle"}
 )
 
 const (

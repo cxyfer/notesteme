@@ -23,6 +23,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/pipeline"
+	"github.com/cxyfer/notesteme/internal/subtitle"
 )
 
 // 上傳被拒絕的錯誤代碼。
@@ -193,6 +194,11 @@ func (rt *routes) upload(w http.ResponseWriter, r *http.Request, limit int64) {
 	}
 	out, err := rt.d.Pipeline.IngestUpload(ctx, up)
 	if err != nil {
+		var pe *subtitle.ParseError
+		if errors.As(err, &pe) {
+			writeError(w, r, parseFailure(pe))
+			return
+		}
 		if errors.Is(err, media.ErrNotMedia) {
 			writeError(w, r, newError(http.StatusUnprocessableEntity, CodeUnsupportedMedia, "這個檔案沒有音訊或影片，無法新增。"))
 			return

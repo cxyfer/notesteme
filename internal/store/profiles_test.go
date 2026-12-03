@@ -63,11 +63,11 @@ func TestProfileVersionsAreAppendOnly(t *testing.T) {
 		t.Fatalf("ProfileVersions = %+v, %v", vs, err)
 	}
 	all, err := s.Read().Profiles(ctx)
-	if err != nil || len(all) != 2 || all[0].Name != "default" || all[1].Name != "standard" {
+	if err != nil || len(all) != 3 || all[0].Name != "default" || all[1].Name != "standard" || all[2].Name != "subtitle" {
 		t.Fatalf("Profiles = %+v, %v（預期依名稱排序）", all, err)
 	}
 	cur, err := s.Read().CurrentProfileConfigs(ctx)
-	if err != nil || cur["standard"] != `{"a":1}` || cur["default"] != "{}" || len(cur) != 2 {
+	if err != nil || cur["standard"] != `{"a":1}` || cur["default"] != "{}" || cur["subtitle"] == "" || len(cur) != 3 {
 		t.Fatalf("CurrentProfileConfigs = %v, %v", cur, err)
 	}
 }

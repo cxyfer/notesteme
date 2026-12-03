@@ -33,8 +33,10 @@ const (
 // publishDir 是一個輸出目標的資料夾，以及檔名的前綴（sidecar 是影片檔名；folder 沒有，改用影音標題）。
 type publishDir struct {
 	dir string // 已解析、通過路徑防護的資料夾
-	// stem 是 sidecar 的檔名前綴（影片檔名去掉副檔名）；folder 為空，改用影音標題。
+	// stem 是 sidecar 的檔名前綴（影片檔名去掉副檔名；純字幕檔另去掉尾端語言碼）；folder 為空，改用影音標題。
 	stem string
+	// sourceAbs 記錄純字幕檔原檔的已解析路徑，避免 sidecar 輸出覆寫原檔（OUT-R11）。
+	sourceAbs string
 }
 
 // runPublish 把字幕寫到輸出目標（OUT-R10～R12、ADR-0010）。
@@ -106,8 +108,13 @@ func (p *Pipeline) runPublish(ctx context.Context, it store.Item, eff Effective)
 				if err != nil {
 					return result{}, err
 				}
+				name := outputName(pd, cfg.Target, it.Title, out.lang, format)
+				if cfg.Target == output.TargetSidecar && pd.sourceAbs != "" && filepath.Join(pd.dir, name) == pd.sourceAbs {
+					ext := filepath.Ext(name)
+					name = strings.TrimSuffix(name, ext) + ".processed" + ext
+				}
 				res, err := w.WriteFrom(ctx, output.File{
-					ItemID: it.ID, Dir: pd.dir, Name: outputName(pd, cfg.Target, it.Title, out.lang, format),
+					ItemID: it.ID, Dir: pd.dir, Name: name,
 					Target: cfg.Target, Format: format, Lang: out.lang, Policy: cfg.Policy(),
 				}, out.render)
 				switch {
@@ -187,15 +194,15 @@ func (p *Pipeline) publishDir(ctx context.Context, it store.Item, cfg output.Con
 	var pd publishDir
 	switch cfg.Target {
 	case output.TargetSidecar:
-		// sidecar 只用於本機檔案；上傳的檔案是資料目錄裡的副本，旁邊不是使用者的資料夾。
-		if it.Platform != source.PlatformLocal || it.Origin == store.OriginUpload {
+		// sidecar 只用於本機檔案（含純字幕檔）；上傳的檔案是資料目錄裡的副本，旁邊不是使用者的資料夾。
+		if !isFilePlatform(it.Platform) || it.Origin == store.OriginUpload {
 			return publishDir{}, false, nil
 		}
-		d, stem, err := p.sidecarDir(it)
+		d, stem, srcAbs, err := p.sidecarDir(it)
 		if err != nil {
 			return publishDir{}, false, err
 		}
-		pd = publishDir{dir: d, stem: stem}
+		pd = publishDir{dir: d, stem: stem, sourceAbs: srcAbs}
 	case output.TargetFolder:
 		d, err := p.folderDir(cfg.Path)
 		if err != nil {
@@ -214,23 +221,27 @@ func (p *Pipeline) publishDir(ctx context.Context, it store.Item, cfg output.Con
 
 // sidecarDir 回傳本機影片所在的資料夾（解析 symlink 並通過路徑防護）與檔名前綴。
 // 影片檔本身也要能開啟（存在、是一般檔案、在允許的目錄內）；不跟隨影片檔的 symlink：字幕放在影片代號指的路徑旁邊。
-func (p *Pipeline) sidecarDir(it store.Item) (dir, stem string, err error) {
+func (p *Pipeline) sidecarDir(it store.Item) (dir, stem, sourceAbs string, err error) {
 	a := localAdapter{files: p.files, media: p.media, dataDir: p.dataDir}
 	path, err := a.sourcePath(it.SourcePath, it.ExternalID)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	f, err := a.openFile(path)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	_ = f.Close()
 	dir, err = p.files.Resolve(filepath.Dir(path))
 	if err != nil {
-		return "", "", localError(msgLocalOutside, err)
+		return "", "", "", localError(msgLocalOutside, err)
 	}
 	base := filepath.Base(path)
-	return dir, strings.TrimSuffix(base, filepath.Ext(base)), nil
+	if it.Platform == source.PlatformSubtitle {
+		cleanStem, _ := StripSubtitleStem(base)
+		return dir, cleanStem, filepath.Join(dir, base), nil
+	}
+	return dir, strings.TrimSuffix(base, filepath.Ext(base)), "", nil
 }
 
 // folderDir 驗證 folder 目標的資料夾：絕對路徑，解析 symlink 與 ".." 之後必須在允許的目錄內（serve 為 inbox 與

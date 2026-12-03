@@ -252,7 +252,7 @@ profiles:
 	if !reflect.DeepEqual(first, want) {
 		t.Errorf("錯誤路徑：\n got %v\nwant %v", first, want)
 	}
-	if got := snapshotProfiles(t, r); len(got) != 1 {
+	if got := snapshotProfiles(t, r); len(got) != 2 {
 		t.Errorf("資料被改變了：%v", got)
 	}
 }

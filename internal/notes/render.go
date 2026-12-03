@@ -16,6 +16,7 @@ const (
 	PlatformBilibili = "bilibili"
 	PlatformPodcast  = "podcast"
 	PlatformLocal    = "local"
+	PlatformSubtitle = "subtitle"
 )
 
 // Clock 把毫秒寫成筆記的時間（NOTE-R4）：不足 1 小時 MM:SS，否則 H:MM:SS；秒數無條件捨去。負數視為 0。

@@ -23,10 +23,10 @@ func TestContractLists(t *testing.T) {
 	// M3 修訂（PRM）：kind 的 frames.select 改為 frames，另加 note_map；M3 的內建 prompt 由實作切片加入。
 	// M3-S2 加入 chapters-default（CHAP H6），M3-S3 加入 frames-default，M3-S7 加入 note-gemini-default（GEM-R1），
 	// M3-S4 加入 note-default、note-map-default 與變數 note_lang（NOTE N12）。
-	if len(Kinds) != 8 || len(Variables) != 9 || len(BuiltinIDs) != 11 {
-		t.Errorf("Kinds=%d Variables=%d BuiltinIDs=%d，契約是 8、9、11", len(Kinds), len(Variables), len(BuiltinIDs))
+	if len(Kinds) != 9 || len(Variables) != 9 || len(BuiltinIDs) != 12 {
+		t.Errorf("Kinds=%d Variables=%d BuiltinIDs=%d，契約是 9、9、12", len(Kinds), len(Variables), len(BuiltinIDs))
 	}
-	for _, k := range []string{"chapters", "frames", "note", "note_map"} {
+	for _, k := range []string{"chapters", "frames", "note", "note_map", "proofread"} {
 		if !slices.Contains(Kinds, k) {
 			t.Errorf("Kinds 缺少 M3 的 %s", k)
 		}
@@ -48,7 +48,7 @@ func newService(t *testing.T, usedBy func(context.Context, *store.Repo, string) 
 // 內建 prompt 都能載入：類型、版本、變數都在契約內，內文的 sha256 與內容一致。
 func TestBuiltinsLoad(t *testing.T) {
 	wantKind := map[string]string{
-		"segment-default": "segment", "correct-default": "correct", "translate-default": "translate",
+		"segment-default": "segment", "correct-default": "correct", "translate-default": "translate", "proofread-default": "proofread",
 		"localize-zh-hant-tw": "translate", "localize-zh-hans-cn": "translate", "chapters-default": "chapters", "frames-default": "frames",
 		"note-gemini-default": "note", "note-default": "note", "note-map-default": "note_map", "summary-default": "summary",
 	}
@@ -229,7 +229,7 @@ func TestList_BuiltinsFirst(t *testing.T) {
 	for _, p := range ps {
 		ids = append(ids, p.ID)
 	}
-	want := []string{"chapters-default", "correct-default", "frames-default", "localize-zh-hans-cn", "localize-zh-hant-tw", "note-default", "note-gemini-default", "note-map-default", "segment-default", "summary-default", "translate-default", "alpha", "zeta"}
+	want := []string{"chapters-default", "correct-default", "frames-default", "localize-zh-hans-cn", "localize-zh-hant-tw", "note-default", "note-gemini-default", "note-map-default", "proofread-default", "segment-default", "summary-default", "translate-default", "alpha", "zeta"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("List = %v，預期 %v", ids, want)
 	}

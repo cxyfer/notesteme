@@ -132,8 +132,8 @@ func defaultStageConfig(stage string) StageConfig {
 	switch {
 	case IsLLMStage(stage), stage == StageChapters, stage == StageNote:
 		return StageConfig{Executor: ExecutorAPI, Prompt: stage + "-default"}
-	case stage == StageFrames, stage == StageSummary:
-		// summary 預設 off（DIG-R1）；同樣只在讀取時補上，不寫進快照。
+	case stage == StageFrames, stage == StageSummary, stage == StageProofread:
+		// summary 與 proofread 預設 off；同樣只在讀取時補上，不寫進快照。
 		return StageConfig{Executor: ExecutorOff, Prompt: stage + "-default"}
 	}
 	return StageConfig{}
@@ -249,7 +249,7 @@ func (e Effective) validateStages() error {
 			}
 			continue
 		}
-		if !IsLLMStage(stage) && !gatedStage(stage) {
+		if !IsLLMStage(stage) && !gatedStage(stage) && stage != StageProofread {
 			return invalidf("stages 的步驟必須是 %s 其中之一，收到 %q。", strings.Join(configurableStages, "、"), stage)
 		}
 		cfg, err := e.Stage(stage)
@@ -264,7 +264,7 @@ func (e Effective) validateStages() error {
 }
 
 // configurableStages 是 stages 底下可以設定的步驟（M4 的 summary、M2 的 LLM 步驟與 M3 的步驟，同 Stages 的順序）。
-var configurableStages = []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageSponsorBlock, StageChapters, StageFrames, StageNote}
+var configurableStages = []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread, StageSponsorBlock, StageChapters, StageFrames, StageNote}
 
 // SponsorBlockSettings 是 stages.sponsorblock（SPB-R1、R3）。
 type SponsorBlockSettings struct {

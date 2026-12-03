@@ -18,7 +18,7 @@ import { parseCueTime } from "./cues";
 export type ApiChunk = components["schemas"]["ChunkSpanBody"];
 
 /** 有 chunk 的 LLM 步驟 */
-const CHUNK_STAGES = new Set(["segment", "correct", "translate"]);
+const CHUNK_STAGES = new Set(["segment", "correct", "translate", "proofread"]);
 /** 有 LLM 步驟 running 時重新讀取的間隔 */
 export const CHUNK_POLL_MS = 15_000;
 

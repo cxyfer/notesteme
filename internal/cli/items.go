@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,7 +45,7 @@ func (v itemView) label() string {
 }
 
 // refPrefix 找出影音代號（steps.md 第 2 節）；其他字串視為影音 ID。
-var refPrefix = regexp.MustCompile(`^(yt|bili|pod|local):`)
+var refPrefix = regexp.MustCompile(`^(yt|bili|pod|local|sub):`)
 
 // resolveItem 把 <item> 換成影音 ID：影音代號先查清單；其他字串直接當成 ID。
 func (s *session) resolveItem(ctx context.Context, arg string) (string, error) {
@@ -349,10 +351,67 @@ func (s *session) printDetail(raw []byte) (int, error) {
 	return exitOK, nil
 }
 
+// parseChunkList 解析 --chunks 字串（支援單號與區間，如 "1,3-5"），回傳遞增去重的正整數清單。
+func parseChunkList(raw string) ([]int, error) {
+	seen := map[int]bool{}
+	var out []int
+	for _, tok := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+		if tok == "" {
+			continue
+		}
+		if aStr, bStr, hasDash := strings.Cut(tok, "-"); hasDash {
+			a, err1 := strconv.Atoi(aStr)
+			b, err2 := strconv.Atoi(bStr)
+			if err1 != nil || err2 != nil || a < 1 || b < a || b-a > 1000 {
+				return nil, usagef("--chunks 格式不正確：%q（請用正整數或區間，例如 1,3-5）。", tok)
+			}
+			for n := a; n <= b; n++ {
+				if !seen[n] {
+					seen[n] = true
+					out = append(out, n)
+				}
+			}
+			continue
+		}
+		n, err := strconv.Atoi(tok)
+		if err != nil || n < 1 {
+			return nil, usagef("--chunks 格式不正確：%q（請用正整數或區間，例如 1,3-5）。", tok)
+		}
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return nil, usagef("--chunks 不能是空的。")
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// firstPendingStage 依 pipeline.Stages 順序回傳第一個狀態為 pending 的步驟名稱；全數非 pending 時回傳空字串。
+func firstPendingStage(stages []stageView) string {
+	byStage := make(map[string]string, len(stages))
+	for _, st := range stages {
+		byStage[st.Stage] = st.Status
+	}
+	for _, name := range pipeline.Stages {
+		if byStage[name] == store.StatusPending {
+			return name
+		}
+	}
+	return ""
+}
+
 func parseItemsRerun(args []string) (*plan, error) {
 	g := &globals{}
 	fs := newFlagSet("items rerun", g)
-	from := fs.String("from", "", "從哪個步驟開始重新處理")
+	from := fs.String("from", "", "從哪個步驟開始重新處理；省略時自動從第一個 pending 步驟續跑")
+	until := fs.String("until", "", "做到哪個步驟為止（含）："+strings.Join(pipeline.Stages, "、"))
+	profile := fs.String("profile", "", "改用的處理方案名稱")
+	chunksRaw := fs.String("chunks", "", "只重送指定的 chunk 編號（例如 1,3-5，限 LLM 步驟）")
+	wait := fs.Bool("wait", false, "等到指定步驟完成或停住才結束")
+	timeout := fs.Duration("timeout", defaultWaitTimeout, "--wait 的等待上限")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return nil, err
@@ -360,22 +419,82 @@ func parseItemsRerun(args []string) (*plan, error) {
 	if len(pos) != 1 {
 		return nil, usagef("items rerun 需要一個 <item>。")
 	}
-	if *from == "" {
-		return nil, usagef("items rerun 需要 --from <stage>（%s）。", strings.Join(pipeline.Stages, "、"))
-	}
-	if !pipeline.ValidStage(*from) {
+	if *from != "" && !pipeline.ValidStage(*from) {
 		return nil, usagef("--from 必須是 %s 其中之一，收到 %q。", strings.Join(pipeline.Stages, "、"), *from)
 	}
-	arg, stage := pos[0], *from
+	if *until != "" && !pipeline.ValidStage(*until) {
+		return nil, usagef("--until 必須是 %s 其中之一，收到 %q。", strings.Join(pipeline.Stages, "、"), *until)
+	}
+	if *from != "" && *until != "" && slices.Index(pipeline.Stages, *from) > slices.Index(pipeline.Stages, *until) {
+		return nil, usagef("--from（%s）不能在 --until（%s）之後。", *from, *until)
+	}
+	var chunks []int
+	if *chunksRaw != "" {
+		chunks, err = parseChunkList(*chunksRaw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if fs.Changed("timeout") && !*wait {
+		return nil, usagef("--timeout 需要搭配 --wait。")
+	}
+	if *timeout <= 0 {
+		return nil, usagef("--timeout 必須大於 0。")
+	}
+	arg, stage, untilStage, profName, doWait := pos[0], *from, *until, *profile, *wait
+	opts := waitOpts{until: untilStage, timeout: *timeout}
 	return &plan{g: g, run: func(ctx context.Context, s *session) (int, error) {
 		id, err := s.resolveItem(ctx, arg)
 		if err != nil {
 			return 0, err
 		}
-		raw, _, err := s.be.call(ctx, http.MethodPost, "/api/items/"+url.PathEscape(id)+"/rerun", map[string]string{"from": stage})
+		start := stage
+		if start == "" {
+			curRaw, _, err := s.be.call(ctx, http.MethodGet, "/api/items/"+url.PathEscape(id), nil)
+			if err != nil {
+				return 0, err
+			}
+			v, _, err := decodeItem(curRaw)
+			if err != nil {
+				return 0, err
+			}
+			start = firstPendingStage(v.Stages)
+			if start == "" {
+				return 0, &apiError{
+					Status:  http.StatusUnprocessableEntity,
+					Code:    "invalid_request",
+					Message: "這部影音沒有待處理（pending）的步驟，請以 --from 指定重跑起點。",
+				}
+			}
+		}
+		body := map[string]any{"from": start}
+		if untilStage != "" {
+			body["until"] = untilStage
+		}
+		if profName != "" {
+			body["profile"] = profName
+		}
+		if len(chunks) > 0 {
+			body["chunks"] = chunks
+		}
+		raw, _, err := s.be.call(ctx, http.MethodPost, "/api/items/"+url.PathEscape(id)+"/rerun", body)
 		if err != nil {
 			return 0, err
 		}
-		return s.printDetail(raw)
+		if !doWait {
+			return s.printDetail(raw)
+		}
+		code, err := s.waitFor(ctx, []ingested{{id: id}}, opts)
+		if err != nil {
+			return 0, err
+		}
+		finalRaw, _, err := s.be.call(ctx, http.MethodGet, "/api/items/"+url.PathEscape(id), nil)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := s.printDetail(finalRaw); err != nil {
+			return 0, err
+		}
+		return code, nil
 	}}, nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/store"
+	"github.com/cxyfer/notesteme/internal/subtitle"
 )
 
 // 這個檔案是本機影音的新增入口（ING-05）：inbox 自動新增、用路徑新增、上傳。
@@ -24,6 +25,8 @@ const MaxUploadNameBytes = 255
 
 // LocalTarget 是要新增的本機檔案。
 type LocalTarget struct {
+	// Platform 是 source.PlatformLocal（預設）或 source.PlatformSubtitle。
+	Platform string
 	// Key 是 external_id：inbox 檔是相對 inbox 的路徑（`/` 分隔），其他是解析後的絕對路徑；
 	// 上傳檔是清理過的檔名，撞名時 ingestLocal 在副檔名前加 -2、-3。
 	Key string
@@ -69,6 +72,10 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 	if t.Key == "" {
 		return LocalOutcome{}, errors.New("pipeline: LocalTarget.Key 不可為空")
 	}
+	platform := t.Platform
+	if platform == "" {
+		platform = source.PlatformLocal
+	}
 	if t.Origin == "" {
 		t.Origin = store.OriginManual
 	}
@@ -88,7 +95,7 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 		key := t.Key
 
 		if !upload {
-			switch it, err := r.ItemByKey(ctx, source.PlatformLocal, key, 0); {
+			switch it, err := r.ItemByKey(ctx, platform, key, 0); {
 			case err == nil:
 				switch {
 				case it.DeletedAt != nil:
@@ -105,7 +112,7 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 		}
 
 		if t.Origin == store.OriginInbox {
-			if blocked, err := r.LocalTombstoneBlocks(ctx, key, t.SHA256); err != nil {
+			if blocked, err := r.PlatformTombstoneBlocks(ctx, platform, key, t.SHA256); err != nil {
 				return err
 			} else if blocked {
 				out = LocalOutcome{State: store.InboxTombstoned}
@@ -113,7 +120,7 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 			}
 		}
 
-		switch dup, err := r.ItemByLocalSHA(ctx, t.SHA256); {
+		switch dup, err := r.ItemByPlatformSHA(ctx, platform, t.SHA256); {
 		case err == nil:
 			out = LocalOutcome{State: store.InboxDuplicate, Item: dup}
 			return nil
@@ -124,24 +131,24 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 		if upload {
 			// 檔名撞名：加 -2、-3（插在副檔名前）；垃圾桶中的影音也佔用名稱。
 			var err error
-			if key, err = uniqueLocalKey(ctx, r, key, t.Inbox); err != nil {
+			if key, err = uniqueKeyForPlatform(ctx, r, platform, key, t.Inbox); err != nil {
 				return err
 			}
 		}
 		if t.Origin != store.OriginInbox {
 			// 手動新增與上傳視為「想要這個檔案」：移除永久刪除留下的 tombstone（DEL-R11）。
-			if _, err := r.DeleteTombstones(ctx, source.PlatformLocal, key, 0); err != nil {
+			if _, err := r.DeleteTombstones(ctx, platform, key, 0); err != nil {
 				return err
 			}
 			if upload {
-				if _, err := r.DeleteLocalTombstonesBySHA(ctx, t.SHA256); err != nil {
+				if _, err := r.DeletePlatformTombstonesBySHA(ctx, platform, t.SHA256); err != nil {
 					return err
 				}
 			}
 		}
 
 		it, created, err := r.InsertItemIfAbsent(ctx, store.NewItem{
-			ID: t.ID, Platform: source.PlatformLocal, ExternalID: key, SourcePath: t.SourcePath, ContentSHA256: t.SHA256,
+			ID: t.ID, Platform: platform, ExternalID: key, SourcePath: t.SourcePath, ContentSHA256: t.SHA256,
 			Origin: t.Origin, Overrides: overrides, UntilStage: t.Until,
 			ProfileID: plan.profile.Name, ProfileVersion: plan.profile.Version,
 		})
@@ -189,6 +196,10 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 // 上傳的鍵與 inbox 檔案共用命名空間（inbox 頂層的 talk.mp4 鍵也是 talk.mp4），
 // 所以 inbox 非空時，inbox 頂層已存在的同名項目（不論型別，用 Lstat）也算被使用。
 func uniqueLocalKey(ctx context.Context, r *store.Repo, name, inbox string) (string, error) {
+	return uniqueKeyForPlatform(ctx, r, source.PlatformLocal, name, inbox)
+}
+
+func uniqueKeyForPlatform(ctx context.Context, r *store.Repo, platform, name, inbox string) (string, error) {
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	for n := 1; ; n++ {
@@ -196,7 +207,7 @@ func uniqueLocalKey(ctx context.Context, r *store.Repo, name, inbox string) (str
 		if n > 1 {
 			key = fmt.Sprintf("%s-%d%s", stem, n, ext)
 		}
-		switch _, err := r.ItemByKey(ctx, source.PlatformLocal, key, 0); {
+		switch _, err := r.ItemByKey(ctx, platform, key, 0); {
 		case errors.Is(err, store.ErrNotFound):
 		case err != nil:
 			return "", err
@@ -246,7 +257,7 @@ func (p *Pipeline) IngestPath(ctx context.Context, path string, opts LocalOption
 		return IngestResult{}, invalidf("路徑必須是絕對路徑。")
 	}
 	out, err := p.IngestLocal(ctx, LocalTarget{
-		Key: LocalKey(opts.Inbox, path), SourcePath: path, Origin: store.OriginManual,
+		Platform: platformForFile(path), Key: LocalKey(opts.Inbox, path), SourcePath: path, Origin: store.OriginManual,
 		Overrides: opts.Overrides, Until: opts.Until, Profile: opts.Profile,
 	})
 	if err != nil {
@@ -307,18 +318,39 @@ func (p *Pipeline) IngestUpload(ctx context.Context, req UploadRequest) (LocalOu
 	if _, err := p.planIngest(ctx, IngestRequest{Profile: req.Profile, Overrides: req.Overrides}); err != nil {
 		return LocalOutcome{}, err
 	}
-	if p.media == nil || p.dataDir == "" {
-		return LocalOutcome{}, &UpstreamError{Msg: "無法執行 ffprobe，請確認已安裝（可執行 notesteme doctor）。", Err: errNoMedia}
-	}
-	info, err := p.media.Probe(ctx, req.TmpPath)
-	if err != nil {
-		if errors.Is(err, media.ErrNotMedia) || ctx.Err() != nil {
+	platform := platformForFile(req.Name)
+	var info *media.Info
+	if platform == source.PlatformSubtitle {
+		if p.dataDir == "" {
+			return LocalOutcome{}, errNoMedia
+		}
+		f, err := os.Open(req.TmpPath)
+		if err != nil {
 			return LocalOutcome{}, err
 		}
-		return LocalOutcome{}, &UpstreamError{Msg: upstreamProbeMsg(err), Err: err}
+		data, rerr := readLimited(f)
+		_ = f.Close()
+		if rerr != nil {
+			return LocalOutcome{}, rerr
+		}
+		if _, _, perr := subtitle.ParseImport(data, subtitle.ImportFormatFromName(req.Name)); perr != nil {
+			return LocalOutcome{}, perr
+		}
+	} else {
+		if p.media == nil || p.dataDir == "" {
+			return LocalOutcome{}, &UpstreamError{Msg: "無法執行 ffprobe，請確認已安裝（可執行 notesteme doctor）。", Err: errNoMedia}
+		}
+		var err error
+		info, err = p.media.Probe(ctx, req.TmpPath)
+		if err != nil {
+			if errors.Is(err, media.ErrNotMedia) || ctx.Err() != nil {
+				return LocalOutcome{}, err
+			}
+			return LocalOutcome{}, &UpstreamError{Msg: upstreamProbeMsg(err), Err: err}
+		}
 	}
 
-	// 先搬到最終位置再建立影音（ffprobe → rename → 交易）；沒有建立影音時再搬回來。
+	// 先搬到最終位置再建立影音（探測／驗證 → rename → 交易）；沒有建立影音時再搬回來。
 	id := store.NewID()
 	rel := filepath.Join("uploads", id, req.Name)
 	dir := filepath.Join(p.dataDir, "uploads", id)
@@ -330,7 +362,7 @@ func (p *Pipeline) IngestUpload(ctx context.Context, req UploadRequest) (LocalOu
 		return LocalOutcome{}, err
 	}
 	out, err := p.IngestLocal(ctx, LocalTarget{
-		ID: id, Key: req.Name, SourcePath: filepath.ToSlash(rel), SHA256: req.SHA256, Origin: store.OriginUpload, Info: info,
+		Platform: platform, ID: id, Key: req.Name, SourcePath: filepath.ToSlash(rel), SHA256: req.SHA256, Origin: store.OriginUpload, Info: info,
 		Overrides: req.Overrides, Until: req.Until, Inbox: req.Inbox, Profile: req.Profile,
 	})
 	if err != nil || !out.Created {

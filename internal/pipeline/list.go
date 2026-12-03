@@ -109,9 +109,9 @@ func (q ItemQuery) Validate() error {
 		return invalidf("group_by 必須是 channel、published 或 status。")
 	}
 	switch q.Platform {
-	case "", source.PlatformYouTube, source.PlatformBilibili, source.PlatformPodcast, source.PlatformLocal:
+	case "", source.PlatformYouTube, source.PlatformBilibili, source.PlatformPodcast, source.PlatformLocal, source.PlatformSubtitle:
 	default:
-		return invalidf("platform 必須是 youtube、bilibili、podcast 或 local。")
+		return invalidf("platform 必須是 youtube、bilibili、podcast、local 或 subtitle。")
 	}
 	for stage, vals := range q.Status {
 		if !ValidStage(stage) {

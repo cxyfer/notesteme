@@ -262,7 +262,7 @@ func (p *Pipeline) bundleItem(ctx context.Context, r *store.Repo, it store.Item)
 		part := it.Part
 		oi.Part = &part
 	}
-	if it.Platform == source.PlatformLocal {
+	if isFilePlatform(it.Platform) {
 		sha, err := p.localContentSHA(ctx, it)
 		if err != nil {
 			return oi, err

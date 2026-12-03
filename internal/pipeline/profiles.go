@@ -40,6 +40,9 @@ type ProfileVersion struct {
 // BuiltinProfileName 是內建的預設處理方案；它的 config 是空的一層，所以套用它等於 M1 的生效設定。
 const BuiltinProfileName = "default"
 
+// BuiltinSubtitleProfileName 是內建的字幕翻譯專用處理方案（關閉影片專屬步驟、開啟字幕潤飾與 sidecar 匯出）。
+const BuiltinSubtitleProfileName = "subtitle"
+
 // settingDefaultProfile 是預設處理方案在 settings 表中的 key（D4）。
 const settingDefaultProfile = "profiles.default"
 
@@ -122,9 +125,14 @@ func (p *Pipeline) profileOf(ctx context.Context, r *store.Repo, name, defaultNa
 	return profileFrom(pr, pv, defaultName)
 }
 
-// validateProfileConfig 以處理方案文件的規則檢查 config（含完整性，D8）。
-func (p *Pipeline) validateProfileConfig(ctx context.Context, cfg map[string]any) error {
-	if fs := ValidateLayer(ctx, cfg, KindProfile, p.validateDeps()); len(fs) > 0 {
+// validateProfileConfig 以處理方案文件的規則檢查 config（含完整性，D8）；
+// 內建處理方案（builtin）允許省略 provider／model 以繼承全域設定，改以 KindOverride 驗證欄位結構與型別。
+func (p *Pipeline) validateProfileConfig(ctx context.Context, cfg map[string]any, builtin bool) error {
+	kind := KindProfile
+	if builtin {
+		kind = KindOverride
+	}
+	if fs := ValidateLayer(ctx, cfg, kind, p.validateDeps()); len(fs) > 0 {
 		return invalidFields(fs)
 	}
 	// 通過 schema 之後再做合併設定的語意檢查，確保這一層疊上內建預設是可用的設定。
@@ -177,7 +185,7 @@ func (p *Pipeline) PatchProfile(ctx context.Context, name string, patch map[stri
 			return err
 		}
 		merged := MergePatch(base, patch)
-		if err := p.validateProfileConfig(ctx, merged); err != nil {
+		if err := p.validateProfileConfig(ctx, merged, pr.Builtin); err != nil {
 			return err
 		}
 		cfgJSON, sha, err := profileConfigJSON(merged)
@@ -363,7 +371,7 @@ func promptUsersIn(ctx context.Context, r *store.Repo, promptID string) ([]strin
 // layerUsesPrompt 回報設定層的 stages.<s>.prompt 有沒有引用這個 prompt（引用格式 "<id>"、"<id>@default"、"<id>@<N>"）。
 func layerUsesPrompt(layer map[string]any, promptID string) bool {
 	stages, _ := layer["stages"].(map[string]any)
-	for _, s := range []string{StageSegment, StageCorrect, StageTranslate} {
+	for _, s := range []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread, StageChapters, StageFrames, StageNote} {
 		entry, _ := stages[s].(map[string]any)
 		ref, _ := entry["prompt"].(string)
 		if ref == "" {

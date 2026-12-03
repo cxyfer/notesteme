@@ -53,6 +53,8 @@ func SplitRef(ref string) (platform, externalID string, part int, ok bool) {
 		platform, externalID = PlatformPodcast, strings.TrimPrefix(ref, "pod:")
 	case strings.HasPrefix(ref, "local:"):
 		platform, externalID = PlatformLocal, strings.TrimPrefix(ref, "local:")
+	case strings.HasPrefix(ref, "sub:"):
+		platform, externalID = PlatformSubtitle, strings.TrimPrefix(ref, "sub:")
 	default:
 		return "", "", 0, false
 	}

@@ -321,6 +321,32 @@ func (p *Pipeline) readSummary(art store.Artifact) (Summary, bool, error) {
 	return doc, true, nil
 }
 
+// loadUpstreamSummary 讀取上游確定性已完成的摘要（只有最新 summary 步驟為 done 才採用，避免關閉 summary 後讀到過期產出）。
+// 若沒有摘要、已過期、或讀取失敗，回傳 nil（只作輔助語境，不中斷下游）。
+func (p *Pipeline) loadUpstreamSummary(ctx context.Context, r *store.Repo, itemID string) (*llm.SummaryContext, error) {
+	runs, err := r.StageRunsByItem(ctx, itemID)
+	if err != nil {
+		return nil, err
+	}
+	run, ok := latestRuns(runs)[StageSummary]
+	if !ok || run.Status != store.StatusDone {
+		return nil, nil
+	}
+	art, ok, err := currentSummaryIn(ctx, r, itemID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	doc, ok, err := p.readSummary(art)
+	if err != nil {
+		p.log.WarnContext(ctx, "讀取上游摘要失敗，略過摘要語境注入", "item", itemID, "error", err)
+		return nil, nil
+	}
+	if !ok || strings.TrimSpace(doc.Text) == "" {
+		return nil, nil
+	}
+	return &llm.SummaryContext{Text: doc.Text, KeyPoints: doc.KeyPoints}, nil
+}
+
 // pauseAfterSummary 是 DIG-R6：summary 結束（done，或 skipped 的 too_long）而且 summary 那一筆的設定有 pause_after 時，
 // 下一個步驟 next 改成 blocked（awaiting_user），不建任務。在 applyResult 的交易中呼叫；回傳是否暫停。
 func pauseAfterSummary(ctx context.Context, r *store.Repo, summaryRun, next store.StageRun) (bool, error) {

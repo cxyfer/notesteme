@@ -3919,12 +3919,12 @@
             }
           },
           {
-            "description": "source、normalized、segmented、corrected、translated 或 edited",
+            "description": "source、normalized、segmented、corrected、translated、proofread 或 edited",
             "explode": false,
             "in": "query",
             "name": "variant",
             "schema": {
-              "description": "source、normalized、segmented、corrected、translated 或 edited",
+              "description": "source、normalized、segmented、corrected、translated、proofread 或 edited",
               "type": "string"
             }
           },

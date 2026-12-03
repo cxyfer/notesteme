@@ -60,7 +60,7 @@ func cookieRequired(it store.Item, sourceID string) bool {
 	if sourceID == transcript.SourceBilibiliAI {
 		return true
 	}
-	if it.Platform == source.PlatformLocal || it.Availability == "" {
+	if it.Platform == source.PlatformLocal || it.Platform == source.PlatformSubtitle || it.Availability == "" {
 		return false
 	}
 	return it.Availability != "public"
@@ -71,7 +71,7 @@ func cookieRequired(it store.Item, sourceID string) bool {
 // （HSHR 待決問題 S10）。本機檔案一律不是。
 func publicForHub(it store.Item) bool {
 	switch {
-	case it.Platform == source.PlatformLocal:
+	case it.Platform == source.PlatformLocal || it.Platform == source.PlatformSubtitle:
 		return false
 	case it.Availability == "public":
 		return true
@@ -431,7 +431,7 @@ func clip(s string, n int) string {
 }
 
 // variantOrder 是分享時字幕變體的順序（管線順序）。
-var variantOrder = []string{"source", "normalized", "segmented", "corrected", "translated", "edited"}
+var variantOrder = []string{"source", "normalized", "segmented", "corrected", "translated", "proofread", "edited"}
 
 // kindOrder 是分享時產出種類的順序。
 var kindOrder = []string{"transcript", "chapters", "note", "frames"}
@@ -454,7 +454,7 @@ func (p *Pipeline) ShareToHub(ctx context.Context, itemID string, req HubShareRe
 	} else if !ok {
 		return HubShareResult{}, hubclient.ErrNotConfigured
 	}
-	if it.Platform == source.PlatformLocal {
+	if it.Platform == source.PlatformLocal || it.Platform == source.PlatformSubtitle {
 		return HubShareResult{}, notShareable("本機檔案不能分享到 Hub。")
 	}
 	if !publicForHub(it) {
