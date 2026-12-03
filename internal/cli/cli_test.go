@@ -123,7 +123,7 @@ func TestUsageErrorsComeBeforeMode(t *testing.T) {
 		"items 缺少子命令":           {"items"},
 		"items 不認得的子命令":         {"items", "frob"},
 		"items show 缺少 <item>":  {"items", "show"},
-		"items rerun 缺少參數":    {"items", "rerun"},
+		"items rerun 缺少參數":      {"items", "rerun"},
 		"items rerun 步驟錯誤":      {"items", "rerun", "yt:abc123xxxxx", "--from", "nope"},
 		"items rerun until 錯誤":  {"items", "rerun", "yt:abc123xxxxx", "--until", "nope"},
 		"items rerun chunks 錯誤": {"items", "rerun", "yt:abc123xxxxx", "--chunks", "0"},

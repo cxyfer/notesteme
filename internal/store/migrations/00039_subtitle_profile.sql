@@ -10,8 +10,8 @@ INSERT INTO profile_versions (name, version, config_json, sha256, created_at)
 VALUES (
     'subtitle',
     1,
-    '{"outputs":[{"formats":["srt"],"target":"sidecar"}],"stages":{"chapters":{"executor":"off"},"frames":{"executor":"off"},"note":{"executor":"off"},"proofread":{"reflect":true},"sponsorblock":{"enabled":false}}}',
-    'cf4df5a68324d7acb13ae9449cf59917656fa45935c5a96688ad0e1e88ced190',
+    '{"outputs":[{"formats":["srt"],"target":"sidecar"}],"stages":{"chapters":{"executor":"off"},"frames":{"executor":"off"},"note":{"executor":"off"},"proofread":{"executor":"api","reflect":true},"sponsorblock":{"enabled":false}}}',
+    'b37724038bb6772ab034b7bec721c2e9f8a01b20297501ce9d90b644b860e22b',
     0
 )
 ON CONFLICT (name, version) DO NOTHING;

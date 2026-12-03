@@ -128,7 +128,14 @@ export function defaultMode(
   stages: readonly ApiStage[] = [],
 ): CueMode | undefined {
   const correctDone = stages.some((s) => s.stage === "correct" && s.status === "done");
-  for (const m of ["corrected", "normalized", "source", "edited", "proofread", "translated"] as const) {
+  for (const m of [
+    "corrected",
+    "normalized",
+    "source",
+    "edited",
+    "proofread",
+    "translated",
+  ] as const) {
     if (m === "corrected" && !correctDone) continue;
     if (modes.includes(m)) return m;
   }

@@ -86,6 +86,14 @@ func TestCheckGlossaryRules(t *testing.T) {
 	if v, ok := CheckGlossaryRules("We use Prompt Caching in production.", "我們在正式環境使用提示快取。", rules); !ok {
 		t.Errorf("長詞優先應該通過，但失敗：%v", v)
 	}
+	// 同一句重複出現複合詞時，每一次出現都應被消耗，不能讓第二次出現誤觸發子詞 Prompt。
+	if v, ok := CheckGlossaryRules("Prompt Caching improves latency; Prompt Caching saves money.", "提示快取能降低延遲，提示快取也能省錢。", rules); !ok {
+		t.Errorf("重複出現複合詞應該通過，但失敗：%v", v)
+	}
+	// 同時出現複合詞與獨立子詞時，子詞規則仍須生效。
+	if v, ok := CheckGlossaryRules("Prompt Caching needs a good Prompt.", "提示快取需要好的輸入。", rules); ok || v == nil || v.Source != "Prompt" {
+		t.Errorf("獨立出現的子詞 Prompt 未依規則翻譯應該失敗：%v", v)
+	}
 	if v, ok := CheckGlossaryRules("We use Prompt Caching.", "我們使用提示詞功能。", rules); ok || v == nil || v.Source != "Prompt Caching" {
 		t.Errorf("未用提示快取應該失敗並指出 Prompt Caching：%v", v)
 	}

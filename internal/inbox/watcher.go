@@ -147,16 +147,33 @@ func skipName(name string) bool {
 	return false
 }
 
-// isCompanionSidecar 判斷 rel（純字幕檔）在 inbox 同目錄下是否有對應的影音檔（例如 lecture.en.srt 對應 lecture.mp4）。
-func isCompanionSidecar(dir, base string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
+// probeMedia 呼叫 ffprobe 並在同一輪掃描內快取確定的結果（影音或 ErrNotMedia），避免同檔重複探測。
+func (w *Watcher) probeMedia(ctx context.Context, abs string, cache map[string]error) error {
+	if err, ok := cache[abs]; ok {
+		return err
 	}
+	_, err := w.Media.Probe(ctx, abs)
+	if ctx.Err() == nil && (err == nil || errors.Is(err, media.ErrNotMedia)) {
+		cache[abs] = err
+	}
+	return err
+}
+
+// isCompanionSidecar 判斷純字幕檔在 inbox 同目錄下是否有對應的影音檔（例如 lecture.en.srt 對應 lecture.mp4）。
+// 會確認同名候選檔確實是影音（優先看既有判定紀錄，否則用 ffprobe 驗證），避免 .txt/.md 等非影音檔誤擋獨立字幕。
+// 若候選檔暫時無法探測，回傳 retry=true 讓本輪略過、下一輪重試。
+func (w *Watcher) isCompanionSidecar(ctx context.Context, inbox, rel, abs string, entries map[string]store.InboxEntry, probed map[string]error) (companion, retry bool, err error) {
+	dir := filepath.Dir(abs)
+	base := filepath.Base(abs)
+	dirEntries, rerr := os.ReadDir(dir)
+	if rerr != nil {
+		return false, false, nil
+	}
+	relDir := path.Dir(rel)
 	rawStem := strings.TrimSuffix(base, filepath.Ext(base))
 	cleanStem, _ := pipeline.StripSubtitleStem(base)
-	for _, e := range entries {
-		if e.IsDir() || e.Name() == base {
+	for _, e := range dirEntries {
+		if e.IsDir() || e.Name() == base || !e.Type().IsRegular() {
 			continue
 		}
 		name := e.Name()
@@ -164,11 +181,39 @@ func isCompanionSidecar(dir, base string) bool {
 			continue
 		}
 		otherStem := strings.TrimSuffix(name, filepath.Ext(name))
-		if otherStem == rawStem || (cleanStem != "" && otherStem == cleanStem) {
-			return true
+		if otherStem != rawStem && (cleanStem == "" || otherStem != cleanStem) {
+			continue
 		}
+		otherRel := name
+		if relDir != "." {
+			otherRel = relDir + "/" + name
+		}
+		if rec, ok := entries[otherRel]; ok {
+			if fi, serr := e.Info(); serr == nil && rec.Size == fi.Size() && rec.MtimeNS == fi.ModTime().UnixNano() {
+				if rec.State == store.InboxNotMedia {
+					continue
+				}
+				return true, false, nil
+			}
+		}
+		otherAbs, rerr := w.Files.Resolve(filepath.Join(inbox, filepath.FromSlash(otherRel)))
+		if rerr != nil {
+			continue
+		}
+		perr := w.probeMedia(ctx, otherAbs, probed)
+		if perr == nil {
+			return true, false, nil
+		}
+		if ctx.Err() != nil {
+			return false, false, ctx.Err()
+		}
+		if errors.Is(perr, media.ErrNotMedia) {
+			continue
+		}
+		// 暫時性探測失敗（例如工具逾時）：先保留 retry=true，若後面找到確定的影音檔仍直接判定為 sidecar。
+		retry = true
 	}
-	return false
+	return false, retry, nil
 }
 
 // walkBefore 回報 p 是否在走訪順序（fs.WalkDir：每層依名稱排序）中排在 cursor 之前，
@@ -334,6 +379,7 @@ func (w *Watcher) scan(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("解析 inbox 路徑：%w", err)
 	}
+	probed := map[string]error{}
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -345,7 +391,7 @@ func (w *Watcher) scan(ctx context.Context) error {
 		if e, done := entries[f.rel]; done && e.Size == f.size && e.MtimeNS == f.mtime.UnixNano() {
 			continue
 		}
-		if err := w.process(ctx, inbox, f); err != nil {
+		if err := w.process(ctx, inbox, f, entries, probed); err != nil {
 			return err
 		}
 	}
@@ -363,7 +409,7 @@ func (w *Watcher) warnOnce(ctx context.Context, f file, msg string, err error) {
 }
 
 // process 處理一個穩定的檔案。回傳錯誤只限 ctx 取消與資料庫錯誤；檔案本身的問題記 log、下一輪重試。
-func (w *Watcher) process(ctx context.Context, inbox string, f file) error {
+func (w *Watcher) process(ctx context.Context, inbox string, f file, entries map[string]store.InboxEntry, probed map[string]error) error {
 	abs, err := w.Files.Resolve(filepath.Join(inbox, filepath.FromSlash(f.rel)))
 	if err != nil {
 		w.warnOnce(ctx, f, "inbox 檔案的路徑不在允許的範圍內，略過", err)
@@ -373,7 +419,11 @@ func (w *Watcher) process(ctx context.Context, inbox string, f file) error {
 	// (2) 依檔名分流：純字幕檔走免 ffprobe 的解析驗證（先排除同目錄影音的 sidecar 與本系統輸出檔）；其餘走 ffprobe（ING-R11）。
 	platform := source.PlatformLocal
 	if pipeline.IsSubtitleExt(abs) {
-		if isCompanionSidecar(filepath.Dir(abs), filepath.Base(abs)) {
+		companion, retry, err := w.isCompanionSidecar(ctx, inbox, f.rel, abs, entries, probed)
+		if err != nil {
+			return err
+		}
+		if companion || retry {
 			return nil
 		}
 		if isOut, err := w.Store.Read().HasOutputPath(ctx, abs); err != nil {
@@ -401,7 +451,7 @@ func (w *Watcher) process(ctx context.Context, inbox string, f file) error {
 			return w.record(ctx, f, "", store.InboxNotMedia, "不是有效的字幕檔："+perr.Error(), "")
 		}
 		platform = source.PlatformSubtitle
-	} else if _, err := w.Media.Probe(ctx, abs); err != nil {
+	} else if err := w.probeMedia(ctx, abs, probed); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

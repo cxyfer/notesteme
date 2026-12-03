@@ -125,9 +125,14 @@ func (p *Pipeline) profileOf(ctx context.Context, r *store.Repo, name, defaultNa
 	return profileFrom(pr, pv, defaultName)
 }
 
-// validateProfileConfig 以處理方案文件的規則檢查 config（含完整性，D8）。
-func (p *Pipeline) validateProfileConfig(ctx context.Context, cfg map[string]any) error {
-	if fs := ValidateLayer(ctx, cfg, KindProfile, p.validateDeps()); len(fs) > 0 {
+// validateProfileConfig 以處理方案文件的規則檢查 config（含完整性，D8）；
+// 內建處理方案（builtin）允許省略 provider／model 以繼承全域設定，改以 KindOverride 驗證欄位結構與型別。
+func (p *Pipeline) validateProfileConfig(ctx context.Context, cfg map[string]any, builtin bool) error {
+	kind := KindProfile
+	if builtin {
+		kind = KindOverride
+	}
+	if fs := ValidateLayer(ctx, cfg, kind, p.validateDeps()); len(fs) > 0 {
 		return invalidFields(fs)
 	}
 	// 通過 schema 之後再做合併設定的語意檢查，確保這一層疊上內建預設是可用的設定。
@@ -180,7 +185,7 @@ func (p *Pipeline) PatchProfile(ctx context.Context, name string, patch map[stri
 			return err
 		}
 		merged := MergePatch(base, patch)
-		if err := p.validateProfileConfig(ctx, merged); err != nil {
+		if err := p.validateProfileConfig(ctx, merged, pr.Builtin); err != nil {
 			return err
 		}
 		cfgJSON, sha, err := profileConfigJSON(merged)

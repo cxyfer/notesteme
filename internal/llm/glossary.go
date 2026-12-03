@@ -274,11 +274,11 @@ func CheckGlossaryRules(src, out string, rules []GlossaryRule) (*GlossaryRule, b
 	var consumed [][2]int
 	for _, r := range directives {
 		needle := asciiLower(r.Source)
-		matched, span := findUnconsumedMatch(srcLower, needle, consumed)
-		if !matched {
+		spans := findAllUnconsumedMatches(srcLower, needle, consumed)
+		if len(spans) == 0 {
 			continue
 		}
-		consumed = append(consumed, span)
+		consumed = append(consumed, spans...)
 		want := r.Target
 		if r.Keep {
 			want = r.Source
@@ -291,23 +291,27 @@ func CheckGlossaryRules(src, out string, rules []GlossaryRule) (*GlossaryRule, b
 	return nil, true
 }
 
-func findUnconsumedMatch(haystack, needle string, consumed [][2]int) (bool, [2]int) {
+func findAllUnconsumedMatches(haystack, needle string, consumed [][2]int) [][2]int {
 	if needle == "" {
-		return false, [2]int{}
+		return nil
 	}
+	var spans [][2]int
 	offset := 0
-	for {
+	for offset < len(haystack) {
 		idx := strings.Index(haystack[offset:], needle)
 		if idx < 0 {
-			return false, [2]int{}
+			break
 		}
 		start := offset + idx
 		end := start + len(needle)
 		if hasTermBoundary(haystack, needle, start, end) && !overlapsConsumed(start, end, consumed) {
-			return true, [2]int{start, end}
+			spans = append(spans, [2]int{start, end})
+			offset = end
+			continue
 		}
 		offset = start + 1
 	}
+	return spans
 }
 
 func containsGlossaryTerm(haystack, needle string) bool {

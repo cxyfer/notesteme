@@ -68,8 +68,32 @@ func TestProfiles_BuiltinDefault(t *testing.T) {
 	if sub.Name != BuiltinSubtitleProfileName || sub.Version != 1 || !sub.Builtin || sub.IsDefault {
 		t.Errorf("subtitle = %+v", sub)
 	}
-	if err := r.p.validateProfileConfig(ctx, sub.Config); err != nil {
+	if err := r.p.validateProfileConfig(ctx, sub.Config, sub.Builtin); err != nil {
 		t.Errorf("內建 subtitle 處理方案未通過 schema 驗證：%v", err)
+	}
+	if _, wantSHA, err := profileConfigJSON(sub.Config); err != nil || sub.SHA256 != wantSHA {
+		t.Errorf("內建 subtitle sha256 = %q，預期 %q（err=%v）", sub.SHA256, wantSHA, err)
+	}
+	// 套用 subtitle 方案並搭配全域 proofread provider/model（即使全域未開 executor）時，proofread 應啟用為 api；未設定 provider 時則略過為 not_configured。
+	effConfigured, err := BuildEffective(map[string]any{
+		"stages": map[string]any{
+			"proofread": map[string]any{"provider": "anthropic", "model": "m"},
+		},
+	}, sub.Config)
+	if err != nil {
+		t.Fatalf("BuildEffective(global+subtitle) = %v", err)
+	}
+	resConfigured, err := ResolveExecutor(effConfigured, StageProofread, StageContext{SourceLang: "en"})
+	if err != nil || resConfigured.Skip || resConfigured.Executor != ExecutorAPI || resConfigured.Provider != "anthropic" || resConfigured.Model != "m" {
+		t.Errorf("subtitle 搭配全域 provider 時應啟用 proofread：%+v, %v", resConfigured, err)
+	}
+	effBare, err := BuildEffective(sub.Config)
+	if err != nil {
+		t.Fatalf("BuildEffective(subtitle) = %v", err)
+	}
+	resBare, err := ResolveExecutor(effBare, StageProofread, StageContext{SourceLang: "en"})
+	if err != nil || !resBare.Skip || resBare.Reason != SkipNotConfigured || resBare.Executor != ExecutorAPI {
+		t.Errorf("subtitle 未設全域 provider 時應為 api/not_configured：%+v, %v", resBare, err)
 	}
 	if err := r.p.DeleteProfile(ctx, BuiltinSubtitleProfileName); !errors.Is(err, ErrBuiltinProfile) {
 		t.Errorf("刪除內建 subtitle = %v，預期 ErrBuiltinProfile", err)

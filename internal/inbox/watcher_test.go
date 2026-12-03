@@ -514,6 +514,25 @@ func TestSkippedNames(t *testing.T) {
 	}
 }
 
+// 同目錄有同名非影音檔（如 lecture.txt、lecture.md）時，不應誤判為 sidecar 而略過獨立純字幕檔。
+func TestStandaloneSubtitleNotBlockedByNonMediaSibling(t *testing.T) {
+	r := newRig(t)
+	r.put("notes/lecture.txt", "just some notes", time.Minute)
+	r.put("notes/lecture.en.srt", "1\n00:00:01,000 --> 00:00:03,000\nStandalone lecture subtitle.\n", time.Minute)
+	r.run()
+	subIt, err := r.st.Read().ItemByKey(context.Background(), "subtitle", "notes/lecture.en.srt", 0)
+	if err != nil || subIt.SourcePath != filepath.Join(r.inbox, "notes", "lecture.en.srt") {
+		t.Fatalf("同名 .txt 不應擋下獨立字幕：item = %+v, err = %v", subIt, err)
+	}
+	txtEntry, ok := r.entry("notes/lecture.txt")
+	if !ok || txtEntry.State != store.InboxNotMedia {
+		t.Errorf("lecture.txt 應記錄為 not_media：%+v %v", txtEntry, ok)
+	}
+	if n := len(r.probe.Calls()); n != 1 {
+		t.Errorf("同輪掃描內 lecture.txt 只應探測 1 次，實際：%v", r.probe.Calls())
+	}
+}
+
 // inbox 目錄不存在（例如還沒掛載）：不是錯誤，也不刪除既有紀錄。
 func TestMissingInboxKeepsEntries(t *testing.T) {
 	r := newRig(t)
