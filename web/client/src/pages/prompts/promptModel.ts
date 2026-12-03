@@ -9,6 +9,7 @@ export const PROMPT_GROUPS = [
   "segment",
   "correct",
   "translate",
+  "proofread",
   "frames",
   "note",
   "other",
@@ -21,6 +22,7 @@ export function groupOf(kind: string): PromptGroup {
     case "segment":
     case "correct":
     case "translate":
+    case "proofread":
       return kind;
     case "frames":
     case "frames.select":
@@ -38,6 +40,7 @@ export const PROMPT_KINDS = [
   "segment",
   "correct",
   "translate",
+  "proofread",
   "frames.select",
   "note",
   "summary",

@@ -57,7 +57,11 @@ func (p *Pipeline) runMetadata(ctx context.Context, it store.Item, lang Language
 		MediaKind: info.MediaKind, ContentSHA256: info.ComputedSHA256,
 	}}
 	if info.Language != "" {
-		mu.item.LangSource = "metadata"
+		if info.LangSource != "" {
+			mu.item.LangSource = info.LangSource
+		} else {
+			mu.item.LangSource = "metadata"
+		}
 	}
 	if info.ChannelID != "" {
 		mu.channel = &store.Channel{Platform: it.Platform, ExternalID: info.ChannelID, Title: info.ChannelTitle, URL: info.ChannelURL}

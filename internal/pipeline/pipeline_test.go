@@ -805,8 +805,10 @@ func TestNextStageHonoursUntil(t *testing.T) {
 		{"summary", "", "segment", true},
 		{"summary", "summary", "", false},
 		{"segment", "segment", "", false},
-		{"translate", "", "sponsorblock", true},
+		{"translate", "", "proofread", true},
 		{"translate", "translate", "", false},
+		{"proofread", "", "sponsorblock", true},
+		{"proofread", "proofread", "", false},
 		{"note", "", "publish", true},
 		{"publish", "", "", false},
 	}

@@ -170,8 +170,8 @@ func (p *Pipeline) prepareRerun(ctx context.Context, itemID string, req RerunReq
 	}
 
 	if len(req.Chunks) > 0 {
-		if !IsLLMStage(req.From) {
-			return nil, invalidFields([]validate.FieldError{{Path: "chunks", Message: "chunks 只能用在 LLM 步驟（segment、correct、translate）。"}})
+		if !IsLLMStage(req.From) && req.From != StageProofread {
+			return nil, invalidFields([]validate.FieldError{{Path: "chunks", Message: "chunks 只能用在 LLM 步驟（segment、correct、translate、proofread）。"}})
 		}
 		for i, c := range req.Chunks {
 			if c < 1 {

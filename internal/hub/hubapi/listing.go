@@ -47,7 +47,7 @@ const (
 var (
 	listPlatforms = []string{"youtube", "bilibili", "podcast"}
 	listKinds     = []string{"transcript", "chapters", "note", "frames"}
-	listVariants  = []string{"source", "normalized", "segmented", "corrected", "translated", "edited"}
+	listVariants  = []string{"source", "normalized", "segmented", "corrected", "translated", "proofread", "edited"}
 )
 
 var (
@@ -87,7 +87,7 @@ type listVersionsInput struct {
 	Video             string `query:"video" doc:"<platform>:<external_id>，Bilibili 的分P加 /p<n>"`
 	Lang              string `query:"lang" doc:"語言（BCP 47）"`
 	Kind              string `query:"kind" doc:"transcript、chapters、note 或 frames"`
-	Variant           string `query:"variant" doc:"source、normalized、segmented、corrected、translated 或 edited"`
+	Variant           string `query:"variant" doc:"source、normalized、segmented、corrected、translated、proofread 或 edited"`
 	TranscribeModel   string `query:"transcribe_model"`
 	CorrectModel      string `query:"correct_model"`
 	TranslateModel    string `query:"translate_model"`

@@ -116,6 +116,14 @@ var llmStages = map[string]llmStage{
 		},
 		variant: subtitle.VariantTranslated,
 	},
+	// proofread 的 plan、chunk、assemble 由 runProofreadLLM 處理（雙語對照與多目標校對）；
+	// 這裡的 Spec 供登記時檢查 strict schema，執行時依目標語言與 reflect 選項建立。
+	StageProofread: {
+		spec: func(extras map[string]any) *llm.Spec {
+			return llm.ProofreadSpec(llm.ProofreadOptions{Reflect: extraBool(extras, "reflect", true)})
+		},
+		variant: subtitle.VariantProofread,
+	},
 	// M3-S2：chapters 的輸出是章節，不是字幕（見 chapters.go）。
 	StageChapters: chaptersStage,
 	// M3-S4：note 的輸出是筆記（見 note.go）。
@@ -163,6 +171,14 @@ func replaceCueTexts(in subtitle.Transcript, merged []llm.Cue) (subtitle.Transcr
 // extraFloat 讀取步驟專屬欄位中的數字；沒有或型別不符時用預設值。
 func extraFloat(extras map[string]any, key string, def float64) float64 {
 	if v, ok := extras[key].(float64); ok {
+		return v
+	}
+	return def
+}
+
+// extraBool 讀取步驟專屬欄位中的布林值；沒有或型別不符時用預設值。
+func extraBool(extras map[string]any, key string, def bool) bool {
+	if v, ok := extras[key].(bool); ok {
 		return v
 	}
 	return def
@@ -413,9 +429,17 @@ func (p *Pipeline) prepareLLM(ctx context.Context, it store.Item, stage string, 
 		return nil, err
 	}
 	glossary := glossaryForSource(terms, srcLang, job.tr.Cues)
+	if stage == StageCorrect {
+		glossary = glossaryForCorrect(terms, srcLang, job.tr.Cues)
+		if sumCtx, serr := p.loadUpstreamSummary(ctx, r, it.ID); serr != nil {
+			return nil, serr
+		} else {
+			meta.Summary = sumCtx
+		}
+	}
 	job.glossary = glossary
 	job.glossarySet = map[string]bool{}
-	for _, t := range slices.Concat(terms, glossary) {
+	for _, t := range slices.Concat(llm.GlossarySources(terms), glossary) {
 		job.glossarySet[strings.ToLower(t)] = true
 	}
 	meta.Glossary = glossary
@@ -570,6 +594,9 @@ func (p *Pipeline) runLLM(ctx context.Context, t store.Task, run store.StageRun,
 	}
 	if run.Stage == StageTranslate {
 		return p.runTranslateLLM(ctx, t, run, it, eff, pl)
+	}
+	if run.Stage == StageProofread {
+		return p.runProofreadLLM(ctx, t, run, it, eff, pl)
 	}
 	switch {
 	case t.ChunkIndex != nil:

@@ -71,7 +71,7 @@ const (
 )
 
 // stageOrder 是 stages 底下已知步驟的檢查順序（同 Stages 的順序：M4 的 summary、M2 的 LLM 步驟，接著是 M3 的步驟）。
-var stageOrder = []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageSponsorBlock, StageChapters, StageFrames, StageNote}
+var stageOrder = []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread, StageSponsorBlock, StageChapters, StageFrames, StageNote}
 
 // SponsorBlock 的類別（SPB-R3）。
 var sponsorBlockCategories = []string{"sponsor", "selfpromo", "interaction", "intro", "outro", "preview", "music_offtopic", "filler"}
@@ -112,6 +112,13 @@ var stageFields = map[string][]fieldSpec{
 		fieldSpec{"min_similarity", checkNumberRange(0, 1)},
 	),
 	StageTranslate: stageSpecs(
+		fieldSpec{"length_ratio", checkLengthRatio},
+		fieldSpec{"reflect", checkBool},
+	),
+	StageProofread: stageSpecs(
+		fieldSpec{"reflect", checkBool},
+		fieldSpec{"include_non_llm", checkBool},
+		fieldSpec{"min_similarity", checkNumberRange(0, 1)},
 		fieldSpec{"length_ratio", checkLengthRatio},
 	),
 	// M3（CHAP、FRM、NOTE、GEM 的「介面」）；S0 只做型別與範圍檢查，語意由各自的切片使用。

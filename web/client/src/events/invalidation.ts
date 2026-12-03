@@ -22,7 +22,14 @@ import type { EventType, ServerEvent } from "./types";
 const NOTE_STAGES = new Set(["frames", "note", "publish"]);
 
 /** 完成時會產生新字幕版本的步驟 */
-export const CUE_STAGES = new Set(["transcript", "normalize", "segment", "correct", "translate"]);
+export const CUE_STAGES = new Set([
+  "transcript",
+  "normalize",
+  "segment",
+  "correct",
+  "translate",
+  "proofread",
+]);
 
 export const invalidationTable: Record<EventType, (ev: ServerEvent) => QueryKey[]> = {
   "stage.status": (ev) => [

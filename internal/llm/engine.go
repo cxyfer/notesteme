@@ -35,11 +35,19 @@ type RunOptions struct {
 
 // ChunkRequest 組出 RunChunk 第一次送出的請求。Batch API 的每個請求用同一個內容（BATCH-R2）。
 func ChunkRequest(o RunOptions) (Request, error) {
-	data, err := DataBlock(o.Input.Chunk.Index, o.Input.Chunks, o.Input.Context, o.Input.Cues)
+	var (
+		data string
+		err  error
+	)
+	if len(o.Input.ProofreadCues) > 0 {
+		data, err = DataBlockProofread(o.Input.Chunk.Index, o.Input.Chunks, o.Input.ProofreadContext, o.Input.ProofreadCues)
+	} else {
+		data, err = DataBlock(o.Input.Chunk.Index, o.Input.Chunks, o.Input.Context, o.Input.Cues)
+	}
 	if err != nil {
 		return Request{}, err
 	}
-	return Request{Model: o.Model, MaxTokens: OutputBudget(o.Input), Spec: o.Spec, Fixed: o.Fixed, Data: data, Images: o.Images, Retry: o.Retry}, nil
+	return Request{Model: o.Model, MaxTokens: OutputBudgetFor(o.Input, o.Spec.OutputScale), Spec: o.Spec, Fixed: o.Fixed, Data: data, Images: o.Images, Retry: o.Retry}, nil
 }
 
 // ValidateResponse 依 Spec 驗證一個成功的回應（LLM-R4、R9），與 RunChunk 的判斷相同；batch 的結果也用它（BATCH-R4）。
@@ -152,11 +160,26 @@ func errChunkTimeout() error {
 
 // OutputBudget 是請求的 max_tokens：輸出約與輸入的字幕同長，加上 JSON 的額外負擔，留兩倍再加 1024，介於 1024 與 32000 之間。
 func OutputBudget(in ChunkInput) int {
+	return OutputBudgetFor(in, 2)
+}
+
+// OutputBudgetFor 依放大倍率 scale（<=0 時用預設 2 倍）計算 max_tokens 上限。
+func OutputBudgetFor(in ChunkInput, scale int) int {
+	if scale <= 0 {
+		scale = 2
+	}
 	n := 0
 	for _, c := range in.Cues {
 		n += EstimateTokens(c.Text) + 4
 	}
-	return min(max(2*n+1024, 1024), 32000)
+	for _, c := range in.ProofreadCues {
+		n += EstimateTokens(c.Draft) + 4
+	}
+	base := 1024
+	if scale > 2 {
+		base = 2048
+	}
+	return min(max(scale*n+base, base), 32000)
 }
 
 // RequestTokens 估算一個請求的輸入 token 數，給 TPM 限流預扣用。

@@ -64,3 +64,44 @@ func TestItemsShowListsOutputFiles(t *testing.T) {
 		t.Errorf("--json 不該列出輸出檔（呼叫 %d 次）：%s", outputsCalls, out)
 	}
 }
+
+// items rerun 省略 --from 時自動從第一個 pending 步驟續跑，並轉送 --until、--profile、--chunks。
+func TestItemsRerunAutoResumeAndFlags(t *testing.T) {
+	api, url := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/items":
+			writeJSON(w, 200, `{"items":[{"id":"i9","ref":"sub:talk.en.srt"}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/items/i9":
+			writeJSON(w, 200, `{"id":"i9","ref":"sub:talk.en.srt","title":"talk","stages":[
+				{"stage":"metadata","status":"done"},
+				{"stage":"transcript","status":"done"},
+				{"stage":"normalize","status":"pending"},
+				{"stage":"translate","status":"pending"}
+			]}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/items/i9/rerun":
+			writeJSON(w, 202, `{"id":"i9","ref":"sub:talk.en.srt","title":"talk","stages":[{"stage":"normalize","status":"pending"}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	})
+	res, out, errOut := run(t, app.Env{}, "items", "rerun", "sub:talk.en.srt", "--profile", "subtitle", "--until", "publish", "--server", url, "--token", "t")
+	if res.Code != 0 {
+		t.Fatalf("rerun：%+v stdout=%s stderr=%s", res, out, errOut)
+	}
+	rerunBody := api.bodies[len(api.bodies)-1]
+	for _, want := range []string{`"from":"normalize"`, `"profile":"subtitle"`, `"until":"publish"`} {
+		if !strings.Contains(rerunBody, want) {
+			t.Errorf("rerun body = %s，缺少 %s", rerunBody, want)
+		}
+	}
+
+	// 指定 --from 與 --chunks。
+	res, _, errOut = run(t, app.Env{}, "items", "rerun", "sub:talk.en.srt", "--from", "proofread", "--chunks", "3,1-2", "--server", url, "--token", "t")
+	if res.Code != 0 {
+		t.Fatalf("rerun with chunks：%+v stderr=%s", res, errOut)
+	}
+	rerunBody = api.bodies[len(api.bodies)-1]
+	if !strings.Contains(rerunBody, `"from":"proofread"`) || !strings.Contains(rerunBody, `"chunks":[1,2,3]`) {
+		t.Errorf("rerun chunks body = %s", rerunBody)
+	}
+}

@@ -383,7 +383,7 @@ func (rt *routes) createLocalItem(ctx context.Context, in *createItemInput, reso
 
 // listItemsInput 是 GET /api/items 的查詢參數（LIB-R1、R3、R4、R7）。
 type listItemsInput struct {
-	Platform      string   `query:"platform" doc:"youtube、bilibili、podcast 或 local"`
+	Platform      string   `query:"platform" doc:"youtube、bilibili、podcast、local 或 subtitle"`
 	Channel       string   `query:"channel" doc:"頻道 ID"`
 	Status        []string `query:"status,explode" doc:"<stage>:<狀態>，可以重複；同一個步驟的多個值是 OR，不同步驟之間是 AND"`
 	ErrorClass    string   `query:"error_class" doc:"步驟最近一次執行的錯誤分類"`

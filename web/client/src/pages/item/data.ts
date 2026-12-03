@@ -112,7 +112,9 @@ export function availableModes(stages: readonly ApiStage[], hasEdited: boolean):
   if (done("normalize")) out.push("normalized");
   // 校正處理中也能看已完成的段落（pages.md §4「校正還沒完成時…」）
   if (started("correct") && st.get("correct") !== "skipped") out.push("corrected", "diff");
-  if (done("translate")) out.push("translated", "parallel");
+  if (done("translate")) out.push("translated");
+  if (done("proofread")) out.push("proofread");
+  if (done("translate") || done("proofread")) out.push("parallel");
   if (hasEdited) out.push("edited");
   return out;
 }
@@ -126,7 +128,14 @@ export function defaultMode(
   stages: readonly ApiStage[] = [],
 ): CueMode | undefined {
   const correctDone = stages.some((s) => s.stage === "correct" && s.status === "done");
-  for (const m of ["corrected", "normalized", "source", "edited", "translated"] as const) {
+  for (const m of [
+    "corrected",
+    "normalized",
+    "source",
+    "edited",
+    "proofread",
+    "translated",
+  ] as const) {
     if (m === "corrected" && !correctDone) continue;
     if (modes.includes(m)) return m;
   }

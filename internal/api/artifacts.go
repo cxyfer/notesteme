@@ -45,7 +45,7 @@ func (rt *routes) registerArtifacts(api huma.API) {
 type ArtifactVersionBody struct {
 	ID            string    `json:"id"`
 	Kind          string    `json:"kind" doc:"產出的種類，例如 transcript、note、chapters、frames、summary"`
-	Variant       string    `json:"variant,omitempty" doc:"字幕的變體（source、normalized、segmented、corrected、translated、edited）；其他種類省略"`
+	Variant       string    `json:"variant,omitempty" doc:"字幕的變體（source、normalized、segmented、corrected、translated、proofread、edited）；其他種類省略"`
 	Lang          string    `json:"lang,omitempty"`
 	Format        string    `json:"format"`
 	Size          int64     `json:"size"`

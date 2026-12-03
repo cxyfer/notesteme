@@ -18,6 +18,7 @@ const (
 	PlatformBilibili = "bilibili"
 	PlatformPodcast  = "podcast"
 	PlatformLocal    = "local"
+	PlatformSubtitle = "subtitle"
 )
 
 // Kind 是網址指向的內容種類。
@@ -96,7 +97,7 @@ func recognizeBilibili(u *url.URL) (Target, bool) {
 	return Target{}, false
 }
 
-// Ref 回傳影音的短代號（steps.md 第 2 節）：yt:<id>、bili:<bvid>/p<n>、pod:<feed>/<guid>、local:<path>。
+// Ref 回傳影音的短代號（steps.md 第 2 節）：yt:<id>、bili:<bvid>/p<n>、pod:<feed>/<guid>、local:<path>、sub:<path>。
 func Ref(platform, externalID string, part int) string {
 	switch platform {
 	case PlatformYouTube:
@@ -107,6 +108,8 @@ func Ref(platform, externalID string, part int) string {
 		return "pod:" + externalID
 	case PlatformLocal:
 		return "local:" + externalID
+	case PlatformSubtitle:
+		return "sub:" + externalID
 	}
 	return platform + ":" + externalID
 }

@@ -398,22 +398,24 @@ func (p *Pipeline) noteMapChunks(job *llmJob, meta *llm.Metadata) []llm.Chunk {
 	return out
 }
 
-// noteTranslation 讀取筆記語言的現行譯文；沒有時 ok 為 false。
+// noteTranslation 讀取筆記語言的現行譯文（proofread 優先於 translated）；沒有時 ok 為 false。
 func (p *Pipeline) noteTranslation(ctx context.Context, r *store.Repo, itemID, lang string) (subtitle.Transcript, bool, error) {
 	arts, err := r.CurrentArtifacts(ctx, itemID, "transcript")
 	if err != nil {
 		return subtitle.Transcript{}, false, err
 	}
-	for i := len(arts) - 1; i >= 0; i-- {
-		a := arts[i]
-		if a.Variant != string(subtitle.VariantTranslated) || !sameLang(a.Lang, lang) {
-			continue
+	for _, want := range []string{string(subtitle.VariantProofread), string(subtitle.VariantTranslated)} {
+		for i := len(arts) - 1; i >= 0; i-- {
+			a := arts[i]
+			if a.Variant != want || !sameLang(a.Lang, lang) {
+				continue
+			}
+			tr, err := readTranscript(p.dataDir, a.Path, a.SHA256)
+			if err != nil {
+				return subtitle.Transcript{}, false, errPermanent("讀取譯文失敗：" + err.Error())
+			}
+			return tr, true, nil
 		}
-		tr, err := readTranscript(p.dataDir, a.Path, a.SHA256)
-		if err != nil {
-			return subtitle.Transcript{}, false, errPermanent("讀取譯文失敗：" + err.Error())
-		}
-		return tr, true, nil
 	}
 	return subtitle.Transcript{}, false, nil
 }

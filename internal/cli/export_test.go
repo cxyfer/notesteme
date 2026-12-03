@@ -61,3 +61,12 @@ func TestWriteFileMissingDir(t *testing.T) {
 		t.Error("預期錯誤")
 	}
 }
+
+// CLI export 接受 bilingual-srt 與 cues-json 格式。
+func TestParseExportSupportsBilingualSRTAndCuesJSON(t *testing.T) {
+	for _, fmtName := range []string{"srt", "vtt", "txt", "ass", "bilingual-srt", "cues-json"} {
+		if _, err := parseExport([]string{"yt:abc123xxxxx", "--format", fmtName}); err != nil {
+			t.Errorf("parseExport(--format %s) 應通過，收到錯誤：%v", fmtName, err)
+		}
+	}
+}

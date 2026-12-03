@@ -67,7 +67,7 @@ func (p *Pipeline) ItemChunks(ctx context.Context, itemID string, stages []strin
 	inputs := map[string]*subtitle.Transcript{}
 	out := []ChunkSpan{}
 	for _, stage := range Stages {
-		if !IsLLMStage(stage) || (len(stages) > 0 && !slices.Contains(stages, stage)) {
+		if (!IsLLMStage(stage) && stage != StageProofread) || (len(stages) > 0 && !slices.Contains(stages, stage)) {
 			continue
 		}
 		runID, err := r.LatestLLMChunkRun(ctx, it.ID, stage)
@@ -119,7 +119,7 @@ func (p *Pipeline) chunkTime(ctx context.Context, r *store.Repo, span *ChunkSpan
 		return
 	}
 	var target *trnTarget
-	if row.Stage == StageTranslate {
+	if row.Stage == StageTranslate || row.Stage == StageProofread {
 		if plan.Target < 0 || plan.Target >= len(plan.Targets) {
 			return
 		}
@@ -141,7 +141,7 @@ func (p *Pipeline) chunkTime(ctx context.Context, r *store.Repo, span *ChunkSpan
 	}
 	// 輸出的範圍（從 1 起算、含兩端）：不含開頭的重疊句
 	first, last := plan.From+plan.Overlap, plan.To
-	if target != nil {
+	if row.Stage == StageTranslate && target != nil {
 		// translate 的範圍是翻譯單位（localize 一個 cue 一個單位；translate 依句末標點組句群，TRN-R2），換回 cue
 		units := translateUnits(tr, *target)
 		if first < 1 || last > len(units) || first > last {

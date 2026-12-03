@@ -99,6 +99,8 @@ func stageForArtifact(kind, variant string) string {
 			return StageCorrect
 		case subtitle.VariantTranslated:
 			return StageTranslate
+		case subtitle.VariantProofread:
+			return StageProofread
 		}
 		return ""
 	case KindNote:
@@ -137,7 +139,7 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 		return BundleImportResult{}, err
 	}
 	m := b.Manifest
-	if m.Item.Platform == source.PlatformLocal && !sha256Pattern.MatchString(m.Item.ExternalID) {
+	if isFilePlatform(m.Item.Platform) && !sha256Pattern.MatchString(m.Item.ExternalID) {
 		return BundleImportResult{}, &bundle.Error{Code: bundle.CodeInvalid, Entry: bundle.ManifestName, Path: "item.external_id",
 			Message: "manifest.json 不符合格式：item.external_id：本機影音必須是內容的 sha256。"}
 	}
@@ -332,8 +334,8 @@ func (p *Pipeline) bundleTarget(ctx context.Context, r *store.Repo, mi bundle.It
 		it  store.Item
 		err error
 	)
-	if mi.Platform == source.PlatformLocal {
-		it, err = r.ItemByLocalSHA(ctx, mi.ExternalID)
+	if isFilePlatform(mi.Platform) {
+		it, err = r.ItemByPlatformSHA(ctx, mi.Platform, mi.ExternalID)
 	} else {
 		it, err = r.ItemByKey(ctx, mi.Platform, mi.ExternalID, mi.Part)
 	}
@@ -352,18 +354,18 @@ func (p *Pipeline) createBundleItem(ctx context.Context, r *store.Repo, id strin
 	if u, ok := source.ParseRef(ref); ok {
 		n.URL = u
 	}
-	if mi.Platform == source.PlatformLocal {
-		// 本機影音：key 是檔名（撞名時加 -2、-3），內容的 sha256 記在 content_sha256；沒有媒體檔（BND N8）。
+	if isFilePlatform(mi.Platform) {
+		// 本機影音與純字幕檔：key 是檔名（撞名時加 -2、-3），內容的 sha256 記在 content_sha256；沒有媒體檔（BND N8）。
 		name := baseName(mi.SourceName)
 		if !validLocalName(name) {
 			name = mi.ExternalID
 		}
-		key, err := uniqueLocalKey(ctx, r, name, "")
+		key, err := uniqueKeyForPlatform(ctx, r, mi.Platform, name, "")
 		if err != nil {
 			return store.Item{}, err
 		}
 		n.ExternalID, n.ContentSHA256 = key, mi.ExternalID
-		if _, err := r.DeleteLocalTombstonesBySHA(ctx, mi.ExternalID); err != nil {
+		if _, err := r.DeletePlatformTombstonesBySHA(ctx, mi.Platform, mi.ExternalID); err != nil {
 			return store.Item{}, err
 		}
 	}
@@ -388,7 +390,7 @@ func (p *Pipeline) createBundleItem(ctx context.Context, r *store.Repo, id strin
 	if t, ok := parseBundleDate(mi.PublishedAt); ok {
 		meta.PublishedAt = &t
 	}
-	if mi.Channel.ExternalID != "" && mi.Platform != source.PlatformLocal {
+	if mi.Channel.ExternalID != "" && !isFilePlatform(mi.Platform) {
 		ch, err := r.UpsertChannel(ctx, store.Channel{Platform: mi.Platform, ExternalID: mi.Channel.ExternalID, Title: mi.Channel.Title})
 		if err != nil {
 			return store.Item{}, err

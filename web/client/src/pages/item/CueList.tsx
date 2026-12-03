@@ -159,9 +159,23 @@ export function CueList({
   const { t } = useTranslation();
   const [lang, setLang] = useState<string | undefined>(undefined);
   const translatedLang = lang && targetLangs.includes(lang) ? lang : undefined;
-  const needsTarget = mode === "translated" || mode === "parallel";
+  const needsTarget = mode === "translated" || mode === "proofread" || mode === "parallel";
 
-  const primary = useCues(itemId, modeVariant(mode), needsTarget ? translatedLang : undefined);
+  const primaryVariant =
+    mode === "parallel" && modes.includes("proofread") ? "proofread" : modeVariant(mode);
+  const primary = useCues(itemId, primaryVariant, needsTarget ? translatedLang : undefined);
+  // 對照模式優先嘗試 proofread；若該目標語言沒有 proofread 產出（例如 OpenCC 轉換語言預設不校對），退回 translated。
+  const parallelFallback =
+    mode === "parallel" &&
+    primaryVariant === "proofread" &&
+    primary.isSuccess &&
+    !primary.isPlaceholderData &&
+    primary.data === null;
+  const fallbackTranslated = useCues(
+    itemId,
+    parallelFallback ? "translated" : undefined,
+    parallelFallback ? translatedLang : undefined,
+  );
   // 校正前的句子：差異模式一定要；「校正」模式在還沒有校正結果（404）時拿來顯示「尚未校正」
   const correctedMissing = mode === "corrected" && primary.isSuccess && primary.data === null;
   const useBase = mode === "diff" || correctedMissing;
@@ -181,17 +195,23 @@ export function CueList({
       return base.data ? singleRows(base.data, true) : [];
     }
     if (mode === "parallel") {
-      if (original.isPending) return undefined;
-      if (!primary.data || !original.data) return primary.data ? singleRows(primary.data) : [];
-      return parallelRows(original.data, primary.data);
+      if (original.isPending || (parallelFallback && fallbackTranslated.isPending)) {
+        return undefined;
+      }
+      const target = parallelFallback ? fallbackTranslated.data : primary.data;
+      if (!target || !original.data) return target ? singleRows(target) : [];
+      return parallelRows(original.data, target);
     }
     return primary.data ? singleRows(primary.data) : [];
   }, [
     mode,
     correctDone,
     correctedMissing,
+    parallelFallback,
     primary.data,
     primary.isPending,
+    fallbackTranslated.data,
+    fallbackTranslated.isPending,
     base.data,
     base.isPending,
     original.data,
@@ -201,10 +221,14 @@ export function CueList({
   // 只看這個模式實際用到的 query：停用的 query 也可能帶著 placeholder（keepPreviousData）
   const loading =
     primary.isPlaceholderData ||
+    (parallelFallback && fallbackTranslated.isPlaceholderData) ||
     (useBase && base.isPlaceholderData) ||
     (useOriginal && original.isPlaceholderData);
   const error =
-    primary.error ?? (useBase ? base.error : null) ?? (useOriginal ? original.error : null);
+    primary.error ??
+    (parallelFallback ? fallbackTranslated.error : null) ??
+    (useBase ? base.error : null) ??
+    (useOriginal ? original.error : null);
 
   // ---- 搜尋 ----
   const [query, setQuery] = useState("");

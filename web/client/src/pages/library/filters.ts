@@ -6,7 +6,7 @@
 // 不合法的值一律丟掉（不報錯）：網址是使用者可以手改、也可能是舊書籤。
 
 /** 平台（internal/source 的 Platform*） */
-export const PLATFORMS = ["youtube", "bilibili", "podcast", "local"] as const;
+export const PLATFORMS = ["youtube", "bilibili", "podcast", "local", "subtitle"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
 /** pipeline 的步驟，依執行順序（internal/pipeline/stages.go） */
@@ -18,6 +18,7 @@ export const STAGES = [
   "segment",
   "correct",
   "translate",
+  "proofread",
   "sponsorblock",
   "chapters",
   "frames",

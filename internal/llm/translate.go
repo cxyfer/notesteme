@@ -20,6 +20,7 @@ const (
 	ReasonUntranslated  = "untranslated"
 	ReasonWrongLanguage = "wrong_language"
 	ReasonLengthRatio   = "length_ratio"
+	ReasonGlossary      = "glossary"
 	// ReasonReadingSpeed 只是警告（TRN-R6），不是驗證失敗。
 	ReasonReadingSpeed = "reading_speed"
 )
@@ -43,34 +44,74 @@ const (
 	maxListedProblems = 5
 )
 
-// TranslateOptions 是 translate 的 Spec 需要的設定：目標語言、模式與驗證門檻。
+// TranslateOptions 是 translate 的 Spec 需要的設定：目標語言、模式、反思潤飾與驗證門檻。
 type TranslateOptions struct {
 	Target   string
 	Mode     string // ModeTranslate 或 ModeLocalize
+	Reflect  bool   // 開啟時於同一次請求輸出 initial_translation、reflection 與 text（僅用於 ModeTranslate）
 	MinRatio float64
 	MaxRatio float64
 	// MinSimilarity 只用於 localize。
 	MinSimilarity float64
-	// Glossary 的詞條視為專有名詞：原文就是詞條時，譯文可以與原文相同。
-	Glossary []string
+	// Glossary 的詞條視為專有名詞；若含 => 映射或 KEEP 規則，會在 CheckUnit 執行長詞優先檢核。
+	Glossary      []string
+	GlossaryRules []GlossaryRule
 }
 
-// TranslateSpec 是 translate 的 Spec：輸出 {cues: [{i, text}]}，與輸入的翻譯單位一一對應（i 是句群第一個 cue 的句號）；
-// 每一句再做 TRN-R5 的驗證。切分標記數不符不算驗證失敗（TRN-R4，由呼叫端改成逐 cue 翻譯）。
+// reflectiveCuesSchema 是 {cues: [{i, initial_translation, reflection, text}]} 的 schema（OpenAI strict 相容）。
+func reflectiveCuesSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"cues": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"i":                   map[string]any{"type": "integer"},
+						"initial_translation": map[string]any{"type": "string"},
+						"reflection":          map[string]any{"type": "string"},
+						"text":                map[string]any{"type": "string"},
+					},
+					"required":             []any{"i", "initial_translation", "reflection", "text"},
+					"additionalProperties": false,
+				},
+			},
+		},
+		"required":             []any{"cues"},
+		"additionalProperties": false,
+	}
+}
+
+// TranslateSpec 是 translate 的 Spec：輸出 {cues: [{i, text}]}（或開 Reflect 時附加 initial_translation、reflection），
+// 與輸入的翻譯單位一一對應（i 是句群第一個 cue 的句號）；每一句再做 TRN-R5 的驗證。
+// 切分標記數不符不算驗證失敗（TRN-R4，由呼叫端改成逐 cue 翻譯）。
 func TranslateSpec(o TranslateOptions) *Spec {
 	target := langCode(o.Target)
-	rules := "輸出 {\"cues\": [{\"i\", \"text\"}]}：cues 與輸入的 cues 一一對應，句號 i 與順序都相同，不要合併或拆分，也不要輸出 context。" +
-		"目標語言：" + target + "。"
+	schema := cuesSchema()
+	outputScale := 0
+	var rules string
 	if o.Mode == ModeLocalize {
-		rules += "輸入已經是目標字形的文字，只修正用詞與語氣，不要翻譯成其他語言。"
+		rules = "輸出 {\"cues\": [{\"i\", \"text\"}]}：cues 與輸入的 cues 一一對應，句號 i 與順序都相同，不要合併或拆分，也不要輸出 context。" +
+			"目標語言：" + target + "。輸入已經是目標字形的文字，只修正用詞與語氣，不要翻譯成其他語言。"
+	} else if o.Reflect {
+		schema = reflectiveCuesSchema()
+		outputScale = 4
+		rules = "輸出 {\"cues\": [{\"i\", \"initial_translation\", \"reflection\", \"text\"}]}：cues 與輸入的 cues 一一對應，句號 i 與順序都相同，不要合併或拆分，也不要輸出 context。" +
+			"目標語言：" + target + "。請對每句先在 initial_translation 寫出忠實於原文的初譯；再於 reflection 檢視直譯生硬、語序、上下文指代與術語問題；最後於 text 寫出自然流暢的最終譯文。" +
+			"輸入的 text 含有切分標記 " + SplitMarker + " 時，代表一句話跨越多行字幕：請整句翻譯，並在最終譯文 text 中對應的位置放入相同數量的 " +
+			SplitMarker + "，不要增減。"
 	} else {
-		rules += "輸入的 text 含有切分標記 " + SplitMarker + " 時，代表一句話跨越多行字幕：請整句翻譯，並在譯文中對應的位置放入相同數量的 " +
+		rules = "輸出 {\"cues\": [{\"i\", \"text\"}]}：cues 與輸入的 cues 一一對應，句號 i 與順序都相同，不要合併或拆分，也不要輸出 context。" +
+			"目標語言：" + target + "。" +
+			"輸入的 text 含有切分標記 " + SplitMarker + " 時，代表一句話跨越多行字幕：請整句翻譯，並在譯文中對應的位置放入相同數量的 " +
 			SplitMarker + "，不要增減。"
 	}
 	return &Spec{
 		Stage:       "translate",
-		Schema:      cuesSchema(),
+		Schema:      schema,
 		OutputRules: rules,
+		OutputScale: outputScale,
 		Check: func(in ChunkInput, out json.RawMessage) *ValidationError {
 			if _, verr := oneToOne(in, out); verr != nil {
 				return verr
@@ -121,7 +162,11 @@ func (o TranslateOptions) CheckUnit(src, out string) (reason, detail string) {
 		}
 		return "", ""
 	}
+	rules := o.effectiveGlossaryRules()
 	if collapse(text) == collapse(src) {
+		if rule, ok := CheckGlossaryRules(src, text, rules); !ok {
+			return ReasonGlossary, fmt.Sprintf("glossary rule %q was not applied", rule.Format())
+		}
 		// 不可和原文相同，除非原文是專有名詞或不超過 3 個字元：這時語言與長度也不檢查。
 		if short || o.properNoun(src) {
 			return "", ""
@@ -136,7 +181,20 @@ func (o TranslateOptions) CheckUnit(src, out string) (reason, detail string) {
 			return ReasonLengthRatio, r
 		}
 	}
+	if rule, ok := CheckGlossaryRules(src, text, rules); !ok {
+		return ReasonGlossary, fmt.Sprintf("glossary rule %q was not applied", rule.Format())
+	}
 	return "", ""
+}
+
+func (o TranslateOptions) effectiveGlossaryRules() []GlossaryRule {
+	if len(o.GlossaryRules) > 0 {
+		return o.GlossaryRules
+	}
+	if len(o.Glossary) == 0 {
+		return nil
+	}
+	return FilterGlossaryForTarget(o.Glossary, o.Target)
 }
 
 func (o TranslateOptions) ratioOK(src, text string) (string, bool) {
@@ -162,7 +220,16 @@ func (o TranslateOptions) ratioOK(src, text string) (string, bool) {
 func (o TranslateOptions) properNoun(src string) bool {
 	bare := strings.TrimFunc(src, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSpace(r) })
 	for _, g := range o.Glossary {
-		if strings.EqualFold(strings.TrimSpace(g), bare) && bare != "" {
+		name := g
+		if r, err := ParseGlossaryRule(g); err == nil {
+			name = r.Source
+		}
+		if strings.EqualFold(strings.TrimSpace(name), bare) && bare != "" {
+			return true
+		}
+	}
+	for _, r := range o.GlossaryRules {
+		if strings.EqualFold(strings.TrimSpace(r.Source), bare) && bare != "" {
 			return true
 		}
 	}
