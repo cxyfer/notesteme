@@ -24,6 +24,7 @@ import { NewPromptDialog } from "./NewPromptDialog";
 import {
   EMPTY_PARAMS,
   missingParams,
+  playgroundPayloadParams,
   RunParamsFields,
   RunResult,
   type PlaygroundResult,
@@ -33,6 +34,7 @@ import { PromptCodeEditor } from "./PromptCodeEditor";
 import {
   groupOf,
   scanVariables,
+  supportsPlayground,
   PROMPT_VARIABLES,
   type PromptSummary,
   type PromptVersion,
@@ -287,6 +289,7 @@ function PromptEditor({
         </section>
         <PlaygroundPanel
           id={id}
+          kind={summary.kind}
           version={selected}
           dirty={dirty}
           params={params}
@@ -322,6 +325,7 @@ function PromptEditor({
       {comparing && (
         <CompareDialog
           id={id}
+          kind={summary.kind}
           versions={versions}
           initialB={selected}
           params={params}
@@ -348,12 +352,14 @@ function PromptEditor({
 
 function PlaygroundPanel({
   id,
+  kind,
   version,
   dirty,
   params,
   onParams,
 }: {
   id: string;
+  kind: string;
   version: number;
   dirty: boolean;
   params: RunParams;
@@ -361,10 +367,11 @@ function PlaygroundPanel({
 }) {
   const { t } = useTranslation();
   const hid = useId();
+  const supported = supportsPlayground(kind);
   const run = useMutation({
     mutationFn: () =>
       api.post("/api/prompts/playground", {
-        body: { prompt: `${id}@${version}`, ...params },
+        body: { prompt: `${id}@${version}`, ...playgroundPayloadParams(params, kind) },
       }) as Promise<PlaygroundResult>,
   });
   const missing = missingParams(params);
@@ -373,27 +380,33 @@ function PlaygroundPanel({
       <h2 id={hid} className="tune-section__title">
         {t("prompts.run.title")}
       </h2>
-      <RunParamsFields params={params} onChange={onParams} />
-      <p className="secondary">
-        {dirty
-          ? t("prompts.run.usesSaved", { version })
-          : t("prompts.run.usesVersion", { version })}{" "}
-        {t("prompts.run.noWrite")}
-      </p>
-      <div className="playground__actions">
-        <span className="secondary">{t("prompts.run.estimateBefore")}</span>
-        <Button
-          variant="outline"
-          disabled={missing.length > 0 || run.isPending}
-          onClick={() => run.mutate()}
-        >
-          {run.isPending ? t("prompts.run.running") : t("prompts.run.start")}
-        </Button>
-      </div>
-      {missing.length > 0 && <p className="field__hint">{t("prompts.run.fillAll")}</p>}
-      {run.isPending && <Spinner label={t("prompts.run.running")} showLabel />}
-      {run.error && <RunError error={run.error} />}
-      {run.data && <RunResult result={run.data} />}
+      {!supported ? (
+        <p className="secondary">{t("prompts.run.unsupportedKind")}</p>
+      ) : (
+        <>
+          <RunParamsFields kind={kind} params={params} onChange={onParams} />
+          <p className="secondary">
+            {dirty
+              ? t("prompts.run.usesSaved", { version })
+              : t("prompts.run.usesVersion", { version })}{" "}
+            {t("prompts.run.noWrite")}
+          </p>
+          <div className="playground__actions">
+            <span className="secondary">{t("prompts.run.estimateBefore")}</span>
+            <Button
+              variant="outline"
+              disabled={missing.length > 0 || run.isPending}
+              onClick={() => run.mutate()}
+            >
+              {run.isPending ? t("prompts.run.running") : t("prompts.run.start")}
+            </Button>
+          </div>
+          {missing.length > 0 && <p className="field__hint">{t("prompts.run.fillAll")}</p>}
+          {run.isPending && <Spinner label={t("prompts.run.running")} showLabel />}
+          {run.error && <RunError error={run.error} />}
+          {run.data && <RunResult result={run.data} />}
+        </>
+      )}
     </section>
   );
 }
@@ -418,18 +431,21 @@ function RunError({ error }: { error: unknown }) {
 
 function CompareDialog({
   id,
+  kind,
   versions,
   initialB,
   params: initialParams,
   onClose,
 }: {
   id: string;
+  kind: string;
   versions: PromptVersion[];
   initialB: number;
   params: RunParams;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const supported = supportsPlayground(kind);
   const nums = versions.map((v) => v.version);
   const [b, setB] = useState(initialB);
   const [a, setA] = useState(nums.filter((n) => n !== initialB).at(-1) ?? nums[0]!);
@@ -438,14 +454,14 @@ function CompareDialog({
   const compare = useMutation({
     mutationFn: () =>
       api.post<"/api/prompts/{id}/compare">(apiPath("/api/prompts/{id}/compare", { id }), {
-        body: { a, b, ...(withOutputs ? params : {}) },
+        body: { a, b, ...(supported && withOutputs ? playgroundPayloadParams(params, kind) : {}) },
       }),
   });
   const options = nums.map((n) => ({
     value: String(n),
     label: t("prompts.versionN", { version: n }),
   }));
-  const missing = withOutputs ? missingParams(params) : [];
+  const missing = supported && withOutputs ? missingParams(params) : [];
   const diff = compare.data?.body_diff ?? [];
   return (
     <Dialog
@@ -478,18 +494,22 @@ function CompareDialog({
           />
         </div>
         {a === b && <p className="field__hint">{t("prompts.compareSame")}</p>}
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={withOutputs}
-            onChange={(e) => setWithOutputs(e.target.checked)}
-          />
-          {t("prompts.compareWithOutputs")}
-        </label>
-        {withOutputs && (
+        {supported && (
           <>
-            <p className="secondary">{t("prompts.compareCost")}</p>
-            <RunParamsFields params={params} onChange={setParams} />
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={withOutputs}
+                onChange={(e) => setWithOutputs(e.target.checked)}
+              />
+              {t("prompts.compareWithOutputs")}
+            </label>
+            {withOutputs && (
+              <>
+                <p className="secondary">{t("prompts.compareCost")}</p>
+                <RunParamsFields kind={kind} params={params} onChange={setParams} />
+              </>
+            )}
           </>
         )}
         {compare.error && <RunError error={compare.error} />}
@@ -546,13 +566,30 @@ function CompareOutputs({ a, b }: { a: PlaygroundResult; b: PlaygroundResult }) 
           </tr>
         </thead>
         <tbody>
-          {(a.output ?? []).map((c) => (
-            <tr key={c.index}>
-              <td className="num">{formatTimecode(c.start_ms / 1000)}</td>
-              <td>{c.text}</td>
-              <td>{bByIndex.get(c.index)?.text ?? ""}</td>
-            </tr>
-          ))}
+          {(a.output ?? []).map((c) => {
+            const bCue = bByIndex.get(c.index);
+            return (
+              <tr key={c.index}>
+                <td className="num">{formatTimecode(c.start_ms / 1000)}</td>
+                <td>
+                  <div>{c.text}</div>
+                  {c.reflection && (
+                    <p className="run-cues__reflection secondary">
+                      {t("prompts.run.reflection", { text: c.reflection })}
+                    </p>
+                  )}
+                </td>
+                <td>
+                  <div>{bCue?.text ?? ""}</div>
+                  {bCue?.reflection && (
+                    <p className="run-cues__reflection secondary">
+                      {t("prompts.run.reflection", { text: bCue.reflection })}
+                    </p>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </>

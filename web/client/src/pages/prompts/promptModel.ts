@@ -47,6 +47,18 @@ export const PROMPT_KINDS = [
   "chapters",
 ] as const;
 
+/** 支援試跑與輸出比較的提示詞類型（PRM-R6、R7）。 */
+export const PLAYGROUND_KINDS = ["segment", "correct", "translate", "proofread"] as const;
+
+export function supportsPlayground(kind: string): boolean {
+  return (PLAYGROUND_KINDS as readonly string[]).includes(kind);
+}
+
+/** 需要或支援選填目標語言（target_lang）的提示詞類型。 */
+export function supportsTargetLang(kind: string): boolean {
+  return kind === "translate" || kind === "proofread";
+}
+
 /**
  * 可用的變數（PRM-R3、internal/prompts.Variables）。後端目前所有類型共用同一份清單，
  * 沒有提供清單的 API，所以前端寫一份；後端改了要同步（見 docs/ui/README.md 10.9）。

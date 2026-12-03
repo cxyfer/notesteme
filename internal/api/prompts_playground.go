@@ -35,22 +35,24 @@ func (rt *routes) registerPlayground(api huma.API) {
 // 欄位都標成可省略：缺少時由 handler 回逐欄位的 422（errors[].path），和其他 M2 路由一致。
 type playgroundInput struct {
 	Body struct {
-		Prompt   string `json:"prompt,omitempty" doc:"提示詞引用：<id>、<id>@default 或 <id>@<N>；它的類型決定要試跑哪個步驟"`
-		Item     string `json:"item,omitempty" doc:"影音 ID 或短代號（例如 yt:abc123xxxxx）"`
-		From     string `json:"from,omitempty" doc:"範圍開始，HH:MM:SS 或 MM:SS（可帶小數）"`
-		To       string `json:"to,omitempty" doc:"範圍結束（不含）；範圍內最多 200 句，超過回 422"`
-		Provider string `json:"provider,omitempty"`
-		Model    string `json:"model,omitempty"`
+		Prompt     string `json:"prompt,omitempty" doc:"提示詞引用：<id>、<id>@default 或 <id>@<N>；它的類型決定要試跑哪個步驟"`
+		Item       string `json:"item,omitempty" doc:"影音 ID 或短代號（例如 yt:abc123xxxxx）"`
+		From       string `json:"from,omitempty" doc:"範圍開始，HH:MM:SS 或 MM:SS（可帶小數）"`
+		To         string `json:"to,omitempty" doc:"範圍結束（不含）；範圍內最多 200 句，超過回 422"`
+		Provider   string `json:"provider,omitempty"`
+		Model      string `json:"model,omitempty"`
+		TargetLang string `json:"target_lang,omitempty" doc:"目標語言（BCP-47，只用於 translate 與 proofread；未指定時由提示詞或設定推斷）"`
 	}
 }
 
 // PlaygroundCue 是試跑輸出的一句。
 type PlaygroundCue struct {
-	Index    int    `json:"index"`
-	StartMS  int64  `json:"start_ms"`
-	EndMS    int64  `json:"end_ms"`
-	Text     string `json:"text"`
-	Original string `json:"original,omitempty" doc:"輸入的同一句（輸出與輸入一對一時才有）"`
+	Index      int    `json:"index"`
+	StartMS    int64  `json:"start_ms"`
+	EndMS      int64  `json:"end_ms"`
+	Text       string `json:"text"`
+	Original   string `json:"original,omitempty" doc:"輸入的同一句（correct、translate、proofread 才有）"`
+	Reflection string `json:"reflection,omitempty" doc:"模型在反思潤飾中記下的理由（僅在啟用 reflect 時出現）"`
 }
 
 // PlaygroundValidation 是驗證結果。
@@ -97,7 +99,7 @@ func playgroundBody(r pipeline.PlaygroundResult) PlaygroundBody {
 		EstimateUSD: r.EstimateUSD,
 	}
 	for _, c := range r.Output {
-		b.Output = append(b.Output, PlaygroundCue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: c.Text, Original: c.Original})
+		b.Output = append(b.Output, PlaygroundCue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: c.Text, Original: c.Original, Reflection: c.Reflection})
 	}
 	return b
 }
@@ -130,7 +132,7 @@ func (rt *routes) playground(ctx context.Context, in *playgroundInput) (*playgro
 		return nil, err
 	}
 	res, err := rt.d.Pipeline.Playground(ctx, pipeline.PlaygroundRequest{
-		Prompt: b.Prompt, Item: b.Item, FromMS: fromMS, ToMS: toMS, Provider: b.Provider, Model: b.Model,
+		Prompt: b.Prompt, Item: b.Item, FromMS: fromMS, ToMS: toMS, Provider: b.Provider, Model: b.Model, TargetLang: b.TargetLang,
 	})
 	if err != nil {
 		return nil, rt.mapLLMErr(ctx, err)
@@ -141,13 +143,14 @@ func (rt *routes) playground(ctx context.Context, in *playgroundInput) (*playgro
 type compareInput struct {
 	ID   string `path:"id" doc:"提示詞 ID"`
 	Body struct {
-		A        int    `json:"a" minimum:"1" doc:"版本 a"`
-		B        int    `json:"b" minimum:"1" doc:"版本 b"`
-		Item     string `json:"item,omitempty" doc:"影音 ID 或短代號；指定時另外在同一段字幕上試跑兩個版本（需要 from、to、provider、model）"`
-		From     string `json:"from,omitempty"`
-		To       string `json:"to,omitempty"`
-		Provider string `json:"provider,omitempty"`
-		Model    string `json:"model,omitempty"`
+		A          int    `json:"a" minimum:"1" doc:"版本 a"`
+		B          int    `json:"b" minimum:"1" doc:"版本 b"`
+		Item       string `json:"item,omitempty" doc:"影音 ID 或短代號；指定時另外在同一段字幕上試跑兩個版本（需要 from、to、provider、model）"`
+		From       string `json:"from,omitempty"`
+		To         string `json:"to,omitempty"`
+		Provider   string `json:"provider,omitempty"`
+		Model      string `json:"model,omitempty"`
+		TargetLang string `json:"target_lang,omitempty" doc:"目標語言（BCP-47，只用於 translate 與 proofread；未指定時由提示詞或設定推斷）"`
 	}
 }
 
@@ -211,7 +214,7 @@ func (rt *routes) comparePrompts(ctx context.Context, in *compareInput) (*compar
 	}
 	run := func(ref string) (PlaygroundBody, error) {
 		res, err := rt.d.Pipeline.Playground(ctx, pipeline.PlaygroundRequest{
-			Prompt: ref, Item: b.Item, FromMS: fromMS, ToMS: toMS, Provider: b.Provider, Model: b.Model,
+			Prompt: ref, Item: b.Item, FromMS: fromMS, ToMS: toMS, Provider: b.Provider, Model: b.Model, TargetLang: b.TargetLang,
 		})
 		if err != nil {
 			return PlaygroundBody{}, err

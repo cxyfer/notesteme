@@ -22,10 +22,10 @@
 
 | ID | 規則 |
 |---|---|
-| PRM-R1 | prompt 的類型：`summary`、`chapters`、`segment`、`correct`、`translate`（包含 `localize-*`）、`frames.select`、`note`。 |
+| PRM-R1 | prompt 的類型：`summary`、`chapters`、`segment`、`correct`、`translate`（包含 `localize-*`）、`proofread`、`frames.select`、`note`。 |
 | PRM-R2 | prompt 版本建立後不能修改；儲存變更一律建立新版本，版本號遞增，並計算 `sha256`。 |
 | PRM-R3 | 可用的變數：`title`、`channel`、`description`、`chapters`、`glossary`、`source_lang`、`target_lang`。儲存時發現未定義的變數就回傳 422，並列出變數名稱。 |
-| PRM-R4 | 內建 prompt（`segment-default`、`correct-default`、`translate-default`、`localize-zh-hant-tw`、`localize-zh-hans-cn`）不能修改，只能另存為新的 prompt。 |
+| PRM-R4 | 內建 prompt（`segment-default`、`correct-default`、`translate-default`、`proofread-default`、`localize-zh-hant-tw`、`localize-zh-hans-cn`）不能修改，只能另存為新的 prompt。 |
 | PRM-R5 | 處理方案引用 prompt 時記錄版本號。prompt 有新版本時，處理方案不會自動改用；「設為預設」才會更新預設版本，引用 `default` 的處理方案從下一次執行開始改用。 |
 | PRM-R6 | 試跑對指定影音的指定時間範圍執行 prompt，回傳輸出、驗證結果與預估花費；不寫入任何產出，也不改變步驟狀態。 |
 | PRM-R7 | 比較兩個版本時，回傳 prompt 內容的差異；指定影音與範圍時，另外回傳兩者在同一段字幕上的輸出。 |
@@ -36,8 +36,8 @@
 - API：`GET/POST /api/prompts`、`DELETE /api/prompts/:id`（PRM-R8）、`GET /api/prompts/:id/versions`、`POST /api/prompts/:id/versions`、`POST /api/prompts/:id/default`、`POST /api/prompts/playground`、`POST /api/prompts/:id/compare`
 - MCP：prompts capability（見 MCP）
 - 試跑與比較（scope `ingest`，會花錢）：
-  - `POST /api/prompts/playground`：body `{prompt, item, from, to, provider, model}`；`prompt` 是 `<id>`、`<id>@default` 或 `<id>@N`，`item` 是影音 ID 或短代號，`from`／`to` 是 `HH:MM:SS` 或 `MM:SS`（可帶小數，範圍是開始時間在 `[from, to)` 的句子）。回應 `{stage, prompt:{id,version,sha256}, cues, output:[{index,start_ms,end_ms,text,original?}], validation:{passed,errors[]}, usage, estimate_usd}`。
-  - `POST /api/prompts/:id/compare`：body `{a, b, item?, from?, to?, provider?, model?}`；回應 `{a, b, body_diff:[{op: equal|delete|insert, text}], outputs?:{a, b}}`。`outputs` 只在帶 `item` 時才有（需要 `from`、`to`、`provider`、`model`），是兩次試跑，**花費是試跑的兩倍**。
+  - `POST /api/prompts/playground`：body `{prompt, item, from, to, provider, model, target_lang?}`；`prompt` 是 `<id>`、`<id>@default` 或 `<id>@N`，`item` 是影音 ID 或短代號，`from`／`to` 是 `HH:MM:SS` 或 `MM:SS`（可帶小數，範圍是開始時間在 `[from, to)` 的句子），`target_lang` 為選填（僅用於 `translate` 與 `proofread`，未指定時依提示詞或設定推斷）。回應 `{stage, prompt:{id,version,sha256}, cues, output:[{index,start_ms,end_ms,text,original?,reflection?}], validation:{passed,errors[]}, usage, estimate_usd}`。
+  - `POST /api/prompts/:id/compare`：body `{a, b, item?, from?, to?, provider?, model?, target_lang?}`；回應 `{a, b, body_diff:[{op: equal|delete|insert, text}], outputs?:{a, b}}`。`outputs` 只在帶 `item` 時才有（需要 `from`、`to`、`provider`、`model`，選填 `target_lang`），是兩次試跑，**花費是試跑的兩倍**。
 
 ## 不在範圍內
 
@@ -57,9 +57,12 @@
   - **仍有的窗口（已知限制）**：寫入端（`POST/PATCH /api/profiles`、`PUT /api/settings/stages`、頻道與影音的 overrides）是在自己的交易**之外**驗證 prompt 存在，所以「寫入端剛驗證完、刪除交易接著提交、寫入端才提交」仍會留下一個懸空引用；這和 D13 一樣以執行時 permanent 失敗（訊息指出找不到 prompt）收尾。要完全關閉，寫入端要在自己的交易內重新驗證 prompt 引用，排在之後的切片。
 - P8：頻道層在 `metadata` 完成時改綁快照（PRF D6），處理方案、全域各層取自新增時記下的內容，但 `<id>` 與 `<id>@default` 的 prompt 引用會以改綁當下的預設版本重新解析（2026-11-22，M2 S1/S2 審查時發現，待 owner 確認）。PRM-R5 只說「從下一次執行開始」，這些步驟還沒開始，所以不算違規，但和「各層在新增時凍結」不一致。
 - P9：PRM-R6 的場景修改（2026-11-23，M2 PRM 試跑切片，依 /goal 採保守預設，待 owner 追認）：`A playground run changes nothing` 原本用預設處理方案（沒有 provider）處理到 `correct`，`correct` 會是 `skipped`，後面的「corrected 有 1 個版本」「stage correct 是 done」不可能成立。場景改成先建立 `standard` 處理方案（`stages.correct` 用 api、anthropic、fixture-model、`my-correct@1`）並設為預設，`answers` 移到 `processed up to` 之前（與 PRF 場景相同），都是 `steps.md` 既有的句型。
-- P10：試跑的實作決定（2026-11-23，同上，待 owner 追認）：
-  - 要跑哪個步驟由 prompt 的類型決定（`localize-*` 屬於 translate）：類型不是 segment、correct、translate 回 422；是 LLM 步驟但還不能試跑回 501：沒有登記在 `llmStages`，或不是「一對一 cue」的通用流程（segment 用 `assemble` 自己合併，translate 由 `runTranslateLLM` 處理多個目標與句群、沒有 `apply`／`fallback`）；這兩個步驟的試跑要等各自的切片補上。一對一的步驟登記後不用改試跑。
-  - 輸入是影音現行的上游字幕（COR-R8 的順序：從這個步驟之前找 `segmented`，其次 `normalized`），沒有字幕回 422；範圍內沒有句子回 422；範圍內最多 200 句（`MaxPlaygroundCues`），超過回 422，不送出任何請求。
+- P10：試跑的實作決定（2026-11-23，同上；2026-12 補齊 `segment`、`translate`、`proofread` 試跑）：
+  - 要跑哪個步驟由 prompt 的類型決定（`localize-*` 屬於 `translate`）：`segment`、`correct`、`translate`、`proofread` 皆可試跑，其餘類型回 422：
+    - `segment`：逐 chunk 執行 `SegmentSpec`，時間計算沿用正式步驟的 word 級時間與字數比例插值（不下載音訊、不呼叫外部 `ffmpeg`），輸出 N:M 的 `output[]`（省略 `original`）。
+    - `translate`：依序從 `target_lang` → `localize-*` prompt 名稱推斷 → `eff.Language()` 第一個非原文目標決定目標語言（都找不到回 422 `target_lang` 欄位錯誤），渲染 `{{target_lang}}` 與雙語詞彙表，執行 `TranslateSpec`（含 `reflect`），句群以 `⟨|⟩` 切分（重試用盡時逐 cue 補送或退回原文），`original` 設為原文文字（啟用 `reflect` 時附帶 `reflection`）。
+    - `proofread`：依相同順序決定目標語言，載入該範圍內的原文與該目標語言現行 `translated` 初譯字幕（沒有初譯回 422 `target_lang`；句數不符回 422），建立 `ProofreadCue{i, source, draft}`，執行 `ProofreadSpec`（含 `reflect`），驗證失敗的句子退回 `draft`，`original` 設為 `draft`，通過的句子於 `reflection` 附帶模型反思理由。
+  - 輸入是影音現行的上游字幕（COR-R8 的順序：從這個步驟之前找 `corrected`〔僅 `translate`/`proofread`〕、`segmented`、`normalized`；`translate`/`proofread` 亦支援由上游衍生的現行 `edited`），沒有字幕回 422；範圍內沒有句子回 422；範圍內最多 200 句（`MaxPlaygroundCues`），超過回 422，不送出任何請求。
   - 詞彙表、`llm` 區段（chunk 設定、驗證重試次數）與步驟專屬欄位（例如 `min_similarity`）取自該影音最近一次的設定快照，沒有快照時用內建預設；provider、model、prompt 由請求決定。影片標題、說明與詞彙表和正式執行一樣只放在 `<video_metadata>`（JSON 跳脫），不進系統指示。
   - 同步執行，不經過 task queue 與 stage run，不寫入產出、`llm_chunks`、術語候選與事件。受限流約束：超過 RPM／TPM 不等待，回 429 `rate_limited` 與 `retry_after_s`；驗證重試可以透支額度（LLM-R5）。同時進行的試跑最多 2 個，超過也回 429。整體時間上限 3 分鐘，逾時回 502。
   - 錯誤碼：缺 API key、模型不存在是 `needs_action`（409，帶 `actions`）；provider 失敗（5xx、逾時）是 `upstream_failed`（502）；其他永久失敗 422。

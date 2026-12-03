@@ -714,6 +714,10 @@
           "provider": {
             "type": "string"
           },
+          "target_lang": {
+            "description": "目標語言（BCP-47，只用於 translate 與 proofread；未指定時由提示詞或設定推斷）",
+            "type": "string"
+          },
           "to": {
             "type": "string"
           }
@@ -4908,7 +4912,11 @@
             "type": "integer"
           },
           "original": {
-            "description": "輸入的同一句（輸出與輸入一對一時才有）",
+            "description": "輸入的同一句（correct、translate、proofread 才有）",
+            "type": "string"
+          },
+          "reflection": {
+            "description": "模型在反思潤飾中記下的理由（僅在啟用 reflect 時出現）",
             "type": "string"
           },
           "start_ms": {
@@ -4946,6 +4954,10 @@
             "type": "string"
           },
           "provider": {
+            "type": "string"
+          },
+          "target_lang": {
+            "description": "目標語言（BCP-47，只用於 translate 與 proofread；未指定時由提示詞或設定推斷）",
             "type": "string"
           },
           "to": {

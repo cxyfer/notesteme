@@ -259,12 +259,113 @@ describe("Prompt 庫：編輯", () => {
   it("試跑：這個類型還不能試跑（501）時說明原因", async () => {
     promptsApi({
       "POST /api/prompts/playground": () =>
-        apiError(501, "not_implemented", "segment 的試跑還沒有實作"),
+        apiError(501, "not_implemented", "這個類型的試跑尚未開放"),
     });
     await openEditor();
     const panel = await fillRun();
     await userEvent.click(panel.getByRole("button", { name: "試跑" }));
-    expect(await panel.findByText(/還不能試跑（segment 的試跑還沒有實作）/)).toBeTruthy();
+    expect(await panel.findByText(/還不能試跑（這個類型的試跑尚未開放）/)).toBeTruthy();
+  });
+
+  it("試跑：segment 可試跑並顯示斷句結果（無原文差異）", async () => {
+    const api = promptsApi({
+      "GET /api/prompts/{id}/versions": () => ({
+        id: "segment-default",
+        versions: [promptVersion(1, "分段 {{source_lang}}")],
+      }),
+      "POST /api/prompts/playground": () => ({
+        stage: "segment",
+        prompt: { id: "segment-default", version: 1, sha256: "s1" },
+        cues: 2,
+        output: [
+          { index: 1, start_ms: 0, end_ms: 1500, text: "第一段斷句" },
+          { index: 2, start_ms: 1500, end_ms: 3000, text: "第二段斷句" },
+        ],
+        validation: { passed: true, errors: [] },
+        usage: { input_tokens: 50, output_tokens: 20 },
+        estimate_usd: null,
+      }),
+    });
+    await openEditor("segment-default");
+    const panel = await fillRun();
+    expect(panel.queryByLabelText("目標語言（選填）")).toBeNull();
+    await userEvent.click(panel.getByRole("button", { name: "試跑" }));
+    expect(await panel.findByText("驗證通過：2 句")).toBeTruthy();
+    expect(panel.getByText("第一段斷句")).toBeTruthy();
+    expect(panel.queryByText((_, el) => el?.tagName === "DEL")).toBeNull();
+    expect(JSON.parse(String(api.calls("POST", "/api/prompts/playground")[0]!.init.body))).toEqual({
+      prompt: "segment-default@1",
+      item: "item-1",
+      from: "06:00",
+      to: "08:00",
+      provider: "anthropic",
+      model: "m1",
+    });
+  });
+
+  it("試跑：translate 與 proofread 顯示選填目標語言並安全呈現 reflection", async () => {
+    const api = promptsApi({
+      "GET /api/prompts": () => ({
+        prompts: [promptSummary("proofread-default", { builtin: true, kind: "proofread" }), mine],
+      }),
+      "GET /api/prompts/{id}/versions": () => ({
+        id: "proofread-default",
+        versions: [promptVersion(1, "校對 {{source_lang}} -> {{target_lang}}")],
+      }),
+      "POST /api/prompts/playground": () => ({
+        stage: "proofread",
+        prompt: { id: "proofread-default", version: 1, sha256: "p1" },
+        cues: 1,
+        output: [
+          {
+            index: 1,
+            start_ms: 385000,
+            end_ms: 388000,
+            text: "這是更口語的繁體譯文",
+            original: "這是初譯",
+            reflection: "<script>alert(1)</script> 修正翻譯腔",
+          },
+        ],
+        validation: { passed: true, errors: [] },
+        usage: { input_tokens: 90, output_tokens: 45 },
+        estimate_usd: null,
+      }),
+    });
+    await openEditor("proofread-default");
+    const panel = await fillRun();
+    const targetInput = panel.getByLabelText("目標語言（選填）");
+    expect(targetInput).toBeTruthy();
+    // target_lang 選填：不填也能送出；填入後應帶進請求
+    expect((panel.getByRole("button", { name: "試跑" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(targetInput, { target: { value: "zh-Hant-TW" } });
+    await userEvent.click(panel.getByRole("button", { name: "試跑" }));
+    expect(await panel.findByText("驗證通過：1 句")).toBeTruthy();
+    expect(panel.getByText(/校對理由：<script>alert\(1\)<\/script> 修正翻譯腔/)).toBeTruthy();
+    expect(document.querySelector("script")).toBeNull();
+    expect(JSON.parse(String(api.calls("POST", "/api/prompts/playground")[0]!.init.body))).toEqual({
+      prompt: "proofread-default@1",
+      item: "item-1",
+      from: "06:00",
+      to: "08:00",
+      provider: "anthropic",
+      model: "m1",
+      target_lang: "zh-Hant-TW",
+    });
+  });
+
+  it("試跑：不支援試跑的類型（chapters）顯示提示且比較版本隱藏輸出比較", async () => {
+    promptsApi({
+      "GET /api/prompts/{id}/versions": () => ({
+        id: "my-chapters",
+        versions: [promptVersion(1, "v1"), promptVersion(2, "v2")],
+      }),
+    });
+    await openEditor("my-chapters");
+    const panel = within(screen.getByRole("heading", { name: "試跑" }).closest("section")!);
+    expect(panel.getByText(/這個類型的 prompt 不支援試跑/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "比較版本" }));
+    const dialog = await screen.findByRole("dialog", { name: "比較 my-chapters 的版本" });
+    expect(within(dialog).queryByText("也用同一段字幕試跑兩個版本")).toBeNull();
   });
 
   it("比較版本：顯示逐行差異", async () => {

@@ -287,6 +287,9 @@ PRM-prompts.feature: A built-in prompt cannot be changed in place
 PRM-prompts.feature: A profile keeps its pinned version after a new one is saved
 PRM-prompts.feature: Promoting a version changes profiles that follow the default
 PRM-prompts.feature: A playground run changes nothing
+PRM-prompts.feature: A segment playground run segments cues without writing artifacts
+PRM-prompts.feature: A translate playground run uses target_lang and writes nothing
+PRM-prompts.feature: A proofread playground run proofreads an existing translation without writing artifacts
 PRM-prompts.feature: Compare two versions on the same lines
 PRM-prompts.feature: A prompt in use cannot be deleted
 SEC-config-secrets.feature: Environment variables override the config file
