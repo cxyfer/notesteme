@@ -26,15 +26,23 @@ import (
 )
 
 const (
-	// ID 是來源 ID（steps.md 第 3 節）。
+	// ID 是預設來源 ID（Groq，steps.md 第 3 節）。
 	ID = "groq"
 	// DefaultBaseURL 是 Groq 的 OpenAI 相容 API 位址。
 	DefaultBaseURL = "https://api.groq.com/openai/v1"
-	// DefaultModel 是預設的轉錄模型。
+	// DefaultModel 是 Groq 預設的轉錄模型。
 	DefaultModel = "whisper-large-v3-turbo"
 	// Timing 是 M1 宣告的時間粒度（ADR-0006 的 Caps.Timing）：
 	// 只取 segment 級時間戳，word 級是否可用待 M0 確認（SRC 規格的待決問題）。
 	Timing = "segment"
+
+	// OpenAI Whisper 官方端點的預設設定。
+	OpenAIWhisperID      = "whisper-1"
+	OpenAIDefaultBaseURL = "https://api.openai.com/v1"
+	OpenAIDefaultModel   = "whisper-1"
+	OpenAIDisplayName    = "OpenAI Whisper"
+	// OpenAIMaxFileBytes 保守設為 25,000,000 bytes（25 MB），符合 OpenAI 單檔大小上限。
+	OpenAIMaxFileBytes int64 = 25_000_000
 )
 
 // key 被拒時給使用者看的訊息與修正動作（SRC-R10）。
@@ -53,7 +61,24 @@ const MaxFileBytes = 25 << 20
 const msgFileTooLarge = "音檔超過語音轉錄服務的大小上限（25 MiB）。"
 
 // MaxFileBytes 回傳單一音檔的大小上限，超過時呼叫端要先切塊。
-func (c *Client) MaxFileBytes() int64 { return MaxFileBytes }
+func (c *Client) MaxFileBytes() int64 {
+	if c.MaxBytes > 0 {
+		return c.MaxBytes
+	}
+	return MaxFileBytes
+}
+
+func (c *Client) limitLabel() string {
+	limit := c.MaxFileBytes()
+	switch limit {
+	case MaxFileBytes:
+		return "25 MiB"
+	case OpenAIMaxFileBytes:
+		return "25 MB"
+	default:
+		return fmt.Sprintf("%d bytes", limit)
+	}
+}
 
 // requestTimeout 是整個請求（含上傳音檔）的逾時；回應大小上限用 netguard.LimitFeed（GRD-R5）。
 const requestTimeout = 10 * time.Minute
@@ -74,21 +99,63 @@ var (
 	ErrKeyRejected = errors.New("API key 無效或沒有權限")
 )
 
-// Client 是 Groq 的 HTTP client。
+// Client 是 OpenAI 相容語音轉錄端點（預設為 Groq）的 HTTP client。
 type Client struct {
 	// HTTP 是對外 HTTP 的 client（netguard 的 Transport）。
 	HTTP *http.Client
+	// ID 為空時使用預設 ID（"groq"）。
+	ID string
+	// Name 是錯誤訊息顯示的服務名稱；為空時使用 "Groq"。
+	Name string
+	// DefaultBaseURL 為空時使用套件常數 DefaultBaseURL。
+	DefaultBaseURL string
+	// DefaultModel 為空時使用套件常數 DefaultModel。
+	DefaultModel string
+	// MaxBytes 是單一音檔的大小上限（bytes）；<= 0 時使用 MaxFileBytes（25 MiB）。
+	MaxBytes int64
 	// BaseURL 為空時使用 DefaultBaseURL。
 	BaseURL string
 	// Model 為空時使用 DefaultModel。
 	Model string
-	// APIKey 是 Groq 的 API key（環境變數，SEC-R1 優先）。
+	// APIKey 是服務商的 API key（環境變數，SEC-R1 優先）。
 	APIKey string
 	// KeyFunc 在 APIKey 為空時動態取得 API key（例如由資料庫解密讀取）。
 	KeyFunc func(ctx context.Context) (string, error)
 
 	// timeout 非 0 時取代 requestTimeout（讓測試不必真的等數分鐘）。
 	timeout time.Duration
+}
+
+func (c *Client) sourceID() string {
+	if c.ID != "" {
+		return c.ID
+	}
+	return ID
+}
+
+// SourceID 回傳這個 client 宣告的來源 ID（預設為 "groq"）。
+func (c *Client) SourceID() string { return c.sourceID() }
+
+func (c *Client) displayName() string {
+	if c.Name != "" {
+		return c.Name
+	}
+	return "Groq"
+}
+
+// DefaultBase 回傳這個 client 沒有覆寫 BaseURL 時使用的預設位址。
+func (c *Client) DefaultBase() string {
+	if c.DefaultBaseURL != "" {
+		return c.DefaultBaseURL
+	}
+	return DefaultBaseURL
+}
+
+func (c *Client) defaultModel() string {
+	if c.DefaultModel != "" {
+		return c.DefaultModel
+	}
+	return DefaultModel
 }
 
 // requestTimeout 是整個請求的逾時。
@@ -124,10 +191,10 @@ func (c *Client) Configured(ctx context.Context) (bool, error) {
 func (c *Client) Endpoint() (baseURL, model string) {
 	baseURL, model = c.BaseURL, c.Model
 	if baseURL == "" {
-		baseURL = DefaultBaseURL
+		baseURL = c.DefaultBase()
 	}
 	if model == "" {
-		model = DefaultModel
+		model = c.defaultModel()
 	}
 	return baseURL, model
 }
@@ -186,27 +253,29 @@ func (c *Client) Transcribe(ctx context.Context, audioPath, langHint string, opt
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fail(errclass.ClassRetryable, "讀取 API key 失敗", err)
+		return nil, c.fail(errclass.ClassRetryable, "讀取 API key 失敗", err)
 	}
 	if key == "" {
-		return nil, fail(errclass.ClassNeedsAction, "", ErrNoKey)
+		return nil, c.fail(errclass.ClassNeedsAction, "", ErrNoKey)
 	}
 	// 含控制字元的 key 會讓標頭非法，被當成網路錯誤而一直重試；直接要使用者重新設定。
 	if strings.ContainsFunc(key, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return nil, &errclass.Error{
-			Class: errclass.ClassNeedsAction, Source: ID, Err: ErrKeyMalformed,
-			Message: MsgKeyMalformed, Actions: []string{ActionSetKey},
+			Class: errclass.ClassNeedsAction, Source: c.sourceID(), Err: ErrKeyMalformed,
+			Message: fmt.Sprintf("API key 格式不正確。請重新設定 %s 的 API key。", c.displayName()), Actions: []string{ActionSetKey},
 		}
 	}
 	f, err := os.Open(audioPath)
 	if err != nil {
-		return nil, fail(errclass.ClassPermanent, "無法讀取音檔", err)
+		return nil, c.fail(errclass.ClassPermanent, "無法讀取音檔", err)
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err == nil && fi.Size() > MaxFileBytes {
+	limit := c.MaxFileBytes()
+	if fi, err := f.Stat(); err == nil && fi.Size() > limit {
 		return nil, &errclass.Error{
-			Class: errclass.ClassPermanent, Source: ID, Message: msgFileTooLarge,
-			Detail: fmt.Sprintf("音檔 %d bytes，超過上限 %d bytes", fi.Size(), MaxFileBytes),
+			Class: errclass.ClassPermanent, Source: c.sourceID(),
+			Message: fmt.Sprintf("音檔超過語音轉錄服務的大小上限（%s）。", c.limitLabel()),
+			Detail:  fmt.Sprintf("音檔 %d bytes，超過上限 %d bytes", fi.Size(), limit),
 		}
 	}
 
@@ -241,7 +310,7 @@ func (c *Client) send(ctx context.Context, f *os.File, audioPath, base, model, k
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, strings.TrimRight(base, "/")+"/audio/transcriptions", pr)
 	if err != nil {
 		pr.Close()
-		return nil, Billing{}, fail(errclass.ClassPermanent, "", err)
+		return nil, Billing{}, c.fail(errclass.ClassPermanent, "", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
@@ -250,7 +319,7 @@ func (c *Client) send(ctx context.Context, f *os.File, audioPath, base, model, k
 	// 標頭帶有 API key，所以不跟隨轉址，3xx 當成 permanent。複製 client，不改動呼叫端提供的那一個。
 	hc := *c.HTTP
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	// Groq 要轉錄完才回標頭，長音檔會超過 Transport 預設的 ResponseHeaderTimeout（netguard 為 30 秒），
+	// 轉錄服務要處理完才回標頭，長音檔會超過 Transport 預設的 ResponseHeaderTimeout（netguard 為 30 秒），
 	// 所以複製 Transport 並把標頭逾時放寬到整個請求的逾時；DialContext 等 netguard 的防護原樣保留。
 	// Transport 不是 *http.Transport 時（例如測試替身）維持原樣，無法調整標頭逾時。
 	switch tr := hc.Transport.(type) {
@@ -273,7 +342,7 @@ func (c *Client) send(ctx context.Context, f *os.File, audioPath, base, model, k
 			return nil, Billing{}, ctx.Err()
 		}
 		// url.Error 只含網址（沒有標頭），不會帶出 API key。
-		return nil, Billing{Outcome: OutcomeNetworkError}, fail(errclass.ClassRetryable, "", err)
+		return nil, Billing{Outcome: OutcomeNetworkError}, c.fail(errclass.ClassRetryable, "", err)
 	}
 	defer resp.Body.Close()
 	defer pr.Close()
@@ -289,36 +358,36 @@ func (c *Client) send(ctx context.Context, f *os.File, audioPath, base, model, k
 	switch code := resp.StatusCode; {
 	case code == http.StatusUnauthorized, code == http.StatusForbidden:
 		return nil, httpErr, &errclass.Error{
-			Class: errclass.ClassNeedsAction, Source: ID, Detail: fmt.Sprintf("HTTP %d", code), Err: ErrKeyRejected,
-			Message: MsgKeyRejected, Actions: []string{ActionSetKey},
+			Class: errclass.ClassNeedsAction, Source: c.sourceID(), Detail: fmt.Sprintf("HTTP %d", code), Err: ErrKeyRejected,
+			Message: fmt.Sprintf("%s 拒絕了 API key。請確認 API key 正確、帳號仍有額度。", c.displayName()), Actions: []string{ActionSetKey},
 		}
 	case code == http.StatusTooManyRequests || code >= 500:
-		return nil, httpErr, fail(errclass.ClassRetryable, fmt.Sprintf("HTTP %d", code), nil)
+		return nil, httpErr, c.fail(errclass.ClassRetryable, fmt.Sprintf("HTTP %d", code), nil)
 	case code == http.StatusRequestEntityTooLarge:
-		return nil, httpErr, fail(errclass.ClassPermanent, "HTTP 413（音檔超過 provider 的單檔上限）", nil)
+		return nil, httpErr, c.fail(errclass.ClassPermanent, "HTTP 413（音檔超過 provider 的單檔上限）", nil)
 	case code >= 300 && code < 400:
-		return nil, httpErr, fail(errclass.ClassPermanent, fmt.Sprintf("HTTP %d（不跟隨轉址）", code), nil)
+		return nil, httpErr, c.fail(errclass.ClassPermanent, fmt.Sprintf("HTTP %d（不跟隨轉址）", code), nil)
 	case code != http.StatusOK:
-		return nil, httpErr, fail(errclass.ClassPermanent, fmt.Sprintf("HTTP %d", code), nil)
+		return nil, httpErr, c.fail(errclass.ClassPermanent, fmt.Sprintf("HTTP %d", code), nil)
 	}
 
 	// 只有 200 才讀完整 body。LimitBody 多讀 1 個 byte 才能分辨「剛好到上限」與「超過上限」，超過時不截斷。
 	body, err := io.ReadAll(netguard.LimitBody(resp, netguard.LimitFeed))
 	if err != nil {
 		if errors.Is(err, netguard.ErrTooLarge) {
-			return nil, httpErr, fail(errclass.ClassPermanent, "回應超過大小上限", err)
+			return nil, httpErr, c.fail(errclass.ClassPermanent, "回應超過大小上限", err)
 		}
 		if ctx.Err() != nil {
 			return nil, Billing{}, ctx.Err()
 		}
-		return nil, Billing{Outcome: OutcomeNetworkError}, fail(errclass.ClassRetryable, "讀取回應失敗", err)
+		return nil, Billing{Outcome: OutcomeNetworkError}, c.fail(errclass.ClassRetryable, "讀取回應失敗", err)
 	}
 
 	var out transcriptionResponse
 	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, httpErr, fail(errclass.ClassRetryable, "回應不是預期的 JSON", err)
+		return nil, httpErr, c.fail(errclass.ClassRetryable, "回應不是預期的 JSON", err)
 	}
-	// 200 的回應都計費（沒有語音也一樣）；用量是 Groq 回報的音訊長度，沒有回報（或不合理）時為 0，由呼叫端改用估算。
+	// 200 的回應都計費（沒有語音也一樣）；用量是服務回報的音訊長度，沒有回報（或不合理）時為 0，由呼叫端改用估算。
 	bill := Billing{Outcome: OutcomeOK}
 	if d := out.Duration; d > 0 && !math.IsInf(d, 0) {
 		bill.DurationS = d
@@ -336,7 +405,10 @@ func (c *Client) send(ctx context.Context, f *os.File, audioPath, base, model, k
 		})
 	}
 	if len(res.Cues) == 0 {
-		return nil, bill, ErrNoTranscript
+		if c.sourceID() == ID {
+			return nil, bill, ErrNoTranscript
+		}
+		return nil, bill, fmt.Errorf("%s：沒有轉錄結果：%w", c.sourceID(), errclass.ErrNoResult)
 	}
 	if last := float64(res.Cues[len(res.Cues)-1].EndMS) / 1000; res.DurationS < last {
 		res.DurationS = last
@@ -381,8 +453,8 @@ func ms(sec float64) int64 {
 	return int64(math.Round(sec * 1000))
 }
 
-func fail(class errclass.Class, detail string, err error) error {
-	return &errclass.Error{Class: class, Source: ID, Detail: detail, Err: err}
+func (c *Client) fail(class errclass.Class, detail string, err error) error {
+	return &errclass.Error{Class: class, Source: c.sourceID(), Detail: detail, Err: err}
 }
 
 // Option 是 Transcribe 的選用參數。
@@ -474,25 +546,25 @@ const MsgNoKey = "Groq 沒有設定 API key。"
 func (c *Client) PingRequest(ctx context.Context) (*http.Request, error) {
 	key, err := c.resolveKey(ctx)
 	if err != nil {
-		return nil, fail(errclass.ClassRetryable, "讀取 API key 失敗", err)
+		return nil, c.fail(errclass.ClassRetryable, "讀取 API key 失敗", err)
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return nil, &errclass.Error{
-			Class: errclass.ClassNeedsAction, Source: ID, Err: ErrNoKey,
-			Message: MsgNoKey, Actions: []string{ActionSetKey},
+			Class: errclass.ClassNeedsAction, Source: c.sourceID(), Err: ErrNoKey,
+			Message: fmt.Sprintf("%s 沒有設定 API key。", c.displayName()), Actions: []string{ActionSetKey},
 		}
 	}
 	if strings.ContainsFunc(key, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return nil, &errclass.Error{
-			Class: errclass.ClassNeedsAction, Source: ID, Err: ErrKeyMalformed,
-			Message: MsgKeyMalformed, Actions: []string{ActionSetKey},
+			Class: errclass.ClassNeedsAction, Source: c.sourceID(), Err: ErrKeyMalformed,
+			Message: fmt.Sprintf("API key 格式不正確。請重新設定 %s 的 API key。", c.displayName()), Actions: []string{ActionSetKey},
 		}
 	}
 	base, _ := c.Endpoint()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/models", nil)
 	if err != nil {
-		return nil, fail(errclass.ClassPermanent, "", err)
+		return nil, c.fail(errclass.ClassPermanent, "", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Accept", "application/json")

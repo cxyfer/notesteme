@@ -73,7 +73,7 @@ func TestListIncludesBuiltinsAndConfig(t *testing.T) {
 			t.Errorf("command provider 應該可以測試：%+v", in)
 		}
 	}
-	want := "anthropic/llm/builtin gemini/llm/builtin groq/asr/builtin local/llm/config_file openai/llm/builtin supadata/transcript/builtin voxtral/asr/config_file whisperx/asr/config_file"
+	want := "anthropic/llm/builtin gemini/llm/builtin groq/asr/builtin local/llm/config_file openai/llm/builtin supadata/transcript/builtin voxtral/asr/config_file whisper-1/asr/builtin whisperx/asr/config_file"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("List = %v\n預期 %s", got, want)
 	}
@@ -278,14 +278,15 @@ func TestGroqAndSupadata(t *testing.T) {
 	c := &Catalog{
 		HTTP:     srv.Client(),
 		Groq:     &groq.Client{BaseURL: srv.URL + "/openai/v1", APIKey: testKey},
+		Whisper1: &groq.Client{ID: groq.OpenAIWhisperID, Name: groq.OpenAIDisplayName, BaseURL: srv.URL + "/v1", APIKey: testKey},
 		Supadata: &supadata.Client{BaseURL: srv.URL, APIKey: testKey},
 	}
-	for _, id := range []string{"groq", "supadata"} {
+	for _, id := range []string{"groq", "whisper-1", "supadata"} {
 		if _, err := c.Test(context.Background(), id, ""); err != nil {
 			t.Fatalf("%s：%v", id, err)
 		}
 	}
-	want := []string{"GET /openai/v1/models Bearer " + testKey, "GET /v1/me " + testKey}
+	want := []string{"GET /openai/v1/models Bearer " + testKey, "GET /v1/models Bearer " + testKey, "GET /v1/me " + testKey}
 	if strings.Join(paths, "|") != strings.Join(want, "|") {
 		t.Errorf("請求 = %v", paths)
 	}
@@ -298,8 +299,10 @@ func TestGroqAndSupadata(t *testing.T) {
 		msg string
 	}{
 		{&Catalog{HTTP: srv.Client()}, "groq", "Groq 沒有設定 API key。"},
+		{&Catalog{HTTP: srv.Client()}, "whisper-1", "OpenAI Whisper 沒有設定 API key。"},
 		{&Catalog{HTTP: srv.Client()}, "supadata", "Supadata 沒有設定 API key。"},
 		{&Catalog{HTTP: srv.Client(), Groq: &groq.Client{BaseURL: srv.URL}}, "groq", "Groq 沒有設定 API key。"},
+		{&Catalog{HTTP: srv.Client(), Whisper1: &groq.Client{ID: groq.OpenAIWhisperID, Name: groq.OpenAIDisplayName, BaseURL: srv.URL}}, "whisper-1", "OpenAI Whisper 沒有設定 API key。"},
 		{&Catalog{HTTP: srv.Client(), Supadata: &supadata.Client{BaseURL: srv.URL}}, "supadata", "Supadata 沒有設定 API key。"},
 	} {
 		_, err := c.cat.Test(context.Background(), c.id, "")

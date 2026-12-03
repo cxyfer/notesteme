@@ -15,7 +15,6 @@ import (
 	"github.com/cxyfer/notesteme/internal/podcast"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
-	"github.com/cxyfer/notesteme/internal/source/groq"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/transcript"
@@ -113,7 +112,7 @@ func (p *Pipeline) Estimate(ctx context.Context, req IngestRequest) (*Estimate, 
 	if err != nil {
 		return nil, err
 	}
-	e := &estimator{p: p, lang: lang, eff: x.plan.eff}
+	e := newEstimator(p, lang, x.plan.eff)
 	out := &Estimate{Currency: "USD", PricesAsOf: cost.PricesAsOf, Notes: []string{}}
 	targets := x.targets
 	if x.podcast == nil && len(targets) > maxEstimateItems {
@@ -152,50 +151,62 @@ func (p *Pipeline) Estimate(ctx context.Context, req IngestRequest) (*Estimate, 
 	return out, nil
 }
 
-// estimator 是一次估價用到的狀態：生效的語言設定，以及（延遲查詢一次的）Groq 狀態。
+// asrEstimateState 是一次估價中單一 ASR 來源的快取狀態（延遲查詢一次，多個 goroutine 共用安全）。
+type asrEstimateState struct {
+	once       sync.Once
+	spec       asrSpec
+	ready      bool
+	model      string
+	note       string
+	customBase bool
+}
+
+// estimator 是一次估價用到的狀態：生效的語言設定，以及（延遲查詢一次的）ASR 與 Supadata 狀態。
 type estimator struct {
 	p    *Pipeline
 	lang Language
 	eff  Effective
 	// allFailed 為 true 代表有多部影音而且每一部的 Probe 都失敗（例如 yt-dlp 無法使用）。
 	allFailed bool
-	// groqCustomBase 為 true 代表 Groq 設定了自訂的 base_url。
-	groqCustomBase bool
+
+	asr map[string]*asrEstimateState
 
 	supadataOnce  sync.Once
 	supadataReady bool
 	supadataNote  string
-
-	groqOnce  sync.Once
-	groqReady bool
-	groqModel string
-	groqNote  string
 }
 
-// groqState 回報 Groq 有沒有設定 API key，以及使用的 model；整次估價只查一次。
-func (e *estimator) groqState(ctx context.Context) (ready bool, model, note string) {
-	e.groqOnce.Do(func() {
-		g := e.p.groq
-		if g == nil {
-			e.groqNote = "已略過 groq：來源沒有註冊。"
-			return
-		}
-		var base string
-		base, e.groqModel = g.Endpoint()
-		// 自訂的 base_url 可能是其他相容服務（例如自架的 Whisper），Groq 的內建單價不適用。
-		e.groqCustomBase = strings.TrimRight(base, "/") != strings.TrimRight(groq.DefaultBaseURL, "/")
-		ok, err := g.Configured(ctx)
+func newEstimator(p *Pipeline, lang Language, eff Effective) *estimator {
+	asr := make(map[string]*asrEstimateState, len(p.asr))
+	for id, spec := range p.asr {
+		asr[id] = &asrEstimateState{spec: spec}
+	}
+	return &estimator{p: p, lang: lang, eff: eff, asr: asr}
+}
+
+// asrState 回報 ASR 來源有沒有設定 API key，以及使用的 model；整次估價只查一次。
+func (e *estimator) asrState(ctx context.Context, id string) (ready bool, spec asrSpec, model, note string, customBase bool) {
+	st, ok := e.asr[id]
+	if !ok {
+		return false, asrSpec{}, "", fmt.Sprintf("已略過 %s：來源沒有註冊。", id), false
+	}
+	st.once.Do(func() {
+		base, m := st.spec.client.Endpoint()
+		st.model = m
+		// 自訂的 base_url 可能是其他相容服務（例如自架的 Whisper），內建單價不適用。
+		st.customBase = strings.TrimRight(base, "/") != strings.TrimRight(st.spec.defaultBaseURL, "/")
+		configured, err := st.spec.client.Configured(ctx)
 		switch {
 		case err != nil:
-			e.p.log.DebugContext(ctx, "估價時讀取 Groq API key 失敗，視為沒有設定", "error", err.Error())
-			e.groqNote = "已略過 groq：無法確認 API key。"
-		case !ok:
-			e.groqNote = "已略過 groq：沒有設定 API key。"
+			e.p.log.DebugContext(ctx, "估價時讀取 ASR API key 失敗，視為沒有設定", "source", id, "error", err.Error())
+			st.note = fmt.Sprintf("已略過 %s：無法確認 API key。", id)
+		case !configured:
+			st.note = fmt.Sprintf("已略過 %s：沒有設定 API key。", id)
 		default:
-			e.groqReady = true
+			st.ready = true
 		}
 	})
-	return e.groqReady, e.groqModel, e.groqNote
+	return st.ready, st.spec, st.model, st.note, st.customBase
 }
 
 // supadataState 回報 Supadata 有沒有可用的 API key；整次估價只查一次。
@@ -474,8 +485,8 @@ func supadataPlatform(platform string) bool {
 // fallback 依 language.fallback 的順序找第一個有設定、支援這個平台的來源並估價；都沒有時 ExpectedSource 為 nil。
 func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform string) {
 	for _, id := range e.lang.Fallback {
-		switch id {
-		case supadata.ID:
+		switch {
+		case id == supadata.ID:
 			// 與處理時相同：先看來源支不支援這個平台，再看 API key；
 			// 不支援的來源就算設定了 key 也用不上，不該提示使用者去設定。
 			if !supadataPlatform(platform) {
@@ -491,8 +502,8 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			e.supadataPrice(ctx, it)
 			it.finish()
 			return
-		case groq.ID:
-			ready, model, note := e.groqState(ctx)
+		case isASR(id):
+			ready, spec, model, note, customBase := e.asrState(ctx, id)
 			if !ready {
 				it.Notes = append(it.Notes, note)
 				continue
@@ -500,9 +511,9 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			if !asrPlatform(platform) {
 				continue
 			}
-			src := groq.ID
+			src := id
 			it.ExpectedSource = &src
-			e.asrPrice(ctx, it, model)
+			e.asrPrice(ctx, it, spec, model, customBase)
 			it.finish()
 			return
 		}
@@ -514,24 +525,24 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 
 // asrPrice 以音訊長度乘上單價算出語音轉錄費用；長度或單價未知時為 nil，並在 notes 說明。
 // 單價依 COST-R2 的順序（覆寫優先，再來是內建計價表；自訂的 base_url 不套用內建計價表），與預留相同（COST-R5）。
-func (e *estimator) asrPrice(ctx context.Context, it *EstimateItem, model string) {
+func (e *estimator) asrPrice(ctx context.Context, it *EstimateItem, spec asrSpec, model string, customBase bool) {
 	if it.DurationS == nil {
 		it.unknown = true
 		it.Notes = append(it.Notes, "不知道影音的長度，無法估算語音轉錄費用。")
 		return
 	}
 	est, priced, err := e.unitEstimate(ctx, cost.Call{
-		Stage: StageTranscript, Provider: groq.ID, Model: model, CustomBase: e.groqCustomBase,
+		Stage: StageTranscript, Provider: spec.costProvider, Model: model, CustomBase: customBase,
 		Unit: cost.UnitAudioHour, Units: *it.DurationS / 3600,
 	})
 	switch {
 	case err != nil:
-		e.p.log.DebugContext(ctx, "估價時讀取 Groq 的單價失敗", "error", err.Error())
+		e.p.log.DebugContext(ctx, "估價時讀取 ASR 的單價失敗", "source", spec.id, "error", err.Error())
 		it.unknown = true
 		it.Notes = append(it.Notes, "無法讀取 "+model+" 的單價，無法估算語音轉錄費用。")
-	case !priced && e.groqCustomBase:
+	case !priced && customBase:
 		it.unknown = true
-		it.Notes = append(it.Notes, "Groq 使用自訂的 base_url，沒有內建單價，也沒有設定單價，無法估算語音轉錄費用。")
+		it.Notes = append(it.Notes, spec.displayName+" 使用自訂的 base_url，沒有內建單價，也沒有設定單價，無法估算語音轉錄費用。")
 	case !priced:
 		it.unknown = true
 		it.Notes = append(it.Notes, "沒有 "+model+" 的單價，無法估算語音轉錄費用。")

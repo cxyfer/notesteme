@@ -1152,7 +1152,7 @@
       "addRule": "Add rule",
       "allowTranslated": "Allow platform auto-translated captions",
       "fallback": "When no platform caption matches, use",
-      "fallbackHint": "Tried in order, separated by commas, for example supadata, groq.",
+      "fallbackHint": "Tried in order, separated by commas, for example supadata, groq, whisper-1.",
       "uiTitle": "Interface language",
       "uiHint": "Only affects the interface in this browser; separate from subtitle target languages. You can also switch it at the bottom of the navigation.",
       "uiLabel": "Interface language"
@@ -1832,7 +1832,7 @@
       "onUserChangeHint": "What to do on regeneration after you have edited a file this output wrote.",
       "fallback": "When no platform captions fit, use",
       "fallbackList": "Sources to try in order",
-      "fallbackListHint": "Separated by commas, for example supadata, groq. Leave blank to use the global setting."
+      "fallbackListHint": "Separated by commas, for example supadata, groq, whisper-1. Leave blank to use the global setting."
     },
     "promptInherit": "Use global setting (default {{id}})",
     "versionFollow": "Follow default (now v{{version}})",

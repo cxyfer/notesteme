@@ -12,7 +12,7 @@ import (
 )
 
 func TestIsASR(t *testing.T) {
-	for id, want := range map[string]bool{"groq": true, "supadata": false, "youtube-auto": false, "": false} {
+	for id, want := range map[string]bool{"groq": true, "whisper-1": true, "supadata": false, "youtube-auto": false, "": false} {
 		if got := isASR(id); got != want {
 			t.Errorf("isASR(%q) = %v", id, got)
 		}
@@ -43,6 +43,7 @@ func TestTranscriptResourceClassIsDecidedAfterMetadata(t *testing.T) {
 		want     string
 	}{
 		{"ASR 優先而且沒有平台字幕", []any{"groq"}, nil, queue.ResourceASR},
+		{"OpenAI Whisper 優先而且沒有平台字幕", []any{"whisper-1"}, nil, queue.ResourceASR},
 		{"ASR 優先但平台字幕符合", []any{"groq"}, manualEN, queue.ResourceDownload},
 		{"預設的 fallback 先 supadata", nil, nil, queue.ResourceDownload},
 		{"supadata 在 groq 之前", []any{"supadata", "groq"}, nil, queue.ResourceDownload},

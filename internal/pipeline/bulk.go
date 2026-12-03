@@ -11,7 +11,6 @@ import (
 	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/source"
-	"github.com/cxyfer/notesteme/internal/source/groq"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
@@ -222,10 +221,15 @@ func (p *Pipeline) estimateTranscript(ctx context.Context, r *store.Repo, it sto
 	switch {
 	case src == supadata.ID:
 		call.Model, call.Unit, call.Units = supadata.PriceModel, cost.UnitCredit, supadata.EstimateCredits(lang.Supadata.Mode, dur)
-	case p.groq != nil && src == groq.ID && dur > 0:
-		base, model := p.groq.Endpoint()
+	case isASR(src) && dur > 0:
+		asr, ok := p.asr[src]
+		if !ok {
+			return RerunEstimate{Unknown: 1}, nil
+		}
+		base, model := asr.client.Endpoint()
+		call.Provider = asr.costProvider
 		call.Model, call.Unit, call.Units = model, cost.UnitAudioHour, dur/3600
-		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(groq.DefaultBaseURL, "/")
+		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(asr.defaultBaseURL, "/")
 	default:
 		return RerunEstimate{Unknown: 1}, nil
 	}

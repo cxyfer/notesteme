@@ -432,3 +432,32 @@ func TestGroqProvenanceParamsHashIncludesLangHint(t *testing.T) {
 		t.Errorf("params_sha256 = %s，預期 %s", hashEn, wantEn)
 	}
 }
+
+// whisper-1 來源可以正常執行轉錄並寫入來源紀錄（source: whisper-1）。
+func TestWhisper1FallbackSuccess(t *testing.T) {
+	w := &fakeGroq{lang: "en", baseURL: groq.OpenAIDefaultBaseURL, model: groq.OpenAIDefaultModel}
+	_, tool := newFakeMedia(t)
+	r := newRig(t, func(d *Deps) { d.Whisper1 = w; d.Media = tool })
+	r.yt.info.Tracks = nil
+
+	it := r.ingest(watch, fallbackOverride("whisper-1"), StageTranscript)
+	r.run()
+
+	if st := r.stage(it, StageTranscript); st.Status != store.StatusDone {
+		t.Fatalf("status = %s (%s)", st.Status, st.Message)
+	}
+	arts, _ := r.st.Read().CurrentArtifacts(context.Background(), it.ID, "transcript")
+	var prov struct {
+		Source string `json:"source"`
+		Timing string `json:"timing"`
+	}
+	if err := json.Unmarshal(arts[0].Provenance, &prov); err != nil {
+		t.Fatal(err)
+	}
+	if prov.Source != "whisper-1" || prov.Timing != "segment" {
+		t.Errorf("prov = %+v", prov)
+	}
+	if last := r.lastSources(it, 1); last != "whisper-1:used:" {
+		t.Errorf("sources = %q", last)
+	}
+}

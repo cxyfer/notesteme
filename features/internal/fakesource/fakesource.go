@@ -283,7 +283,7 @@ func writeJSON(w http.ResponseWriter, code int, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
-// OpenAIHandler 回傳 OpenAI 相容的 ASR 端點：POST /openai/v1/audio/transcriptions
+// OpenAIHandler 回傳 OpenAI 相容的 ASR 端點：POST /openai/v1/audio/transcriptions（Groq）與 /v1/audio/transcriptions（OpenAI）
 // （multipart；file 欄位為假媒體檔，用其中的標記決定是哪個 item）。
 // sourceID 是 provider 的 ID（groq、whisper-1、voxtral）。
 // 請求必須帶 response_format=verbose_json（否則沒有 segments 與時間），並在有 RequiresAPIKey 時帶 Authorization: Bearer。
@@ -291,7 +291,7 @@ func writeJSON(w http.ResponseWriter, code int, body string) {
 // 沒有結果時回 200 與空的轉錄；上傳超過 AcceptsUpTo 時回 413。
 func (s *Script) OpenAIHandler(sourceID string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/openai/v1/audio/transcriptions" {
+		if r.URL.Path != "/openai/v1/audio/transcriptions" && r.URL.Path != "/v1/audio/transcriptions" {
 			http.NotFound(w, r)
 			return
 		}

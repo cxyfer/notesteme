@@ -62,7 +62,7 @@ func TestEstimateIgnoresUnreasonableDuration(t *testing.T) {
 	huge := "1" + strings.Repeat("0", 308)
 	feed := podFeed("The Show", podEp{guid: "ep-42", title: "Episode 42", audio: audio42, extra: `<itunes:duration>` + huge + `</itunes:duration>`})
 	r, _, _ := newPodcastRig(t, map[string]string{showURL: feed})
-	r.p.groq = &fakeGroq{model: "whisper-large-v3-turbo", baseURL: "https://api.groq.com/openai/v1"}
+	r.p.asr = asrSpecs(Deps{Groq: &fakeGroq{model: "whisper-large-v3-turbo", baseURL: "https://api.groq.com/openai/v1"}})
 	est, err := r.p.Estimate(context.Background(), IngestRequest{URL: showURL, Episodes: []string{"ep-42"}})
 	if err != nil || len(est.Items) != 1 {
 		t.Fatalf("est = %+v, %v", est, err)
@@ -172,7 +172,7 @@ func TestEstimateDoesNotMentionSupadataKeyForPodcast(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r, _, _ := newPodcastRig(t, map[string]string{showURL: feed})
-			r.p.groq = &fakeGroq{model: groq.DefaultModel, baseURL: groq.DefaultBaseURL}
+			r.p.asr = asrSpecs(Deps{Groq: &fakeGroq{model: groq.DefaultModel, baseURL: groq.DefaultBaseURL}})
 			tt.setup(r)
 			est, err := r.p.Estimate(context.Background(), IngestRequest{URL: showURL, Episodes: []string{"ep-42"}, Overrides: fallbackOverride("supadata", "groq")})
 			if err != nil || len(est.Items) != 1 {

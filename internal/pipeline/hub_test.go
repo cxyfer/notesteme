@@ -479,7 +479,7 @@ func TestSmallHubHelpers(t *testing.T) {
 	if !sameVideo(hubclient.VideoRef{Platform: "youtube", ExternalID: "abc123xxxxx"}, store.Item{Platform: "youtube", ExternalID: "abc123xxxxx"}) {
 		t.Error("沒有分P 時 part 為 0")
 	}
-	if !paidSource("supadata") || !paidSource("groq") || paidSource("youtube") {
+	if !paidSource("supadata") || !paidSource("groq") || !paidSource("whisper-1") || paidSource("youtube") {
 		t.Error("paidSource")
 	}
 	if msgHubPrecheckFailed("HTTP 503") != "無法查詢 Hub（HTTP 503），這次改用付費來源。" {

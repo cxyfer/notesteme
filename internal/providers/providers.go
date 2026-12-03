@@ -44,6 +44,7 @@ const (
 // 內建的字幕來源與語音轉錄 provider id。
 const (
 	IDGroq     = "groq"
+	IDWhisper1 = "whisper-1"
 	IDSupadata = "supadata"
 )
 
@@ -122,8 +123,9 @@ type Catalog struct {
 	LLMConfigured map[string]bool
 	// ASR 是設定檔 asr.providers（SEC-R3：command 只能在這裡定義）。
 	ASR map[string]config.ASRProvider
-	// Groq、Supadata 是內建的來源；nil 時測試回 needs_action（沒有設定 API key）。
+	// Groq、Whisper1、Supadata 是內建的來源；nil 時測試回 needs_action（沒有設定 API key）。
 	Groq     Pinger
+	Whisper1 Pinger
 	Supadata Pinger
 	// HTTP 是 netguard 的 client（ADR-0014）。nil 時 HTTP 類的測試是 permanent。
 	HTTP *http.Client
@@ -172,9 +174,11 @@ func (c *Catalog) listKind(kind string) []Info {
 			out = append(out, c.info(Info{ID: id, Type: p.Type, Kind: KindLLM, DefinedIn: def, Testable: true}))
 		}
 	case KindASR:
-		_, groqShadowed := c.ASR[IDGroq]
-		if !groqShadowed {
+		if _, shadowed := c.ASR[IDGroq]; !shadowed {
 			out = append(out, c.info(Info{ID: IDGroq, Type: IDGroq, Kind: KindASR, DefinedIn: DefinedInBuiltin, Testable: true}))
+		}
+		if _, shadowed := c.ASR[IDWhisper1]; !shadowed {
+			out = append(out, c.info(Info{ID: IDWhisper1, Type: config.ASRTypeOpenAICompatible, Kind: KindASR, DefinedIn: DefinedInBuiltin, Testable: true}))
 		}
 		for id, p := range c.ASR {
 			in := Info{ID: id, Type: p.Type, Kind: KindASR, DefinedIn: DefinedInConfigFile, Testable: true}
@@ -258,6 +262,8 @@ func (c *Catalog) Test(ctx context.Context, id, kind string) (Result, error) {
 		}
 	case in.ID == IDGroq:
 		err = c.ping(ctx, id, timeout, c.Groq, "Groq")
+	case in.ID == IDWhisper1:
+		err = c.ping(ctx, id, timeout, c.Whisper1, "OpenAI Whisper")
 	case in.ID == IDSupadata:
 		err = c.ping(ctx, id, timeout, c.Supadata, "Supadata")
 	default:

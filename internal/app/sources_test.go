@@ -178,3 +178,50 @@ func mustConfigured(t *testing.T, c interface {
 	}
 	return ok
 }
+
+// Whisper1 使用 OpenAI 官方預設值與 25_000_000 bytes 上限，並共用 "openai" 的 API key（環境變數優先於資料庫）。
+func TestConfigureSourcesWhisper1SharesOpenAIKey(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC))
+	st, err := store.Open(ctx, t.TempDir(), clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	keys, err := secrets.Open(ctx, st, "mk", secrets.TestKDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := secrets.NewServices(st, keys)
+	s := &Server{store: st, keys: keys, services: svc}
+
+	var deps pipeline.Deps
+	if err := s.configureSources(ctx, &deps, Env{Vars: map[string]string{}}, &config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	if deps.Whisper1 == nil || mustConfigured(t, deps.Whisper1) {
+		t.Fatalf("沒有 key 時應建立未設定的 Whisper1：%+v", deps.Whisper1)
+	}
+	base, model := deps.Whisper1.Endpoint()
+	if base != groq.OpenAIDefaultBaseURL || model != groq.OpenAIDefaultModel || deps.Whisper1.MaxFileBytes() != groq.OpenAIMaxFileBytes {
+		t.Errorf("Whisper1 defaults = %q, %q, %d", base, model, deps.Whisper1.MaxFileBytes())
+	}
+
+	kOpenAI := "sk-db-openai"
+	if _, err := svc.Put(ctx, secrets.ServiceSettingsUpdate{
+		Providers: map[string]secrets.ServiceProviderUpdate{"openai": {APIKey: &kOpenAI}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !mustConfigured(t, deps.Whisper1) {
+		t.Error("存入 openai DB key 後 Whisper1.Configured 應為 true")
+	}
+
+	depsEnv := pipeline.Deps{}
+	if err := s.configureSources(ctx, &depsEnv, Env{Vars: map[string]string{config.EnvOpenAIAPIKey: "  sk-env-openai\n"}}, &config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	if w := depsEnv.Whisper1.(*groq.Client); w.APIKey != "sk-env-openai" {
+		t.Errorf("Whisper1 APIKey = %q, want sk-env-openai", w.APIKey)
+	}
+}

@@ -318,6 +318,9 @@ var domainMessages = map[string]translation{
 
 // domainFormats 是 domain 套件以 fmt.Sprintf 組出的訊息：hant 是原本的格式字串（照抄），hans、en 用 {0}、{1}…。
 var domainFormats = []struct{ hant, hans, en string }{
+	{"API key 格式不正確。請重新設定 %s 的 API key。", "API key 格式不正确。请重新设置 {0} 的 API key。", "The API key is malformed. Set the {0} API key again."},
+	{"%s 拒絕了 API key。請確認 API key 正確、帳號仍有額度。", "{0} 拒绝了 API key。请确认 API key 正确、账号仍有额度。", "{0} rejected the API key. Check that the API key is correct and the account still has quota."},
+	{"音檔超過語音轉錄服務的大小上限（%s）。", "音频文件超过语音转录服务的大小上限（{0}）。", "The audio file exceeds the speech transcription service's size limit ({0})."},
 	{"agent.on_timeout 不支援 %q。", "agent.on_timeout 不支持 {0}。", "agent.on_timeout does not support {0}."},
 	{"agent.on_validation_failure 不支援 %q。", "agent.on_validation_failure 不支持 {0}。", "agent.on_validation_failure does not support {0}."},
 	{"agent.%s 必須是時間長度（例如 10m、24h）。", "agent.{0} 必须是时长（例如 10m、24h）。", "agent.{0} must be a duration (for example 10m or 24h)."},

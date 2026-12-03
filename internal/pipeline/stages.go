@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/cxyfer/notesteme/internal/queue"
+	"github.com/cxyfer/notesteme/internal/source/groq"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/transcript"
 )
@@ -211,8 +212,10 @@ func resourceClass(stage, executor string, transcriptASR bool) string {
 	return queue.ResourceDownload
 }
 
-// isASR 回報字幕來源是不是 ASR（語音轉錄）；目前只有 groq，新增 ASR 來源時加在這裡。
-func isASR(sourceID string) bool { return sourceID == "groq" }
+// isASR 回報字幕來源是不是 ASR（語音轉錄）；新增 ASR 來源時加在這裡。
+func isASR(sourceID string) bool {
+	return sourceID == groq.ID || sourceID == groq.OpenAIWhisperID
+}
 
 // transcriptNeedsASR 回報 transcript 任務是否歸為 asr 資源類別：
 // language.fallback 的第一個來源是 ASR，而且平台字幕不符合 caption_priority（用不到平台字幕）。

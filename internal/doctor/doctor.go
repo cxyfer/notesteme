@@ -32,6 +32,7 @@ const (
 	NameDeno     = "deno"
 	NameSupadata = "api_key.supadata"
 	NameGroq     = "api_key.groq"
+	NameOpenAI   = "api_key.openai"
 )
 
 // toolTimeout 是單次工具呼叫的逾時；只是查版本或設定，不需要太久。
@@ -72,7 +73,7 @@ type Deps struct {
 	Env map[string]string
 }
 
-// Run 依固定順序執行檢查：ffmpeg、ffprobe、yt-dlp、deno、API key（Supadata、Groq）。
+// Run 依固定順序執行檢查：ffmpeg、ffprobe、yt-dlp、deno、API key（Supadata、Groq、OpenAI）。
 // 單項檢查失敗不會中斷後面的項目；ctx 取消時，仍在執行的工具檢查會回報 fail。
 func Run(ctx context.Context, d Deps) Report {
 	return Report{Checks: []Check{
@@ -82,6 +83,7 @@ func Run(ctx context.Context, d Deps) Report {
 		checkDeno(ctx, d),
 		checkSupadata(d),
 		checkGroq(d),
+		checkOpenAI(d),
 	}}
 }
 
@@ -194,6 +196,11 @@ func checkSupadata(d Deps) Check {
 // checkGroq 沒有設定 API key 時是 warn：只是少一個語音轉錄 fallback，不影響其他來源。
 func checkGroq(d Deps) Check {
 	return checkAPIKey(d, NameGroq, config.EnvGroqAPIKey, "Groq")
+}
+
+// checkOpenAI 沒有設定 API key 時是 warn：只是無法使用 OpenAI（LLM 與 whisper-1 語音轉錄）。
+func checkOpenAI(d Deps) Check {
+	return checkAPIKey(d, NameOpenAI, config.EnvOpenAIAPIKey, "OpenAI")
 }
 
 // checkAPIKey 檢查來源的 API key 環境變數有沒有設定；只回報有沒有設定，不輸出值。
