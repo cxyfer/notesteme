@@ -84,8 +84,6 @@ type Client struct {
 	BaseURL string
 	// Model 為空時使用 DefaultModel。
 	Model string
-	// Timing 是宣告的時間粒度；為空時使用 DefaultTiming（segment）。
-	Timing string
 	// APIKey 是環境變數提供的 API key（SEC-R1 優先）。
 	APIKey string
 	// KeyFunc 在 APIKey 為空時動態取得 API key（例如由資料庫解密讀取）。
@@ -109,11 +107,8 @@ func (c *Client) MaxFileBytes() int64 { return MaxFileBytes }
 // MaxDurationS 回傳單一音檔的長度上限（秒），超過時呼叫端要先切塊。
 func (c *Client) MaxDurationS() float64 { return MaxDurationS }
 
-// TimingGranularity 回傳這個 client 宣告的時間粒度。
+// TimingGranularity 回傳這個 client 宣告的時間粒度（Voxtral 只支援 segment 級）。
 func (c *Client) TimingGranularity() string {
-	if c.Timing != "" {
-		return c.Timing
-	}
 	return DefaultTiming
 }
 
@@ -362,6 +357,11 @@ func writeForm(mw *multipart.Writer, file io.Reader, name, model, langHint strin
 	}
 	if langHint != "" {
 		if err := mw.WriteField("language", langHint); err != nil {
+			return err
+		}
+	} else {
+		// 未指定語言提示時，Mistral 預設回傳 language: null，需帶 return_language=true 才會回報偵測語言。
+		if err := mw.WriteField("return_language", "true"); err != nil {
 			return err
 		}
 	}

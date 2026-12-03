@@ -186,6 +186,10 @@ func decodeASRProvider(n *yaml.Node, id, field, path string) (ASRProvider, error
 		if len(p.Command) > 0 || s.Output != nil || len(p.EnvAllowlist) > 0 {
 			return ASRProvider{}, bad("type", "是 %s 時不能指定 command、output 或 env_allowlist。", p.Type)
 		}
+		// Mistral Voxtral 只支援 segment 級時間戳；拒絕其他 timing，免得 provenance 誤標。
+		if p.Type == ASRTypeMistral && p.Timing != "" && p.Timing != "segment" {
+			return ASRProvider{}, bad("timing", "是 %s 時只支援 segment（不支援 %q）。", ASRTypeMistral, p.Timing)
+		}
 	default:
 		return ASRProvider{}, bad("type", "不認得：%q（可用 %s、%s、%s）。", p.Type, ASRTypeCommand, ASRTypeOpenAICompatible, ASRTypeMistral)
 	}

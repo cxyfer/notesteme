@@ -221,16 +221,19 @@ func (p *Pipeline) estimateTranscript(ctx context.Context, r *store.Repo, it sto
 	dur := itemDurationS(it)
 	call := cost.Call{ItemID: it.ID, Stage: StageTranscript, Provider: src}
 	switch {
+	case p.mistral[src] != nil:
+		if dur <= 0 {
+			return RerunEstimate{Unknown: 1}, nil
+		}
+		base, model := p.mistral[src].Endpoint()
+		call.Model, call.Unit, call.Units = model, cost.UnitAudioHour, dur/3600
+		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(mistral.DefaultBaseURL, "/")
 	case src == supadata.ID:
 		call.Model, call.Unit, call.Units = supadata.PriceModel, cost.UnitCredit, supadata.EstimateCredits(lang.Supadata.Mode, dur)
 	case p.groq != nil && src == groq.ID && dur > 0:
 		base, model := p.groq.Endpoint()
 		call.Model, call.Unit, call.Units = model, cost.UnitAudioHour, dur/3600
 		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(groq.DefaultBaseURL, "/")
-	case p.mistral[src] != nil && dur > 0:
-		base, model := p.mistral[src].Endpoint()
-		call.Model, call.Unit, call.Units = model, cost.UnitAudioHour, dur/3600
-		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(mistral.DefaultBaseURL, "/")
 	default:
 		return RerunEstimate{Unknown: 1}, nil
 	}

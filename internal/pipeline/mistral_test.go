@@ -258,3 +258,83 @@ func TestMistralParamsAndEstimateAndMetering(t *testing.T) {
 		t.Errorf("provenance = %s (%v)", arts[0].Provenance, err)
 	}
 }
+
+func TestMistralShadowingBuiltinsEstimateAndRerun(t *testing.T) {
+	ctx := context.Background()
+	mcGroq := &fakeMistral{model: "voxtral-mini-transcribe-3", lang: "en", billedS: 10}
+	mcSupadata := &fakeMistral{model: "voxtral-mini-transcribe-3", lang: "en", billedS: 10}
+	fm, tool := newFakeMedia(t)
+	r := newRig(t, func(d *Deps) {
+		d.Cost = cost.New(d.Clock, nil, cost.Options{})
+		d.Media = tool
+		// 刻意保留內建 Groq（未設 key）與 Supadata，驗證同名 Mistral 會先於內建來源被估價。
+		d.Groq = &fakeGroq{noKey: true}
+		d.Supadata = &fakeSupadata{}
+		d.Mistral = map[string]Mistral{
+			"groq":     mcGroq,
+			"supadata": mcSupadata,
+		}
+	})
+	r.fm = fm
+
+	dur := 1800
+	r.yt.info.DurationS = &dur
+	r.yt.info.Tracks = nil
+
+	for _, ov := range []store.PriceOverride{
+		{Provider: "groq", Model: "voxtral-mini-transcribe-3", UnitType: cost.UnitAudioHour, USDPerUnit: 0.40},
+		{Provider: "supadata", Model: "voxtral-mini-transcribe-3", UnitType: cost.UnitAudioHour, USDPerUnit: 0.60},
+	} {
+		ov.CheckedAt = time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
+		if err := r.st.Write().UpsertPriceOverride(ctx, ov); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	estGroq, err := r.p.Estimate(ctx, IngestRequest{URL: watch, Overrides: fallbackOverride("groq")})
+	if err != nil || len(estGroq.Items) != 1 {
+		t.Fatalf("estGroq = %+v, err=%v", estGroq, err)
+	}
+	if estGroq.Items[0].ExpectedSource == nil || *estGroq.Items[0].ExpectedSource != "groq" {
+		t.Fatalf("ExpectedSource = %v", estGroq.Items[0].ExpectedSource)
+	}
+	if estGroq.Items[0].ASRUSD == nil || *estGroq.Items[0].ASRUSD != 0.2 {
+		t.Errorf("shadowing groq ASRUSD = %v，預期 0.2", estGroq.Items[0].ASRUSD)
+	}
+
+	estSupa, err := r.p.Estimate(ctx, IngestRequest{URL: watch, Overrides: fallbackOverride("supadata")})
+	if err != nil || len(estSupa.Items) != 1 {
+		t.Fatalf("estSupa = %+v, err=%v", estSupa, err)
+	}
+	if estSupa.Items[0].ExpectedSource == nil || *estSupa.Items[0].ExpectedSource != "supadata" {
+		t.Fatalf("ExpectedSource = %v", estSupa.Items[0].ExpectedSource)
+	}
+	if estSupa.Items[0].ASRUSD == nil || *estSupa.Items[0].ASRUSD != 0.3 {
+		t.Errorf("shadowing supadata ASRUSD = %v，預期 0.3", estSupa.Items[0].ASRUSD)
+	}
+
+	// Rerun 估算也應先於內建 supadata / groq 分派給 shadowing Mistral。
+	it := r.ingest(watch, fallbackOverride("supadata"), StageTranscript)
+	r.run()
+	re, err := r.p.EstimateRerun(ctx, it.ID, StageTranscript, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantUSD, _ := cost.FromUSD(0.3)
+	if re.Priced != 1 || re.Unknown != 0 || re.USD != wantUSD {
+		t.Errorf("shadowing supadata EstimateRerun = %+v，預期 Priced=1 USD=%v", re, wantUSD)
+	}
+
+	// 片長未知時，shadowing supadata 應回報 Unknown=1，不得落入內建 supadata credit 估價。
+	r.yt.info.DurationS = nil
+	r.yt.info.ID = "nodur123xxx"
+	itNoDur := r.ingest("https://www.youtube.com/watch?v=nodur123xxx", fallbackOverride("supadata"), StageTranscript)
+	r.run()
+	reNoDur, err := r.p.EstimateRerun(ctx, itNoDur.ID, StageTranscript, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reNoDur.Unknown != 1 || reNoDur.Priced != 0 {
+		t.Errorf("無片長時 shadowing supadata EstimateRerun = %+v，預期 Unknown=1", reNoDur)
+	}
+}

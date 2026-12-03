@@ -56,7 +56,6 @@ func (s *Server) configureSources(_ context.Context, deps *pipeline.Deps, env En
 				HTTP:    deps.HTTP,
 				BaseURL: p.BaseURL,
 				Model:   p.Model,
-				Timing:  p.Timing,
 				APIKey:  key,
 				KeyFunc: mistralKeyFunc,
 			}

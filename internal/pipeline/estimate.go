@@ -522,6 +522,22 @@ func supadataPlatform(platform string) bool {
 // fallback 依 language.fallback 的順序找第一個有設定、支援這個平台的來源並估價；都沒有時 ExpectedSource 為 nil。
 func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform string) {
 	for _, id := range e.lang.Fallback {
+		// 自訂 Mistral provider 可能覆蓋內建 ID（例如 groq、supadata），必須優先於內建來源分派（同 newFetchers）。
+		if e.p.mistral[id] != nil {
+			ready, model, customBase, note := e.mistralState(ctx, id)
+			if !ready {
+				it.Notes = append(it.Notes, note)
+				continue
+			}
+			if !asrPlatform(platform) {
+				continue
+			}
+			src := id
+			it.ExpectedSource = &src
+			e.asrPriceFor(ctx, it, id, model, customBase)
+			it.finish()
+			return
+		}
 		switch id {
 		case supadata.ID:
 			// 與處理時相同：先看來源支不支援這個平台，再看 API key；
@@ -551,23 +567,6 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			src := groq.ID
 			it.ExpectedSource = &src
 			e.asrPriceFor(ctx, it, groq.ID, model, e.groqCustomBase)
-			it.finish()
-			return
-		default:
-			if e.p.mistral[id] == nil {
-				continue
-			}
-			ready, model, customBase, note := e.mistralState(ctx, id)
-			if !ready {
-				it.Notes = append(it.Notes, note)
-				continue
-			}
-			if !asrPlatform(platform) {
-				continue
-			}
-			src := id
-			it.ExpectedSource = &src
-			e.asrPriceFor(ctx, it, id, model, customBase)
 			it.finish()
 			return
 		}

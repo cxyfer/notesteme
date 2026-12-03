@@ -22,7 +22,7 @@ func TestLoadASRProviders(t *testing.T) {
       timing: word
       env_allowlist: [PATH, HOME, HF_HOME]
     groq: { type: openai-compatible, base_url: "https://api.groq.com/openai/v1", model: whisper-large-v3-turbo }
-    voxtral: { type: mistral, model: voxtral-mini-transcribe-3 }
+    voxtral: { type: mistral, model: voxtral-mini-transcribe-3, timing: segment }
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestLoadASRProviders(t *testing.T) {
 	if g := cfg.ASRProviders["groq"]; g.Type != ASRTypeOpenAICompatible || g.BaseURL == "" || g.Model != "whisper-large-v3-turbo" {
 		t.Errorf("groq = %+v", g)
 	}
-	if v := cfg.ASRProviders["voxtral"]; v.Type != ASRTypeMistral || v.Model != "voxtral-mini-transcribe-3" {
+	if v := cfg.ASRProviders["voxtral"]; v.Type != ASRTypeMistral || v.Model != "voxtral-mini-transcribe-3" || v.Timing != "segment" {
 		t.Errorf("voxtral = %+v", v)
 	}
 }
@@ -85,6 +85,10 @@ func TestLoadASRProvidersRejectsInvalid(t *testing.T) {
 		{"command 帶 base_url", validCommand + "      base_url: http://x\n", "asr.providers.p.type"},
 		{"其他類型帶 command", "      type: openai-compatible\n      command: [x]\n", "asr.providers.p.type"},
 		{"其他類型帶 output", "      type: mistral\n      output: { format: srt, path: p }\n", "asr.providers.p.type"},
+		{"mistral 指定 word timing", "      type: mistral\n      timing: word\n", "asr.providers.p.timing"},
+		{"mistral 指定 cue timing", "      type: mistral\n      timing: cue\n", "asr.providers.p.timing"},
+		{"mistral 指定 chunk timing", "      type: mistral\n      timing: chunk\n", "asr.providers.p.timing"},
+		{"mistral 指定 model timing", "      type: mistral\n      timing: model\n", "asr.providers.p.timing"},
 		{"打錯欄位名稱", validCommand + "      env_allowlsit: [PATH]\n", "env_allowlsit"},
 	} {
 		_, err := loadASR(t, "asr:\n  providers:\n    p:\n"+c.body)

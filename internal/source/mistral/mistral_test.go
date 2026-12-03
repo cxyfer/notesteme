@@ -108,6 +108,12 @@ func TestTranscribeSuccessAndMultipartFields(t *testing.T) {
 		!slices.Equal(fields["context_bias"], []string{"KRaft", "Notesteme"}) {
 		t.Errorf("fields = %v", fields)
 	}
+	if _, ok := fields["return_language"]; ok {
+		t.Errorf("指定 language 時不應送 return_language：%v", fields)
+	}
+	if c.TimingGranularity() != DefaultTiming {
+		t.Errorf("TimingGranularity = %q，預期 %q", c.TimingGranularity(), DefaultTiming)
+	}
 	if len(partOrder) == 0 || partOrder[len(partOrder)-1] != "file" {
 		t.Errorf("file 應該放在最後：%v", partOrder)
 	}
@@ -124,6 +130,44 @@ func TestTranscribeSuccessAndMultipartFields(t *testing.T) {
 	}
 	if !reflect.DeepEqual(res.Cues, want) {
 		t.Errorf("cues = %+v，預期 %+v", res.Cues, want)
+	}
+}
+
+func TestTranscribeUnhintedRequestsReturnLanguage(t *testing.T) {
+	var fields map[string][]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mr, err := r.MultipartReader()
+		if err != nil {
+			t.Errorf("不是 multipart：%v", err)
+			return
+		}
+		fields = map[string][]string{}
+		for {
+			p, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			b, _ := io.ReadAll(p)
+			if p.FormName() != "file" {
+				fields[p.FormName()] = append(fields[p.FormName()], string(b))
+			}
+		}
+		_, _ = io.WriteString(w, okBody)
+	}))
+	defer srv.Close()
+
+	res, err := newClient(srv).Transcribe(context.Background(), audioFile(t), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hasLang := fields["language"]; hasLang {
+		t.Errorf("未指定語言提示時不應送 language：%v", fields)
+	}
+	if !slices.Equal(fields["return_language"], []string{"true"}) {
+		t.Errorf("未指定語言提示時應送 return_language=true：%v", fields)
+	}
+	if res.Lang != "en" {
+		t.Errorf("res.Lang = %q，預期 en", res.Lang)
 	}
 }
 
