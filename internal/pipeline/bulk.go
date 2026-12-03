@@ -12,6 +12,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
@@ -208,18 +209,25 @@ func (p *Pipeline) estimateTranscript(ctx context.Context, r *store.Repo, it sto
 	}
 	if src == "" {
 		for _, id := range lang.Fallback {
-			if _, ok := p.fetchers[id]; ok && paidSource(id) {
+			if _, ok := p.fetchers[id]; ok && p.isPaidSource(id) {
 				return RerunEstimate{Unknown: 1}, nil
 			}
 		}
 		return RerunEstimate{}, nil
 	}
-	if !paidSource(src) {
+	if !p.isPaidSource(src) {
 		return RerunEstimate{}, nil
 	}
 	dur := itemDurationS(it)
 	call := cost.Call{ItemID: it.ID, Stage: StageTranscript, Provider: src}
 	switch {
+	case p.mistral[src] != nil:
+		if dur <= 0 {
+			return RerunEstimate{Unknown: 1}, nil
+		}
+		base, model := p.mistral[src].Endpoint()
+		call.Model, call.Unit, call.Units = model, cost.UnitAudioHour, dur/3600
+		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(mistral.DefaultBaseURL, "/")
 	case src == supadata.ID:
 		call.Model, call.Unit, call.Units = supadata.PriceModel, cost.UnitCredit, supadata.EstimateCredits(lang.Supadata.Mode, dur)
 	case p.groq != nil && src == groq.ID && dur > 0:

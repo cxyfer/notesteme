@@ -31,6 +31,12 @@ var asrTimings = map[string]bool{"word": true, "segment": true, "cue": true, "ch
 // asrProviderID 是 provider id 允許的字元：id 會放在 URL 路徑（GET /api/providers/{id}），所以不含 `/` 與空白。
 var asrProviderID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
+// ASRProviderKeyEnvVar 回傳 asr.providers.<id> 專屬的 API key 環境變數名稱（NOTESTEME_<ID 大寫>_API_KEY）。
+func ASRProviderKeyEnvVar(id string) string {
+	r := strings.NewReplacer("-", "_", ".", "_")
+	return "NOTESTEME_" + r.Replace(strings.ToUpper(id)) + "_API_KEY"
+}
+
 // ASRProvider 是設定檔 asr.providers.<id> 的內容。
 //
 // command 類型的 Command 與環境變數 allowlist 可能含敏感資訊，API 只回報 id 與類型，不回傳這些欄位。
@@ -95,11 +101,19 @@ func parseASRProviders(node *yaml.Node, path string) (map[string]ASRProvider, er
 	sort.Strings(ids) // 固定順序，錯誤訊息才不會每次不同
 
 	out := make(map[string]ASRProvider, len(ids))
+	// envVar 是 id 對應的 API key 環境變數名稱（-、. 換成 _ 且轉大寫）：voxtral-eu、voxtral_eu 與 VOXTRAL_EU 會讀到同一個變數。
+	byEnvVar := map[string]string{}
 	for _, id := range ids {
 		field := "asr.providers." + id
 		if !asrProviderID.MatchString(id) {
 			return nil, fmt.Errorf("設定檔 %s 的欄位 asr.providers 有不合法的 id %q：只能用英數字、底線、連字號與句點，並以英數字開頭。", path, id)
 		}
+		envVar := ASRProviderKeyEnvVar(id)
+		if other, ok := byEnvVar[envVar]; ok {
+			return nil, fmt.Errorf("設定檔 %s 的欄位 asr.providers 的 id %q 與 %q 會使用同一個 API key 環境變數 %s，請改用不同的 id。",
+				path, other, id, envVar)
+		}
+		byEnvVar[envVar] = id
 		n := asr.Providers[id]
 		p, err := decodeASRProvider(&n, id, field, path)
 		if err != nil {
@@ -179,6 +193,10 @@ func decodeASRProvider(n *yaml.Node, id, field, path string) (ASRProvider, error
 		// 只有 command 會在主機上執行東西；其他類型不可以帶 command 的欄位，免得以為設了卻沒有作用。
 		if len(p.Command) > 0 || s.Output != nil || len(p.EnvAllowlist) > 0 {
 			return ASRProvider{}, bad("type", "是 %s 時不能指定 command、output 或 env_allowlist。", p.Type)
+		}
+		// Mistral Voxtral 只支援 segment 級時間戳；拒絕其他 timing，免得 provenance 誤標。
+		if p.Type == ASRTypeMistral && p.Timing != "" && p.Timing != "segment" {
+			return ASRProvider{}, bad("timing", "是 %s 時只支援 segment（不支援 %q）。", ASRTypeMistral, p.Timing)
 		}
 	default:
 		return ASRProvider{}, bad("type", "不認得：%q（可用 %s、%s、%s）。", p.Type, ASRTypeCommand, ASRTypeOpenAICompatible, ASRTypeMistral)
