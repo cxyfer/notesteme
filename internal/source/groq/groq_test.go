@@ -582,3 +582,69 @@ func TestConfiguredReportsKeyLookupFailure(t *testing.T) {
 		t.Errorf("Configured = %v, %v；預期 false 與讀取錯誤", ok, err)
 	}
 }
+
+// 泛化設定為 OpenAI Whisper 官方端點（whisper-1）時，預設位址、模型、上限與錯誤來源／訊息正確。
+func TestOpenAIWhisperDefaultsAndErrors(t *testing.T) {
+	c := &Client{
+		ID:             OpenAIWhisperID,
+		Name:           OpenAIDisplayName,
+		DefaultBaseURL: OpenAIDefaultBaseURL,
+		DefaultModel:   OpenAIDefaultModel,
+		MaxBytes:       OpenAIMaxFileBytes,
+	}
+	if c.SourceID() != "whisper-1" {
+		t.Errorf("SourceID = %q", c.SourceID())
+	}
+	base, model := c.Endpoint()
+	if base != OpenAIDefaultBaseURL || model != OpenAIDefaultModel {
+		t.Errorf("Endpoint = %q, %q", base, model)
+	}
+	if c.MaxFileBytes() != 25_000_000 {
+		t.Errorf("MaxFileBytes = %d", c.MaxFileBytes())
+	}
+
+	// PingRequest 缺 key 時回報 OpenAI Whisper。
+	_, err := c.PingRequest(context.Background())
+	var ce *errclass.Error
+	if !errors.As(err, &ce) || ce.Source != "whisper-1" || ce.Message != "OpenAI Whisper 沒有設定 API key。" {
+		t.Fatalf("PingRequest err = %#v", err)
+	}
+
+	// 401 回報 OpenAI Whisper 拒絕了 API key，Source 為 whisper-1。
+	srv := respond(http.StatusUnauthorized, `{"error":"invalid_api_key"}`)
+	defer srv.Close()
+	c.HTTP = srv.Client()
+	c.BaseURL = srv.URL
+	c.APIKey = "sk-bad"
+	_, err = c.Transcribe(context.Background(), audioFile(t), "en")
+	if !errors.As(err, &ce) || ce.Source != "whisper-1" || ce.Message != "OpenAI Whisper 拒絕了 API key。請確認 API key 正確、帳號仍有額度。" {
+		t.Fatalf("401 err = %#v", err)
+	}
+
+	// 成功轉錄時帶上 whisper-1 模型。
+	var gotModel string
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mr, err := r.MultipartReader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			p, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			b, _ := io.ReadAll(p)
+			if p.FormName() == "model" {
+				gotModel = string(b)
+			}
+		}
+		io.WriteString(w, okBody)
+	}))
+	defer srv2.Close()
+	c.HTTP = srv2.Client()
+	c.BaseURL = srv2.URL
+	res, err := c.Transcribe(context.Background(), audioFile(t), "en")
+	if err != nil || gotModel != "whisper-1" || len(res.Cues) != 2 {
+		t.Fatalf("res=%+v err=%v model=%q", res, err, gotModel)
+	}
+}

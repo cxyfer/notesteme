@@ -135,7 +135,7 @@ func TestCorrectTermCandidates(t *testing.T) {
 
 // COR-R7：詞彙表進 Groq 的快取參數；沒有詞彙表時參數與先前相同（已付費的轉錄不因此失效）。
 func TestGroqParamsIncludeGlossaryPromptOnlyWhenPresent(t *testing.T) {
-	f := groqFetcher(Deps{}, &fakeGroq{baseURL: "u", model: "m"})
+	f := asrFetcher(Deps{}, asrSpec{id: "groq", client: &fakeGroq{baseURL: "u", model: "m"}})
 	it := store.Item{OriginalLang: "en"}
 	plain, _ := f.params(it, Language{}).(map[string]any)
 	if _, ok := plain["prompt"]; ok {

@@ -26,6 +26,9 @@ func newProviderCatalog(cfg *config.Config, deps pipeline.Deps) *providers.Catal
 	if g, ok := deps.Groq.(*groq.Client); ok && g != nil {
 		c.Groq = g
 	}
+	if w, ok := deps.Whisper1.(*groq.Client); ok && w != nil {
+		c.Whisper1 = w
+	}
 	if sd, ok := deps.Supadata.(*supadata.Client); ok && sd != nil {
 		c.Supadata = sd
 	}

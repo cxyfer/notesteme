@@ -29,6 +29,7 @@ type Price struct {
 var builtin = []Price{
 	{Provider: "groq", Model: "whisper-large-v3-turbo", Unit: UnitAudioHour, USDPerUnit: 0.04},
 	{Provider: "groq", Model: "whisper-large-v3", Unit: UnitAudioHour, USDPerUnit: 0.111},
+	{Provider: "openai", Model: "whisper-1", Unit: UnitAudioHour, USDPerUnit: 0.36},
 }
 
 // Lookup 查詢內建單價；表中沒有（未知的 model 或單位）時 ok 為 false。

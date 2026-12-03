@@ -8,6 +8,7 @@ import (
 
 	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source"
+	"github.com/cxyfer/notesteme/internal/source/groq"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/transcript"
 )
@@ -219,7 +220,9 @@ func resourceClass(stage, executor string, transcriptASR bool) string {
 }
 
 // isASR 回報字幕來源是不是內建 ASR（語音轉錄）；動態設定的 ASR provider 由 Pipeline.isASRSource 判斷。
-func isASR(sourceID string) bool { return sourceID == "groq" }
+func isASR(sourceID string) bool {
+	return sourceID == groq.ID || sourceID == groq.OpenAIWhisperID
+}
 
 func (p *Pipeline) isASRSource(sourceID string) bool {
 	if isASR(sourceID) {

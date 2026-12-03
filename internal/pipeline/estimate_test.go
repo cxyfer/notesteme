@@ -398,7 +398,7 @@ func TestEstimatePodcastEpisodes(t *testing.T) {
 	)
 	r, _, _ := newPodcastRig(t, map[string]string{showURL: feed})
 	g := &fakeGroq{model: groq.DefaultModel, baseURL: groq.DefaultBaseURL}
-	r.p.groq = g
+	r.p.asr = asrSpecs(Deps{Groq: g})
 	est, err := r.p.Estimate(context.Background(), IngestRequest{URL: showURL, Episodes: []string{"ep-42", "ep-41"}})
 	if err != nil || len(est.Items) != 2 {
 		t.Fatalf("est = %+v, %v", est, err)
@@ -434,7 +434,7 @@ func TestEstimatePodcastTranscriptSelection(t *testing.T) {
 		podEp{guid: "vtt-ja", title: "C", audio: audio41, extra: `<itunes:duration>3600</itunes:duration><podcast:transcript url="https://media.example.com/c.vtt" type="text/vtt" language="ja"/>`},
 	)
 	r, _, _ := newPodcastRig(t, map[string]string{showURL: feed})
-	r.p.groq = &fakeGroq{model: groq.DefaultModel, baseURL: groq.DefaultBaseURL}
+	r.p.asr = asrSpecs(Deps{Groq: &fakeGroq{model: groq.DefaultModel, baseURL: groq.DefaultBaseURL}})
 	est, err := r.p.Estimate(context.Background(), IngestRequest{URL: showURL, Episodes: []string{"vtt-en", "html", "vtt-ja"}})
 	if err != nil || len(est.Items) != 3 {
 		t.Fatalf("est = %+v, %v", est, err)
@@ -502,4 +502,19 @@ func TestEstimateLibraryLookupFailureIsAnError(t *testing.T) {
 			t.Fatalf("est = %+v, err = %v", est, err)
 		}
 	})
+}
+
+func TestEstimateWithoutCaptionsUsesWhisper1Price(t *testing.T) {
+	w := &fakeGroq{lang: "en", baseURL: groq.OpenAIDefaultBaseURL, model: groq.OpenAIDefaultModel}
+	r, _, _ := estimateRig(t, func(d *Deps) { d.Whisper1 = w })
+	est, err := r.estimate(IngestRequest{URL: watch, Overrides: fallbackOverride("whisper-1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := est.Items[0]
+	want := 600.0 * 0.36 / 3600
+	if srcOf(it) != "whisper-1" || it.ASRUSD == nil || math.Abs(*it.ASRUSD-want) > 1e-6 || math.Abs(est.TotalUSD-want) > 1e-6 {
+		t.Errorf("item = %+v，total = %v，預期 %v", it, est.TotalUSD, want)
+	}
+	r.noWrites()
 }

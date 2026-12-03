@@ -21,6 +21,7 @@ var implemented = []string{
 	transcript.SourcePodcastTranscript,
 	supadata.ID,
 	groq.ID,
+	groq.OpenAIWhisperID,
 }
 
 // Implemented 回報字幕來源 id 是否已經實作。

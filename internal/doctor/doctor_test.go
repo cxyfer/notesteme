@@ -61,7 +61,7 @@ func okRunner() *fakeRunner {
 var allTools = []string{"ffmpeg", "ffprobe", "yt-dlp", "deno"}
 
 func keyEnv() map[string]string {
-	return map[string]string{config.EnvSupadataAPIKey: "k", config.EnvGroqAPIKey: "k"}
+	return map[string]string{config.EnvSupadataAPIKey: "k", config.EnvGroqAPIKey: "k", config.EnvOpenAIAPIKey: "k"}
 }
 
 func byName(t *testing.T, r Report, name string) Check {
@@ -101,7 +101,7 @@ func TestOrderAndCalls(t *testing.T) {
 	for _, c := range r.Checks {
 		names = append(names, c.Name)
 	}
-	want := []string{NameFFmpeg, NameFFprobe, NameYtDlp, NameDeno, NameSupadata, NameGroq}
+	want := []string{NameFFmpeg, NameFFprobe, NameYtDlp, NameDeno, NameSupadata, NameGroq, NameOpenAI}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("順序 = %v，預期 %v", names, want)
 	}
@@ -241,9 +241,20 @@ func TestGroqAPIKeyUnsetIsWarn(t *testing.T) {
 	}
 }
 
+func TestOpenAIAPIKeyUnsetIsWarn(t *testing.T) {
+	r := Run(context.Background(), newDeps(t, allTools, okRunner(), map[string]string{config.EnvSupadataAPIKey: "k", config.EnvGroqAPIKey: "k"}))
+	c := byName(t, r, NameOpenAI)
+	if c.Status != StatusWarn || !strings.Contains(c.Fix, config.EnvOpenAIAPIKey) || !strings.Contains(c.Fix, "OpenAI") {
+		t.Errorf("openai：%+v", c)
+	}
+	if r.Exit() != 0 {
+		t.Errorf("Exit = %d", r.Exit())
+	}
+}
+
 func TestAPIKeyValueNeverAppearsInReport(t *testing.T) {
 	const secret = "sk-very-secret"
-	r := Run(context.Background(), newDeps(t, allTools, okRunner(), map[string]string{config.EnvSupadataAPIKey: secret, config.EnvGroqAPIKey: secret}))
+	r := Run(context.Background(), newDeps(t, allTools, okRunner(), map[string]string{config.EnvSupadataAPIKey: secret, config.EnvGroqAPIKey: secret, config.EnvOpenAIAPIKey: secret}))
 	b, _ := json.Marshal(r)
 	if strings.Contains(string(b), secret) {
 		t.Errorf("報告不應含 API key 的值：%s", b)
@@ -263,7 +274,7 @@ func TestJSONShape(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Checks) != 6 || got.Checks[0]["name"] != "ffmpeg" || got.Checks[0]["status"] != "fail" {
+	if len(got.Checks) != 7 || got.Checks[0]["name"] != "ffmpeg" || got.Checks[0]["status"] != "fail" {
 		t.Errorf("JSON：%s", b)
 	}
 	if got.Checks[0]["fix"] == "" || got.Checks[0]["detail"] == "" {

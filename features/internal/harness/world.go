@@ -8,6 +8,7 @@ package harness
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -201,15 +202,24 @@ func New() (*World, error) {
 	// 腳本化的 Supadata 掛在它的正式主機名稱上，被測程式照正常路徑連線（經 netguard 與 fakenet）。
 	w.Sources.RequiresAPIKey("supadata", TestSupadataKey)
 	w.Net.Handle(SupadataHost, w.Sources.SupadataHandler())
-	// Groq 同理：OpenAI 相容的 ASR 端點掛在正式主機名稱上，要求 Authorization: Bearer。
+	// Groq 與 whisper-1 同理：OpenAI 相容的 ASR 端點掛在正式主機名稱上，要求 Authorization: Bearer。
 	w.Sources.RequiresAPIKey("groq", TestGroqKey)
 	w.Net.Handle(GroqHost, w.Sources.OpenAIHandler("groq"))
+	w.Sources.RequiresAPIKey("whisper-1", fakellm.TestOpenAIKey)
 	// LLM provider：anthropic、openai 掛在正式主機名稱上，要求各自的憑證（fakellm 的 wire 契約見其套件說明）。
 	w.LLM.RequireKey("anthropic", fakellm.TestAnthropicKey)
 	w.LLM.RequireKey("openai", fakellm.TestOpenAIKey)
-	// batch 的路徑（M4）在同一個主機上分給 fakebatch，其他原封不動交給 fakellm（見 llmHandler）。
+	// batch 的路徑（M4）在同一個主機上分給 fakebatch，OpenAI 的音訊轉錄分給 whisper-1，其他交給 fakellm（見 llmHandler）。
 	w.Net.Handle(fakellm.AnthropicHost, w.llmHandler(fakebatch.Anthropic, w.LLM.Handler("anthropic")))
-	w.Net.Handle(fakellm.OpenAIHost, w.llmHandler(fakebatch.OpenAI, w.LLM.Handler("openai")))
+	openaiASR := w.Sources.OpenAIHandler("whisper-1")
+	openaiLLM := w.llmHandler(fakebatch.OpenAI, w.LLM.Handler("openai"))
+	w.Net.Handle(fakellm.OpenAIHost, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/audio/transcriptions" {
+			openaiASR.ServeHTTP(rw, r)
+			return
+		}
+		openaiLLM.ServeHTTP(rw, r)
+	}))
 	w.Net.Handle(fakesponsorblock.Host, w.SponsorBlock)
 	w.Net.Handle(fakegemini.Host, w.Gemini)
 	for _, d := range []string{w.DataDir(), w.InboxDir(), w.ConfigDir(), w.BinDir(), w.FakeDir(), w.HomeDir(), w.VaultDir()} {
@@ -360,8 +370,11 @@ func (w *World) RemoveAPIKey(sourceID string) error {
 		env = GroqAPIKeyEnv
 	case "anthropic":
 		env = AnthropicAPIKeyEnv
-	case "openai":
-		env = OpenAIAPIKeyEnv
+	case "openai", "whisper-1":
+		delete(w.Env, OpenAIAPIKeyEnv)
+		w.LLM.RequireKey("openai", "")
+		w.Sources.RequiresAPIKey("whisper-1", "")
+		return nil
 	case "gemini":
 		delete(w.Env, GeminiAPIKeyEnv)
 		w.Gemini.RequireKey("")

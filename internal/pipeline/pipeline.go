@@ -93,6 +93,8 @@ type Deps struct {
 	// Groq 是 Groq 語音轉錄來源（SRC-R3）；nil 代表來源沒有註冊，fallback 列出它時記為 not_configured。
 	// 沒有 API key 時，client 仍然存在，Transcribe 會回報 ErrNoKey（同樣記為 not_configured）。
 	Groq Groq
+	// Whisper1 是 OpenAI 官方 Whisper（whisper-1）語音轉錄來源；nil 代表來源沒有註冊。
+	Whisper1 Groq
 	// Mistral 是設定檔 asr.providers 中 type 為 mistral 的語音轉錄來源，以 provider id 為 key。
 	Mistral map[string]Mistral
 	// HTTP 是對外 HTTP 的 client（netguard 的 Transport，ADR-0014）；nil 時辨識網址不會抓取任何內容。
@@ -155,8 +157,8 @@ type Pipeline struct {
 	bili    Bilibili
 	// fetchers 是可以執行的 fallback 來源（SRC-R3），依來源 ID。
 	fetchers map[string]fallbackFetcher
-	// groq 與 mistral 只給估價用：查有沒有 API key 與使用的 model（見 Estimate）；nil 代表來源沒有註冊。
-	groq    Groq
+	// asr 是已註冊的內建 ASR 來源規格，給估價與重跑估算使用（依來源 ID）。
+	asr     map[string]asrSpec
 	mistral map[string]Mistral
 	http    *http.Client
 	checkFn func(ctx context.Context, rawURL string) error
@@ -244,7 +246,7 @@ func New(d Deps) *Pipeline {
 			}
 		}
 	}
-	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), groq: d.Groq, mistral: mistralClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
+	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
 		hub: d.Hub, hubPrecheck: d.HubPrecheck, secretValues: d.SecretValues}
 }
 

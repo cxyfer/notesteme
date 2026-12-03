@@ -212,7 +212,7 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 					continue
 				}
 				// 內建 groq 維持 params["groq"] 以相容既有快取鍵；
-				// 動態 ASR provider 放入獨立的 asr_providers 命名空間，避免與 fallback 等頂層欄位碰撞。
+				// 其他 ASR provider（whisper-1 與動態設定的 provider）放入獨立的 asr_providers 命名空間，避免與 fallback 等頂層欄位碰撞。
 				if id == groq.ID && p.mistral[id] == nil {
 					params[id] = f.params(fit, lang)
 					continue
@@ -655,12 +655,38 @@ func newFetchers(d Deps) map[string]fallbackFetcher {
 		}
 		out[supadata.ID] = f
 	}
-	if gc := d.Groq; gc != nil {
-		out[groq.ID] = groqFetcher(d, gc)
+	for id, spec := range asrSpecs(d) {
+		out[id] = asrFetcher(d, spec)
 	}
 	for id, mc := range d.Mistral {
 		if mc != nil {
 			out[id] = mistralFetcher(d, id, mc)
+		}
+	}
+	return out
+}
+
+// asrSpec 描述一個註冊進 pipeline 的語音轉錄來源：ID、顯示名稱、計價 provider、預設位址與 client。
+type asrSpec struct {
+	id             string
+	displayName    string
+	costProvider   string
+	defaultBaseURL string
+	client         Groq
+}
+
+func asrSpecs(d Deps) map[string]asrSpec {
+	out := map[string]asrSpec{}
+	if d.Groq != nil {
+		out[groq.ID] = asrSpec{
+			id: groq.ID, displayName: "Groq", costProvider: groq.ID,
+			defaultBaseURL: groq.DefaultBaseURL, client: d.Groq,
+		}
+	}
+	if d.Whisper1 != nil {
+		out[groq.OpenAIWhisperID] = asrSpec{
+			id: groq.OpenAIWhisperID, displayName: groq.OpenAIDisplayName, costProvider: "openai",
+			defaultBaseURL: groq.OpenAIDefaultBaseURL, client: d.Whisper1,
 		}
 	}
 	return out
@@ -716,14 +742,15 @@ func prepareASRAudio(ctx context.Context, d Deps, id string, configured func(con
 	return path, dir, tv, cleanup, nil
 }
 
-// groqFetcher 是 Groq 語音轉錄來源（SRC-R3）：取得音訊（YouTube 用 yt-dlp 下載，本機影音用原檔），
+// asrFetcher 是語音轉錄來源（Groq、OpenAI Whisper 等，SRC-R3）：取得音訊、
 // 前處理成 opus、必要時切塊後送去轉錄（見 transcribeASR）。
-func groqFetcher(d Deps, gc Groq) fallbackFetcher {
+func asrFetcher(d Deps, spec asrSpec) fallbackFetcher {
+	gc := spec.client
 	return fallbackFetcher{
 		timing: groq.Timing,
 		isASR:  true,
 		paid:   true,
-		// COR-R7：Groq 的 Whisper 接受 prompt，詞彙表組成的提示會影響結果，所以進快取鍵。
+		// COR-R7：OpenAI 相容的 Whisper 接受 prompt，詞彙表組成的提示會影響結果，所以進快取鍵。
 		supportsGlossary: true,
 		params: func(it store.Item, lang Language) any {
 			baseURL, model := gc.Endpoint()
@@ -740,7 +767,7 @@ func groqFetcher(d Deps, gc Groq) fallbackFetcher {
 			return params
 		},
 		fetch: func(ctx context.Context, it store.Item, lang Language) (*fetchResult, error) {
-			path, dir, tv, cleanup, err := prepareASRAudio(ctx, d, groq.ID, gc.Configured, groq.ErrNoKey, it)
+			path, dir, tv, cleanup, err := prepareASRAudio(ctx, d, spec.id, gc.Configured, groq.ErrNoKey, it)
 			if err != nil {
 				return nil, err
 			}
@@ -754,8 +781,8 @@ func groqFetcher(d Deps, gc Groq) fallbackFetcher {
 			}
 			// COST-R1、R5：每個轉錄請求記帳；單位是音訊小時，預留依音訊長度（切塊時是每一塊的長度）。
 			baseURL, model := gc.Endpoint()
-			customBase := strings.TrimRight(baseURL, "/") != strings.TrimRight(groq.DefaultBaseURL, "/")
-			if m := unitMeterFor(ctx, groq.ID, model, cost.UnitAudioHour, customBase); m != nil {
+			customBase := strings.TrimRight(baseURL, "/") != strings.TrimRight(spec.defaultBaseURL, "/")
+			if m := unitMeterFor(ctx, spec.costProvider, model, cost.UnitAudioHour, customBase); m != nil {
 				opts = append(opts, groq.WithMeter(m.groqMeter()), groq.WithExpectedDuration(audioDurationS(ctx, d.Media, it, path)))
 			}
 			got, err := transcribeASR(ctx, d.Media, gc, path, dir, groq.LangHint(it.OriginalLang), opts...)

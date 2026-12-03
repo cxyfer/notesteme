@@ -112,6 +112,35 @@ func TestGroqTranscriptionIsRecordedByTheAudioHour(t *testing.T) {
 	}
 }
 
+// whisper-1 記帳時 provider 為 "openai"、model 為 "whisper-1"，套用內建 $0.36/audio_hour 單價。
+func TestWhisper1TranscriptionIsRecordedByTheAudioHour(t *testing.T) {
+	w := &fakeGroq{lang: "en", baseURL: groq.OpenAIDefaultBaseURL, model: groq.OpenAIDefaultModel, billedS: 1800}
+	_, tool := newFakeMedia(t)
+	var svc *cost.Service
+	r := newRig(t, func(d *Deps) {
+		svc = cost.New(d.Clock.(*clock.Fake), nil, cost.Options{})
+		d.Cost, d.Whisper1, d.Media = svc, w, tool
+	})
+	r.yt.info.Tracks = nil
+	it := r.ingest(watch, fallbackOverride("whisper-1"), StageTranscript)
+	r.run()
+	if st := r.stage(it, StageTranscript); st.Status != store.StatusDone {
+		t.Fatalf("transcript = %+v", st)
+	}
+	rows, err := r.st.Read().ItemCostRows(context.Background(), it.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %+v, err = %v", rows, err)
+	}
+	row := rows[0]
+	if row.Provider != "openai" || row.Model != "whisper-1" || row.UnitType != cost.UnitAudioHour ||
+		math.Abs(row.Units-0.5) > 1e-9 || math.Abs(row.USD-0.18) > 1e-9 {
+		t.Errorf("row = %+v", row)
+	}
+	if src, p := priceSource(t, row); src != cost.SourceBuiltin || p == nil || *p != 0.36 {
+		t.Errorf("unit_price = %s", row.UnitPriceJSON)
+	}
+}
+
 // 覆寫的單價優先；Groq 沒有回報長度時以預留的估算（片長）為準。
 func TestGroqUsesTheOverrideAndTheEstimateWhenNothingIsReported(t *testing.T) {
 	c := newSourceCostRig(t, cost.Options{})

@@ -50,7 +50,7 @@ func TestRecognize(t *testing.T) {
 }
 
 func TestImplemented(t *testing.T) {
-	for _, id := range []string{"youtube-manual", "youtube-auto", "bilibili-cc", "bilibili-ai", "local-sidecar", "local-embedded", "podcast-transcript", "supadata", "groq"} {
+	for _, id := range []string{"youtube-manual", "youtube-auto", "bilibili-cc", "bilibili-ai", "local-sidecar", "local-embedded", "podcast-transcript", "supadata", "groq", "whisper-1"} {
 		if !Implemented(id) {
 			t.Errorf("%s 應該已實作", id)
 		}
@@ -60,7 +60,7 @@ func TestImplemented(t *testing.T) {
 			t.Errorf("%s 還沒有實作", id)
 		}
 	}
-	if got := ImplementedSources(); len(got) != 9 {
+	if got := ImplementedSources(); len(got) != 10 {
 		t.Errorf("ImplementedSources = %v", got)
 	}
 }

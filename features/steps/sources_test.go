@@ -21,9 +21,12 @@ func TestScriptableSource(t *testing.T) {
 			t.Errorf("%s 已實作，應該可以腳本化：%v", id, err)
 		}
 	}
-	// groq 與 local-sidecar／local-embedded 由 LOCAL 切片實作（source.Implemented），不放進這份「尚未實作」的清單。
-	if err := scriptableSource("whisper-1"); !errors.Is(err, godog.ErrPending) {
-		t.Errorf("whisper-1 應該讓場景 pending：%v", err)
+	// groq、whisper-1 與 local-sidecar／local-embedded 已實作（source.Implemented），voxtral 尚未實作。
+	if err := scriptableSource("whisper-1"); err != nil {
+		t.Errorf("whisper-1 已實作，應該可以腳本化：%v", err)
+	}
+	if err := scriptableSource("voxtral"); !errors.Is(err, godog.ErrPending) {
+		t.Errorf("voxtral 應該讓場景 pending：%v", err)
 	}
 	// podcast-transcript 由 PODCAST 切片實作：是否 pending 取決於 production 的宣告，不在這裡寫死。
 	if err := scriptableSource("podcast-transcript"); source.Implemented("podcast-transcript") == errors.Is(err, godog.ErrPending) {

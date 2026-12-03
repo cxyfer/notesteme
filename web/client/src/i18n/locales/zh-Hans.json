@@ -1105,7 +1105,7 @@
       "addRule": "新增一条",
       "allowTranslated": "允许使用平台自动翻译的字幕",
       "fallback": "平台字幕都不符合时改用",
-      "fallbackHint": "按顺序尝试，用逗号分隔，例如 supadata, groq。",
+      "fallbackHint": "按顺序尝试，用逗号分隔，例如 supadata, groq, whisper-1。",
       "uiTitle": "界面语言",
       "uiHint": "只影响这个浏览器的界面，和字幕的目标语言分开设置。导航底部也可以快速切换。",
       "uiLabel": "界面语言"
@@ -1776,7 +1776,7 @@
       "onUserChangeHint": "你修改过这个输出写出的文件后，重新生成时怎么处理。",
       "fallback": "平台字幕都不符合时改用",
       "fallbackList": "依次改用的来源",
-      "fallbackListHint": "用逗号分隔，例如 supadata, groq。留空时沿用全局设置。"
+      "fallbackListHint": "用逗号分隔，例如 supadata, groq, whisper-1。留空时沿用全局设置。"
     },
     "promptInherit": "沿用全局设置（默认 {{id}}）",
     "versionFollow": "跟随默认（目前 v{{version}}）",

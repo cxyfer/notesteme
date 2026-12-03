@@ -352,11 +352,18 @@ func TestProviderHasNoAPIKey(t *testing.T) {
 		t.Error("anthropic 的環境變數應該被移除")
 	}
 	// 還沒實作的字幕來源：pending，環境不動（key 還在）。
-	if err := s.providerHasNoAPIKey("whisper-1"); !errors.Is(err, godog.ErrPending) {
+	if err := s.providerHasNoAPIKey("voxtral"); !errors.Is(err, godog.ErrPending) {
 		t.Errorf("未實作的來源應該 pending：%v", err)
 	}
 	if s.World.Env[harness.GroqAPIKeyEnv] == "" {
 		t.Error("pending 時不應該移除 key")
+	}
+	// whisper-1 已實作且共用 OpenAI API key：移除 OpenAI 環境變數。
+	if err := s.providerHasNoAPIKey("whisper-1"); err != nil {
+		t.Errorf("whisper-1：%v", err)
+	}
+	if _, ok := s.World.Env[harness.OpenAIAPIKeyEnv]; ok {
+		t.Error("whisper-1 的環境變數應該被移除")
 	}
 	// 平台字幕來源：沒有 API key，明確失敗（不是 pending），訊息指出需要 cookie。
 	if err := s.providerHasNoAPIKey("bilibili-ai"); err == nil || errors.Is(err, godog.ErrPending) || !strings.Contains(err.Error(), "cookie") {

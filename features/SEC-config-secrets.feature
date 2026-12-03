@@ -209,6 +209,7 @@ Feature: Configuration and secrets
         { "id": "groq", "kind": "asr", "defined_in": "builtin" },
         { "id": "openai", "kind": "llm", "defined_in": "builtin" },
         { "id": "supadata", "kind": "transcript", "defined_in": "builtin" },
+        { "id": "whisper-1", "type": "openai-compatible", "kind": "asr", "defined_in": "builtin" },
         { "id": "whisperx", "type": "command", "kind": "asr", "editable": false, "defined_in": "config_file", "testable": true }
       ] }
       """
