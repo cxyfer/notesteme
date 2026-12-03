@@ -58,13 +58,14 @@ type Word struct {
 
 // Cue 為一句字幕。Speaker 預留給之後的說話者辨識，nil 表示沒有。
 type Cue struct {
-	Index   int          `json:"index"`
-	StartMS int64        `json:"start_ms"`
-	EndMS   int64        `json:"end_ms"`
-	Text    string       `json:"text"`
-	Words   []Word       `json:"words,omitempty"`
-	Timing  TimingOrigin `json:"timing"`
-	Speaker *string      `json:"speaker"`
+	Index      int          `json:"index"`
+	StartMS    int64        `json:"start_ms"`
+	EndMS      int64        `json:"end_ms"`
+	Text       string       `json:"text"`
+	Words      []Word       `json:"words,omitempty"`
+	Timing     TimingOrigin `json:"timing"`
+	Speaker    *string      `json:"speaker"`
+	Reflection string       `json:"reflection,omitempty"`
 }
 
 // Speaker 對應 cues JSON 頂層預留的 speakers 欄位。

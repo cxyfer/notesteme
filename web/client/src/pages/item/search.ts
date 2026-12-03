@@ -13,6 +13,7 @@ export const CUE_MODES = [
   "diff",
   "translated",
   "proofread",
+  "proofread-diff",
   "parallel",
   "edited",
 ] as const;

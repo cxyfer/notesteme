@@ -397,6 +397,7 @@ describe("新增抽屜", () => {
     const { dialog } = await openDrawer();
     const file = new File(["data"], "talk.mp4", { type: "video/mp4" });
     const input = dialog.querySelector<HTMLInputElement>("input[type=file]")!;
+    expect(input.getAttribute("accept")).toContain(".srt,.vtt,.ass,.ssa");
     await userEvent.upload(input, file);
     expect(within(dialog).getByText("已選擇 talk.mp4")).toBeTruthy();
     expect(within(dialog).getByLabelText("網址")).toHaveProperty("disabled", true);
@@ -485,12 +486,13 @@ describe("新增抽屜", () => {
       true,
     );
     await userEvent.click(within(stages).getByRole("checkbox", { name: "翻譯" }));
+    await userEvent.click(within(stages).getByRole("checkbox", { name: "潤飾校對" }));
     await userEvent.type(targets, "ja, en");
 
     expect(within(dialog).getByRole("button", { name: "調整這次的設定（已調整）" })).toBeTruthy();
     const want = {
       language: { targets: ["ja", "en"], fallback: ["groq", "supadata"] },
-      stages: { translate: { executor: "off" } },
+      stages: { translate: { executor: "off" }, proofread: { executor: "off" } },
     };
     await waitFor(() =>
       expect(

@@ -52,6 +52,17 @@
   | `stages.note.{template, lang, include_translation, map_reduce_after}` | 字串、BCP-47、bool、期間 | NOTE-R5、R6、R11 |
   | `stages.note.gemini.max_duration` | 期間 | GEM-R3 |
   | `outputs[].target: vault` | 欄位只有 `vault`（必填、設定檔定義的 id）、`formats`（可以是空陣列）、`lang`、`folder`（相對、不含 `..`）、`on_user_change`、`hooks`（設定檔定義的 id）；`path`、`style` 是「不認識的欄位。」 | VAULT-R1、R2、R10 |
+- 字幕翻譯反思與校對欄位（phase 1–2、UI 控制項）：
+
+  | 欄位 | 型別與範圍 | 說明 |
+  |---|---|---|
+  | `stages.translate.reflect` | bool，預設 `false` | 單次請求反思翻譯（輸出 `initial_translation`、`reflection`、`text`） |
+  | `stages.translate.length_ratio` | `{min, max}`，正數且 `min <= max` | 譯文字數與原文的比例門檻（預設 `0.3`～`3.0`） |
+  | `stages.proofread.{executor, provider, model, prompt}` | executor 是 `api`、`off`（預設） | 雙語對照校對；預設 `off` 時不要求 `provider`／`model` |
+  | `stages.proofread.reflect` | bool，預設 `true` | 校對時輸出逐句 `reflection` 再潤飾 |
+  | `stages.proofread.include_non_llm` | bool，預設 `false` | 是否也校對 OpenCC 或平台字幕軌產生的譯文 |
+  | `stages.proofread.min_similarity` | 數字 0～1，預設 `0.25` | 校對結果與初譯的最低相似度 |
+  | `stages.proofread.length_ratio` | `{min, max}`，正數且 `min <= max` | 校對後譯文字數與基準的比例門檻 |
 
 ## 不在範圍內
 

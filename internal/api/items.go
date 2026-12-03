@@ -808,12 +808,13 @@ func (rt *routes) rerun(ctx context.Context, in *rerunInput) (*rerunOutput, erro
 
 // Cue 是 API 回傳的一句字幕；時間用 subtitle.FormatDisplayTime 格式化。
 type Cue struct {
-	Index  int    `json:"index"`
-	Start  string `json:"start" example:"00:00:01.000"`
-	End    string `json:"end" example:"00:00:03.500"`
-	Text   string `json:"text"`
-	Timing string `json:"timing,omitempty" doc:"時間的來源：source、merged、silence、interpolated、model"`
-	Words  []Word `json:"words,omitempty" doc:"字詞級時間；來源沒有時省略"`
+	Index      int    `json:"index"`
+	Start      string `json:"start" example:"00:00:01.000"`
+	End        string `json:"end" example:"00:00:03.500"`
+	Text       string `json:"text"`
+	Timing     string `json:"timing,omitempty" doc:"時間的來源：source、merged、silence、interpolated、model"`
+	Words      []Word `json:"words,omitempty" doc:"字詞級時間；來源沒有時省略"`
+	Reflection string `json:"reflection,omitempty" doc:"校對或反思翻譯的逐句反思說明；沒有時省略"`
 }
 
 // Word 是一個字詞的時間。
@@ -826,7 +827,7 @@ type Word struct {
 func toCue(c subtitle.Cue) Cue {
 	out := Cue{
 		Index: c.Index, Start: subtitle.FormatDisplayTime(c.StartMS), End: subtitle.FormatDisplayTime(c.EndMS),
-		Text: c.Text, Timing: string(c.Timing),
+		Text: c.Text, Timing: string(c.Timing), Reflection: c.Reflection,
 	}
 	for _, w := range c.Words {
 		out.Words = append(out.Words, Word{Text: w.Text, Start: subtitle.FormatDisplayTime(w.StartMS), End: subtitle.FormatDisplayTime(w.EndMS)})

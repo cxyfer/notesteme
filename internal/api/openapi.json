@@ -1477,6 +1477,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "reflection": {
+            "description": "校對或反思翻譯的逐句反思說明；沒有時省略",
+            "type": "string"
+          },
           "start": {
             "examples": [
               "00:00:01.000"

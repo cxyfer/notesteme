@@ -85,6 +85,9 @@ func TestProofreadStageEndToEndAndFallbackToDraft(t *testing.T) {
 	if got := cueTexts(tr); !slices.Equal(got, []string{"我們在這裡使用了提示快取。", "這讓它變得更快了。"}) {
 		t.Errorf("校對與退回初譯結果不符：%q", got)
 	}
+	if tr.Cues[0].Reflection != "使用正確譯名" || tr.Cues[1].Reflection != "" {
+		t.Errorf("校對反思保留不符預期：got[0]=%q, got[1]=%q", tr.Cues[0].Reflection, tr.Cues[1].Reflection)
+	}
 
 	// 3. 若改為全部成功並再從 proofread 重跑，應命中目標快取不重複呼叫 LLM。
 	prf.reqs = nil

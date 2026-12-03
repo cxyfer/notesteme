@@ -32,14 +32,14 @@
 | LIB-R2 | 篩選條件反映在 UI 的 URL 參數中，重新整理或分享網址後得到相同的結果。 | M1 |
 | LIB-R3 | 標題搜尋不分大小寫，中文與英文都可以用部分字串搜尋（包括 2 個字以下）。 | M1 |
 | LIB-R4 | 列表預設依頻道分組，可以改成依發布日或狀態分組；分頁使用游標，單頁最多 200 筆。 | M1 |
-| LIB-R5 | 影音詳情的字幕分頁可以切換「原始」與「正規化」（M1），以及「校正」「差異」「譯文」「對照」（M2）；切換模式不改變捲動位置。 | M1 |
+| LIB-R5 | 影音詳情的字幕分頁可以切換「原始」與「正規化」（M1），以及「校正」「差異」「譯文」「潤飾譯文」「校對差異」「對照」「已編輯」；切換模式不改變捲動位置。 | M1 |
 | LIB-R6 | 點擊字幕句會讓播放器跳到該句的 start。YouTube 用 IFrame Player API，本機檔案與 Podcast 用 HTML5 media，後端支援 Range 請求。 | M1 |
 | LIB-R7 | 時間來源不是 `source` 的 cue 有可辨識的標示，並可以篩選。 | M1 |
 | LIB-R8 | 佇列頁依資源類別分通道顯示：並行上限、使用中、等待中；上限可以直接調整。 | M1 |
 | LIB-R9 | 收到 SSE 事件時只更新受影響的列；新增的影音只顯示「有 N 個新項目」，不打亂目前的列表。 | M1 |
 | LIB-R10 | 空狀態與篩選結果為空時的文案見 UI README §4.3。 | M1 |
 | LIB-R11 | 「重新處理」可以選擇起始步驟，並可換 prompt 或模型；會產生新版本，舊版本保留並可比較。 | M2 |
-| LIB-R12 | 「差異」模式逐字標示校正前後的差異；`localize` 模式額外提供「譯文」與「對照」。 | M2 |
+| LIB-R12 | 「差異」模式逐字標示校正前後的差異；`localize` 模式額外提供「譯文」與「對照」；「校對差異」模式逐字標示初譯（`translated`）與校對（`proofread`）的差異；譯文、潤飾譯文、校對差異與對照模式在模型提供 `reflection` 時支援展開／收合逐句反思說明。 | M2 |
 | LIB-R13 | `POST /api/items/batch`，body `{action, ids, from?, profile?, delete_outputs?, dry_run?}`，對多部影音執行同一個動作。`action` 是 `rerun`、`change_profile`、`delete`、`mark_read`、`mark_unread`、`export_bundle`。`ids` 是影音 ID 或代號（`yt:…`、`bili:<BV>/p<n>`、`pod:…`、`local:…`）；`bili:<BV>` 不帶分P時展開成所有分P。展開、去掉重複之後必須是 1～500 部。驗證失敗時回 422 `invalid_request`，整個請求不執行：`ids` 是空的「至少要選一部影音。」；超過 500 部「一次最多選 500 部影音。」；不認識的 `action`「不支援的批次動作 <action>。」；`rerun`、`change_profile` 的 `from` 缺少或不是 pipeline 的步驟「from 必須是 pipeline 的步驟。」；`change_profile` 的 `profile` 缺少或不存在「找不到處理方案 <名稱>。」。`errors[].path` 是欄位名稱。 | M4 |
 | LIB-R14 | `dry_run: true` 不改變任何資料、不呼叫外部服務、不寫事件，只回報影響：`{action, dry_run: true, count, items[{id, ref, title, ok, code?, message?}], estimated_usd, unknown_estimates, budget{remaining_usd, exceeds}}`。`count` 是 `ok: true` 的影音數。`rerun`、`change_profile` 的 `estimated_usd` 是每部影音從 `from` 起所有付費任務依 COST-R5 估算的總和（`change_profile` 用新處理方案的生效設定）；無法估算的任務不加總，計入 `unknown_estimates`。`budget.remaining_usd` 是 COST-R4 的 `remaining_usd`；`exceeds` 為 `estimated_usd` 大於它。沒有月預算時 `remaining_usd` 為 `null`、`exceeds` 為 `false`。其他動作的 `estimated_usd` 為 0。 | M4 |
 | LIB-R15 | 實際執行時逐部處理，每部是獨立的交易：一部失敗不影響其他部，也不回復已經成功的。回應 200：`{action, dry_run: false, count, succeeded, failed, items[{id, ref, ok, code?, message?}]}`，`items` 依請求中的順序。單部的錯誤碼與訊息和單一影音的 API 相同：找不到 `not_found`「找不到這部影音。」；在垃圾桶中 `in_trash`「這部影音在垃圾桶中。」。完成後寫一筆事件 `items.batch`，欄位 `action`、`count`、`succeeded`、`failed`。 | M4 |
@@ -56,7 +56,7 @@
 | LIB-R26 | 媒體庫的篩選與分組可以存成有名稱的檢視（`saved_views` 表）。檢視存的是媒體庫的**網址參數**（LIB-R2），不是 `GET /api/items` 的參數：`q`、`platform`、`channel`、`status`（可多個）、`error_class`、`lang`、`published_from`、`published_to`（`YYYY-MM-DD`）、`dur_min`、`dur_max`（分鐘）、`timing`、`blocked`、`read_state` 與分組 `group`（`published`、`status`、`none`，省略是依頻道）；顯示方式（列｜格）不存。`GET /api/views`（`read`）依建立順序列出 `{views[{id, name, query, created_at}]}`；套用檢視就是把網址參數整組換成 `query`。 | M4 |
 | LIB-R27 | `POST /api/views`（`admin`）`{name, query}` 建立檢視，回 201 與檢視。名稱去掉前後空白後 1～60 個字元、不含控制字元，不分大小寫（Go 的 `strings.ToLower`）不得重複，重複回 409 `view_exists`「已經有名稱是「<名稱>」的檢視。」。`query` 至少要有一個參數；每個參數的值照 `GET /api/items` 的規則驗證（日期必須存在、分鐘不得小於 0、`q` 最多 200 字元、`status` 最多 96 個（每個步驟的每個狀態各一個））；不認識的參數與不合法的值回 422 `invalid_request`，`errors[].path` 是 `name` 或 `query.<參數>`。最多 100 個檢視，超過回 409 `view_limit`。 | M4 |
 | LIB-R28 | `DELETE /api/views/:id`（`admin`）刪除檢視，回 204；不存在回 404 `not_found`「找不到這個檢視。」。UI：媒體庫有套用中的篩選時，篩選列顯示「存成檢視」（輸入名稱的對話框）；已存的檢視列在篩選列下方，點一下套用，每個都可以刪除（先確認）。 | M4 |
-| LIB-R29 | LLM chunk 的時間範圍（UI 第 4 節的時間帶「處理中」「失敗」與「重新校正這段」）：`GET /api/items/:id/chunks?stage=&from=&to=`（`read`）列出 LLM 步驟（`segment`、`correct`、`translate`，依步驟順序、chunk 編號）**最近一次切分**的每個 chunk：`{chunks: [{stage, chunk, status, lang?, start?, end?, current}]}`。最近一次切分和 `POST /api/items/:id/rerun` 的 `chunks` 對照的是同一次（LLM-R8、L12），`chunk` 就是 rerun 的編號（translate 是各目標的全域編號，`lang` 是目標語言）。`start`、`end`（`HH:MM:SS.mmm`）是這個 chunk 負責輸出的句子（不含開頭和前一個 chunk 重疊的句子，LLM-R1）從第一句的開始到最後一句的結束，依切分時的輸入字幕計算；輸入讀不到（已清除或損毀）時省略，而且這個讀取不觸發 NFR-REL-2 的重跑。`status`：`done`、`fallback`（LLM-R5）是 chunk 的結果；還沒有結果時看那個 chunk 最近一個任務：`leased` 或等待 Batch 是 `running`、`failed` 是 `failed`、其他是 `pending`。`current` 為 `true` 代表這次切分屬於那個步驟目前（最新）的 stage run。`stage` 是選填的完全比對（其他值 422 `invalid_request`「stage 必須是 segment、correct 或 translate。」）；`from`、`to`（秒，不小於 0）只列時間範圍和 `[from, to)` 重疊的 chunk（沒有時間的不列），`to` 省略或 0 代表沒有上限，不是 0 時必須大於 `from`（否則 422「to 必須大於 from。」）。從來沒有切分過的步驟不出現；影音不存在 404 `not_found`、在垃圾桶中 404 `in_trash`。 | M2 |
+| LIB-R29 | LLM chunk 的時間範圍（UI 第 4 節的時間帶「處理中」「失敗」與「重新校正這段」）：`GET /api/items/:id/chunks?stage=&from=&to=`（`read`）列出 LLM 步驟（`segment`、`correct`、`translate`、`proofread`，依步驟順序、chunk 編號）**最近一次切分**的每個 chunk：`{chunks: [{stage, chunk, status, lang?, start?, end?, current}]}`。最近一次切分和 `POST /api/items/:id/rerun` 的 `chunks` 對照的是同一次（LLM-R8、L12），`chunk` 就是 rerun 的編號（translate 與 proofread 是各目標的全域編號，`lang` 是目標語言）。`start`、`end`（`HH:MM:SS.mmm`）是這個 chunk 負責輸出的句子（不含開頭和前一個 chunk 重疊的句子，LLM-R1）從第一句的開始到最後一句的結束，依切分時的輸入字幕計算；輸入讀不到（已清除或損毀）時省略，而且這個讀取不觸發 NFR-REL-2 的重跑。`status`：`done`、`fallback`（LLM-R5）是 chunk 的結果；還沒有結果時看那個 chunk 最近一個任務：`leased` 或等待 Batch 是 `running`、`failed` 是 `failed`、其他是 `pending`。`current` 為 `true` 代表這次切分屬於那個步驟目前（最新）的 stage run。`stage` 是選填的完全比對（其他值 422 `invalid_request`「stage 必須是 segment、correct、translate 或 proofread。」）；`from`、`to`（秒，不小於 0）只列時間範圍和 `[from, to)` 重疊的 chunk（沒有時間的不列），`to` 省略或 0 代表沒有上限，不是 0 時必須大於 `from`（否則 422「to 必須大於 from。」）。從來沒有切分過的步驟不出現；影音不存在 404 `not_found`、在垃圾桶中 404 `in_trash`。 | M2 |
 
 ## 介面
 
@@ -66,7 +66,7 @@
 **`GET /api/items`（LIB-R1、R3、R4、R7）**
 
 - 查詢參數：
-  - `platform`：`youtube`、`bilibili`、`podcast`、`local`。
+  - `platform`：`youtube`、`bilibili`、`podcast`、`local`、`subtitle`。
   - `channel`：頻道 ID。
   - `status`：`<stage>:<狀態>`，可以重複。stage 必須是 pipeline 的步驟，狀態必須是已知的步驟狀態，否則回 422。同一個 stage 的多個值是 OR，不同 stage 之間是 AND。stage 的狀態取最新的一次執行；沒有任何執行紀錄的 stage 視為 `pending`。值中不能用逗號分隔多個條件，含逗號時回 422 並提示改成重複 `status` 參數。
   - `error_class`、`lang`（原文語言）。

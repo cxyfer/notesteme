@@ -51,6 +51,9 @@ func DecodeCues(out json.RawMessage) ([]Cue, error) {
 	if err := json.Unmarshal(out, &o); err != nil {
 		return nil, err
 	}
+	for i := range o.Cues {
+		o.Cues[i].Reflection = strings.TrimSpace(o.Cues[i].Reflection)
+	}
 	return o.Cues, nil
 }
 

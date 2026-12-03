@@ -630,6 +630,7 @@
         "diff": "差异",
         "translated": "译文",
         "proofread": "润色译文",
+        "proofread-diff": "校对差异",
         "parallel": "对照",
         "edited": "已编辑"
       },
@@ -653,7 +654,10 @@
       "diffInserted": "新增的文字",
       "srDeleted": "删除：",
       "srInserted": "新增：",
-      "notCorrected": "尚未校正"
+      "notCorrected": "尚未校正",
+      "notProofread": "尚未校对",
+      "showReflection": "显示反思说明",
+      "hideReflection": "隐藏反思说明"
     },
     "stages": {
       "title": "处理步骤",
@@ -1750,6 +1754,11 @@
       "targets": "目标语言",
       "targetsHint": "BCP-47 语言标记，用逗号分隔，例如 zh-Hant-TW, en。空白代表沿用全局设置。",
       "variantStrategy": "中文只差字形时",
+      "reflect": "反思润色",
+      "translateReflectHint": "要求模型在同一次请求先写初译与反思，再输出最终译文。",
+      "proofreadReflectHint": "先记录初译的问题反思再润色译文（默认开启）。",
+      "includeNonLLM": "包含非 LLM 产生的译文",
+      "includeNonLLMHint": "默认只校对 LLM 翻译的目标；勾选后也会校对 OpenCC 转换或平台字幕。",
       "captionPriority": "字幕来源顺序",
       "captionLang": "第 {{n}} 顺位的语言",
       "captionKind": "第 {{n}} 顺位的种类",

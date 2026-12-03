@@ -18,7 +18,7 @@ import { Button } from "../components";
 import { sourceLabel } from "../pages/item/sourceLabel";
 
 /** 可以在這裡關掉的步驟（pages.md §2 的線框） */
-export const RUN_STAGES = ["correct", "translate", "frames", "note"] as const;
+export const RUN_STAGES = ["correct", "translate", "proofread", "frames", "note"] as const;
 type RunStage = (typeof RUN_STAGES)[number];
 
 export interface SourceChoice {

@@ -22,6 +22,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source/youtube"
 	"github.com/cxyfer/notesteme/internal/store"
+	"github.com/cxyfer/notesteme/internal/subtitle"
 	"github.com/cxyfer/notesteme/internal/worker"
 )
 
@@ -264,6 +265,25 @@ func TestCuesEndpoint(t *testing.T) {
 	}
 	if rec := r.owner("GET", "/api/items/"+id+"/cues?lang=ja", ""); rec.Code != 404 {
 		t.Errorf("語言不符：%d", rec.Code)
+	}
+}
+
+func TestToCueReflection(t *testing.T) {
+	withRefl := toCue(subtitle.Cue{Index: 1, StartMS: 0, EndMS: 1000, Text: "譯文", Timing: subtitle.TimingSource, Reflection: "修正語氣"})
+	b, err := json.Marshal(withRefl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"reflection":"修正語氣"`) {
+		t.Errorf("預期包含 reflection，實際 %s", b)
+	}
+	noRefl := toCue(subtitle.Cue{Index: 2, StartMS: 1000, EndMS: 2000, Text: "譯文2", Timing: subtitle.TimingSource})
+	b2, err := json.Marshal(noRefl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b2), `"reflection"`) {
+		t.Errorf("空白 reflection 應省略，實際 %s", b2)
 	}
 }
 

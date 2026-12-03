@@ -66,6 +66,9 @@ const P = {
   minSimilarity: "stages.correct.min_similarity",
   targets: "language.targets",
   variantStrategy: "language.variant_strategy",
+  translateReflect: "stages.translate.reflect",
+  proofreadReflect: "stages.proofread.reflect",
+  proofreadIncludeNonLLM: "stages.proofread.include_non_llm",
   captionPriority: "language.caption_priority",
   allowPlatformTranslated: "language.allow_platform_translated",
   fallback: "language.fallback",
@@ -241,6 +244,8 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
   const variantOptions = inheritOptions(t, VARIANT_STRATEGY, "profiles.variantStrategy");
   const segmentWritten = !!stageExecutor(draft, "segment");
   const correctWritten = !!stageExecutor(draft, "correct");
+  const translateWritten = !!stageExecutor(draft, "translate");
+  const proofreadWritten = !!stageExecutor(draft, "proofread");
   const framesWritten = !!stageExecutor(draft, "frames");
   const noteWritten = !!stageExecutor(draft, "note");
   const unmapped = Object.entries(errors).filter(
@@ -354,8 +359,38 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
             options={variantOptions}
             error={errors[P.variantStrategy]}
           />
+          {translateWritten && (
+            <CheckboxField
+              label={t("profiles.field.reflect")}
+              hint={t("profiles.field.translateReflectHint")}
+              path={P.translateReflect}
+              defaultChecked={false}
+              {...ctx}
+            />
+          )}
         </Step>
-        <Step n={5} title={t("stage.frames")} off={stageExecutor(draft, "frames") === "off"}>
+        <Step n={5} title={t("stage.proofread")} off={stageExecutor(draft, "proofread") === "off"}>
+          <LlmStageFields stage="proofread" {...ctx} />
+          {proofreadWritten && (
+            <div className="form-stack">
+              <CheckboxField
+                label={t("profiles.field.reflect")}
+                hint={t("profiles.field.proofreadReflectHint")}
+                path={P.proofreadReflect}
+                defaultChecked={true}
+                {...ctx}
+              />
+              <CheckboxField
+                label={t("profiles.field.includeNonLLM")}
+                hint={t("profiles.field.includeNonLLMHint")}
+                path={P.proofreadIncludeNonLLM}
+                defaultChecked={false}
+                {...ctx}
+              />
+            </div>
+          )}
+        </Step>
+        <Step n={6} title={t("stage.frames")} off={stageExecutor(draft, "frames") === "off"}>
           <LlmStageFields stage="frames" {...ctx} />
           {framesWritten && (
             <div className="form-grid">
@@ -381,11 +416,11 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
           )}
           <p className="secondary step__note">{t("profiles.framesRange")}</p>
         </Step>
-        <Step n={6} title={t("stage.note")} off={stageExecutor(draft, "note") === "off"}>
+        <Step n={7} title={t("stage.note")} off={stageExecutor(draft, "note") === "off"}>
           <LlmStageFields stage="note" {...ctx} />
           {noteWritten && <NoteFields {...ctx} />}
         </Step>
-        <Step n={7} title={t("stage.publish")} off={outputsOf(draft).length === 0}>
+        <Step n={8} title={t("stage.publish")} off={outputsOf(draft).length === 0}>
           <OutputsStep {...ctx} />
         </Step>
       </ol>
@@ -458,6 +493,7 @@ const KNOWN_ERROR_PREFIXES = [
   "stages.segment.",
   "stages.correct.",
   "stages.translate.",
+  "stages.proofread.",
   "timing.split_timing",
   "language.caption_priority",
   "language.allow_platform_translated",
@@ -699,6 +735,46 @@ function NoteFields({ draft, update, errors, templates }: StepCtx) {
         ]}
         error={errors[P.noteIncludeTranslation]}
       />
+    </div>
+  );
+}
+
+function CheckboxField({
+  label,
+  hint,
+  path,
+  defaultChecked,
+  draft,
+  update,
+  errors,
+}: StepCtx & {
+  label: string;
+  hint?: string;
+  path: string;
+  defaultChecked: boolean;
+}) {
+  const id = useId();
+  const v = getPath(draft, path);
+  const checked = typeof v === "boolean" ? v : defaultChecked;
+  const err = errors[path];
+  return (
+    <div className="field">
+      <label className="check check-row">
+        <input
+          type="checkbox"
+          checked={checked}
+          aria-invalid={err ? true : undefined}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          onChange={(e) => update(path, e.target.checked)}
+        />
+        <span>{label}</span>
+      </label>
+      {hint && (
+        <span id={`${id}-hint`} className="field__hint">
+          {hint}
+        </span>
+      )}
+      {err && <span className="field__error">{err}</span>}
     </div>
   );
 }

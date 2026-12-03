@@ -8,6 +8,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -52,11 +53,13 @@ export type CueRow =
       start: number;
       end: number;
       parts: DiffPart[];
-      /** 這一段還沒有校正結果（校正處理中） */
+      /** 這一段還沒有校正或校對結果（處理中） */
       pending: boolean;
+      pendingStage?: "correct" | "proofread";
       changed: boolean;
       lang: string;
       timing?: string;
+      reflection?: string;
     }
   | {
       kind: "parallel";
@@ -67,7 +70,13 @@ export type CueRow =
       translated: string;
       lang: string;
       targetLang: string;
+      reflection?: string;
     };
+
+function collectReflections(cues: readonly Cue[]): string | undefined {
+  const list = cues.map((c) => c.reflection?.trim()).filter((r): r is string => !!r);
+  return list.length > 0 ? list.join("\n") : undefined;
+}
 
 export function singleRows(set: CueSet, pending = false): CueRow[] {
   return set.cues.map((cue) => ({
@@ -82,16 +91,22 @@ export function singleRows(set: CueSet, pending = false): CueRow[] {
 }
 
 /**
- * 差異的列。correctDone 為 false（校正處理中）時，沒有校正結果的段落是「尚未校正」；
- * 校正已完成時，沒有對應的段落代表 LLM 刪掉了整句，整段顯示成刪除。
+ * 差異的列。done 為 false（處理中）時，沒有目標結果的段落標示為尚未處理；
+ * 完成時沒有對應段落代表整句刪除。
  */
-export function diffRows(base: CueSet, corrected: CueSet | null, correctDone: boolean): CueRow[] {
-  const groups = alignCues(base.cues, corrected?.cues ?? []);
+export function diffRows(
+  base: CueSet,
+  target: CueSet | null,
+  done: boolean,
+  pendingStage: "correct" | "proofread" = "correct",
+): CueRow[] {
+  const groups = alignCues(base.cues, target?.cues ?? []);
   return groups.map((g, i) => {
     const before = joinText(g.a, base.lang);
-    const after = joinText(g.b, corrected?.lang ?? base.lang);
-    const pending = g.b.length === 0 && !correctDone;
+    const after = joinText(g.b, target?.lang ?? base.lang);
+    const pending = g.b.length === 0 && !done;
     const parts = pending ? [{ type: "eq" as const, text: before }] : diffChars(before, after);
+    const reflection = collectReflections(g.b);
     return {
       kind: "diff",
       key: `g${i}-${g.start}`,
@@ -99,24 +114,30 @@ export function diffRows(base: CueSet, corrected: CueSet | null, correctDone: bo
       end: g.end,
       parts,
       pending,
+      pendingStage,
       changed: !pending && hasChanges(parts),
-      lang: corrected?.lang ?? base.lang,
+      lang: target?.lang ?? base.lang,
       timing: (g.b[0] ?? g.a[0])?.timing,
+      ...(reflection ? { reflection } : {}),
     };
   });
 }
 
 export function parallelRows(original: CueSet, translated: CueSet): CueRow[] {
-  return alignCues(original.cues, translated.cues).map((g, i) => ({
-    kind: "parallel",
-    key: `p${i}-${g.start}`,
-    start: g.start,
-    end: g.end,
-    original: joinText(g.a, original.lang),
-    translated: joinText(g.b, translated.lang),
-    lang: original.lang,
-    targetLang: translated.lang,
-  }));
+  return alignCues(original.cues, translated.cues).map((g, i) => {
+    const reflection = collectReflections(g.b);
+    return {
+      kind: "parallel",
+      key: `p${i}-${g.start}`,
+      start: g.start,
+      end: g.end,
+      original: joinText(g.a, original.lang),
+      translated: joinText(g.b, translated.lang),
+      lang: original.lang,
+      targetLang: translated.lang,
+      ...(reflection ? { reflection } : {}),
+    };
+  });
 }
 
 function rowText(r: CueRow): string {
@@ -127,6 +148,16 @@ function rowText(r: CueRow): string {
       return r.parts.map((p) => p.text).join("");
     case "parallel":
       return `${r.original}\n${r.translated}`;
+  }
+}
+
+function rowReflection(r: CueRow): string | undefined {
+  switch (r.kind) {
+    case "single":
+      return r.cue.reflection?.trim() || undefined;
+    case "diff":
+    case "parallel":
+      return r.reflection;
   }
 }
 
@@ -141,6 +172,8 @@ export interface CueListProps {
   targetLangs: readonly string[];
   /** 校正是否已完成（差異模式判斷「尚未校正」與「整句刪除」） */
   correctDone: boolean;
+  /** 雙語校對是否已完成（校對差異模式判斷「尚未校對」與「整句刪除」） */
+  proofreadDone?: boolean;
   currentTime: number;
   onSeek: (seconds: number) => void;
 }
@@ -153,13 +186,16 @@ export function CueList({
   originalVariant,
   targetLangs,
   correctDone,
+  proofreadDone = false,
   currentTime,
   onSeek,
 }: CueListProps) {
   const { t } = useTranslation();
   const [lang, setLang] = useState<string | undefined>(undefined);
   const translatedLang = lang && targetLangs.includes(lang) ? lang : undefined;
-  const needsTarget = mode === "translated" || mode === "proofread" || mode === "parallel";
+  const isProofreadDiff = mode === "proofread-diff";
+  const needsTarget =
+    mode === "translated" || mode === "proofread" || isProofreadDiff || mode === "parallel";
 
   const primaryVariant =
     mode === "parallel" && modes.includes("proofread") ? "proofread" : modeVariant(mode);
@@ -176,6 +212,17 @@ export function CueList({
     parallelFallback ? "translated" : undefined,
     parallelFallback ? translatedLang : undefined,
   );
+  // 校對差異模式：若沒指定語言，等 proofread 結果決定目標語言後再讀同語言的 translated 初譯。
+  const proofreadLang = !primary.isPlaceholderData && primary.data ? primary.data.lang : undefined;
+  const draftLang = translatedLang ?? proofreadLang;
+  const draftEnabled =
+    isProofreadDiff &&
+    (translatedLang !== undefined || (!primary.isPending && !primary.isPlaceholderData));
+  const draft = useCues(
+    itemId,
+    draftEnabled ? "translated" : undefined,
+    draftEnabled ? draftLang : undefined,
+  );
   // 校正前的句子：差異模式一定要；「校正」模式在還沒有校正結果（404）時拿來顯示「尚未校正」
   const correctedMissing = mode === "corrected" && primary.isSuccess && primary.data === null;
   const useBase = mode === "diff" || correctedMissing;
@@ -188,7 +235,13 @@ export function CueList({
     if (mode === "diff") {
       if (base.isPending) return undefined;
       if (!base.data) return primary.data ? singleRows(primary.data) : [];
-      return diffRows(base.data, primary.data ?? null, correctDone);
+      return diffRows(base.data, primary.data ?? null, correctDone, "correct");
+    }
+    if (isProofreadDiff) {
+      if (!primary.isPlaceholderData && proofreadDone && !primary.data) return [];
+      if (draft.isPending) return undefined;
+      if (!draft.data) return primary.data ? singleRows(primary.data) : [];
+      return diffRows(draft.data, primary.data ?? null, proofreadDone, "proofread");
     }
     if (correctedMissing) {
       if (base.isPending) return undefined;
@@ -205,13 +258,18 @@ export function CueList({
     return primary.data ? singleRows(primary.data) : [];
   }, [
     mode,
+    isProofreadDiff,
     correctDone,
+    proofreadDone,
     correctedMissing,
     parallelFallback,
     primary.data,
     primary.isPending,
+    primary.isPlaceholderData,
     fallbackTranslated.data,
     fallbackTranslated.isPending,
+    draft.data,
+    draft.isPending,
     base.data,
     base.isPending,
     original.data,
@@ -222,11 +280,13 @@ export function CueList({
   const loading =
     primary.isPlaceholderData ||
     (parallelFallback && fallbackTranslated.isPlaceholderData) ||
+    (isProofreadDiff && draft.isPlaceholderData) ||
     (useBase && base.isPlaceholderData) ||
     (useOriginal && original.isPlaceholderData);
   const error =
     primary.error ??
     (parallelFallback ? fallbackTranslated.error : null) ??
+    (isProofreadDiff ? draft.error : null) ??
     (useBase ? base.error : null) ??
     (useOriginal ? original.error : null);
 
@@ -237,6 +297,20 @@ export function CueList({
     () => (rows && q ? rows.filter((r) => rowText(r).toLocaleLowerCase().includes(q)) : rows),
     [rows, q],
   );
+  const shownLang = primary.data?.lang ?? (isProofreadDiff ? draft.data?.lang : undefined);
+  const showReflection =
+    mode === "translated" || mode === "proofread" || mode === "parallel" || isProofreadDiff;
+  const [expandedReflections, setExpandedReflections] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleReflection = useCallback((reflKey: string) => {
+    setExpandedReflections((prev) => {
+      const next = new Set(prev);
+      if (next.has(reflKey)) next.delete(reflKey);
+      else next.add(reflKey);
+      return next;
+    });
+  }, []);
 
   // ---- 目前句與自動捲動 ----
   const listRef = useRef<VirtualListHandle>(null);
@@ -332,16 +406,16 @@ export function CueList({
           (q
             ? t("item.cues.matches", { count: shown.length, formatted: formatNumber(shown.length) })
             : t("item.cues.count", { count: shown.length, formatted: formatNumber(shown.length) }))}
-        {primary.data?.lang && (
+        {shownLang && (
           <span className="cues__langs">
             {needsTarget
-              ? t("item.cues.langTarget", { lang: primary.data.lang })
-              : t("item.cues.langSource", { lang: primary.data.lang })}
+              ? t("item.cues.langTarget", { lang: shownLang })
+              : t("item.cues.langSource", { lang: shownLang })}
           </span>
         )}
         {loading && <Spinner label={t("item.cues.loading")} />}
       </p>
-      {mode === "diff" && <DiffLegend />}
+      {(mode === "diff" || isProofreadDiff) && <DiffLegend />}
 
       {error && !rows ? (
         <ErrorCallout
@@ -351,8 +425,12 @@ export function CueList({
               label: t("common.retry"),
               onClick: () => {
                 void primary.refetch();
-                if (mode === "diff") void base.refetch();
-                if (mode === "parallel") void original.refetch();
+                if (mode === "diff" || correctedMissing) void base.refetch();
+                if (isProofreadDiff) void draft.refetch();
+                if (mode === "parallel") {
+                  void original.refetch();
+                  if (parallelFallback) void fallbackTranslated.refetch();
+                }
               },
             },
           ]}
@@ -387,14 +465,20 @@ export function CueList({
             getKey={(r) => r.key}
             estimateSize={mode === "parallel" ? 64 : 40}
             overscan={12}
-            renderItem={(r, { index, focusProps }) => (
-              <CueLine
-                row={r}
-                current={index === activeRow}
-                focusProps={focusProps}
-                onSeek={onSeek}
-              />
-            )}
+            renderItem={(r, { index, focusProps }) => {
+              const reflKey = `${mode}:${shownLang ?? ""}:${r.key}`;
+              return (
+                <CueLine
+                  row={r}
+                  current={index === activeRow}
+                  focusProps={focusProps}
+                  onSeek={onSeek}
+                  showReflection={showReflection}
+                  reflectionExpanded={expandedReflections.has(reflKey)}
+                  onToggleReflection={() => toggleReflection(reflKey)}
+                />
+              );
+            }}
           />
         </div>
       )}
@@ -430,14 +514,22 @@ function CueLine({
   current,
   focusProps,
   onSeek,
+  showReflection,
+  reflectionExpanded,
+  onToggleReflection,
 }: {
   row: CueRow;
   current: boolean;
   focusProps: RowFocusProps;
   onSeek: (s: number) => void;
+  showReflection: boolean;
+  reflectionExpanded: boolean;
+  onToggleReflection: () => void;
 }) {
   const { t } = useTranslation();
+  const reflId = useId();
   const time = formatTimecode(row.start);
+  const reflection = showReflection ? rowReflection(row) : undefined;
   let body: ReactNode;
   switch (row.kind) {
     case "single":
@@ -466,7 +558,15 @@ function CueLine({
               </ins>
             ),
           )}
-          {row.pending && <small className="cue__tag">{t("item.cues.notCorrected")}</small>}
+          {row.pending && (
+            <small className="cue__tag">
+              {t(
+                row.pendingStage === "proofread"
+                  ? "item.cues.notProofread"
+                  : "item.cues.notCorrected",
+              )}
+            </small>
+          )}
         </p>
       );
       break;
@@ -502,7 +602,27 @@ function CueLine({
           row.kind === "single" ? row.cue.timing : row.kind === "diff" ? row.timing : undefined
         }
       />
-      {body}
+      <div className="cue__content">
+        {body}
+        {reflection && (
+          <div className="cue__reflection-wrap">
+            <button
+              type="button"
+              className="cue__reflection-toggle"
+              aria-expanded={reflectionExpanded}
+              aria-controls={reflectionExpanded ? reflId : undefined}
+              onClick={onToggleReflection}
+            >
+              {t(reflectionExpanded ? "item.cues.hideReflection" : "item.cues.showReflection")}
+            </button>
+            {reflectionExpanded && (
+              <p id={reflId} className="cue__reflection">
+                {reflection}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

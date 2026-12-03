@@ -2457,6 +2457,8 @@ export interface components {
       end: string;
       /** Format: int64 */
       index: number;
+      /** @description 校對或反思翻譯的逐句反思說明；沒有時省略 */
+      reflection?: string;
       /** @example 00:00:01.000 */
       start: string;
       text: string;

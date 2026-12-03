@@ -540,7 +540,7 @@ func TestTranslateReflectiveBilingualGlossaryAndSummary(t *testing.T) {
 		t.Errorf("Reflect OutputRules 應包含三段式要求：%s", seenRules[0])
 	}
 	_, tr := translated(t, r, it.ID, "zh-Hant-TW")
-	if len(tr.Cues) != 1 || tr.Cues[0].Text != "我們在 Go 中使用提示快取。" {
+	if len(tr.Cues) != 1 || tr.Cues[0].Text != "我們在 Go 中使用提示快取。" || tr.Cues[0].Reflection != "依詞彙表改為提示快取並順暢語氣。" {
 		t.Errorf("譯文結果不符：%+v", tr)
 	}
 
