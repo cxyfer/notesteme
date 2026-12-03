@@ -42,6 +42,8 @@ const (
 	EnvGroqAPIKey = "NOTESTEME_GROQ_API_KEY"
 	// EnvOpenAIAPIKey 是 OpenAI 的 API key（與 LLM 的 openai provider 及內建 whisper-1 共用）。
 	EnvOpenAIAPIKey = "NOTESTEME_OPENAI_API_KEY"
+	// EnvMistralAPIKey 是 Mistral 的預設 API key（對應 asr.providers.<id> 的 type: mistral，SEC-R1）。
+	EnvMistralAPIKey = "NOTESTEME_MISTRAL_API_KEY"
 	// EnvTrustedProxies 是額外的 trusted_proxies：以逗號分隔的 CIDR，與設定檔的 trusted_proxies 取聯集。
 	// compose 的 vps profile 以它把 Caddy 的位址設成可信任的反向代理（AUTH-R6、OPS-R19）。
 	EnvTrustedProxies = "NOTESTEME_TRUSTED_PROXIES"

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/netguard"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 )
 
@@ -56,6 +58,7 @@ func TestListIncludesBuiltinsAndConfig(t *testing.T) {
 		LLM:           llm.NewRegistry(map[string]llm.ProviderConfig{"local": {Type: llm.TypeOpenAI, BaseURL: "http://x/v1"}}, nil),
 		LLMConfigured: map[string]bool{"local": true},
 		ASR: map[string]config.ASRProvider{
+			"oai-asr":  {ID: "oai-asr", Type: config.ASRTypeOpenAICompatible},
 			"whisperx": {ID: "whisperx", Type: config.ASRTypeCommand, Command: []string{"whisperx"}},
 			"voxtral":  {ID: "voxtral", Type: config.ASRTypeMistral},
 		},
@@ -66,14 +69,17 @@ func TestListIncludesBuiltinsAndConfig(t *testing.T) {
 		if in.Deprecations == nil {
 			t.Errorf("%s：deprecations 是 nil", in.ID)
 		}
-		if in.ID == "voxtral" && (in.Testable || in.UntestableReason == "") {
-			t.Errorf("voxtral 不該提供測試：%+v", in)
+		if in.ID == "oai-asr" && (in.Testable || in.UntestableReason == "") {
+			t.Errorf("openai-compatible 不該提供測試：%+v", in)
+		}
+		if in.ID == "voxtral" && !in.Testable {
+			t.Errorf("mistral provider 應該可以測試：%+v", in)
 		}
 		if in.ID == "whisperx" && !in.Testable {
 			t.Errorf("command provider 應該可以測試：%+v", in)
 		}
 	}
-	want := "anthropic/llm/builtin gemini/llm/builtin groq/asr/builtin local/llm/config_file openai/llm/builtin supadata/transcript/builtin voxtral/asr/config_file whisper-1/asr/builtin whisperx/asr/config_file"
+	want := "anthropic/llm/builtin gemini/llm/builtin groq/asr/builtin local/llm/config_file oai-asr/asr/config_file openai/llm/builtin supadata/transcript/builtin voxtral/asr/config_file whisper-1/asr/builtin whisperx/asr/config_file"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("List = %v\n預期 %s", got, want)
 	}
@@ -365,14 +371,39 @@ func TestCommandIsCheckedButNotRun(t *testing.T) {
 }
 
 func TestNotFoundAndNotTestable(t *testing.T) {
-	c := &Catalog{ASR: map[string]config.ASRProvider{"voxtral": {Type: config.ASRTypeMistral}}}
+	c := &Catalog{ASR: map[string]config.ASRProvider{"oai": {Type: config.ASRTypeOpenAICompatible}}}
 	if _, err := c.Test(context.Background(), "nope", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("nope：%v", err)
 	}
-	if _, err := c.Test(context.Background(), "voxtral", ""); !errors.Is(err, ErrNotTestable) {
-		t.Errorf("voxtral：%v", err)
+	if _, err := c.Test(context.Background(), "oai", ""); !errors.Is(err, ErrNotTestable) {
+		t.Errorf("oai：%v", err)
 	}
-	if _, err := c.Test(context.Background(), "voxtral", KindLLM); !errors.Is(err, ErrNotFound) {
-		t.Errorf("voxtral 指定 llm：%v", err)
+	if _, err := c.Test(context.Background(), "oai", KindLLM); !errors.Is(err, ErrNotFound) {
+		t.Errorf("oai 指定 llm：%v", err)
+	}
+}
+
+func TestMistralProviderTest(t *testing.T) {
+	var gotAuth, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotPath = r.Header.Get("Authorization"), r.URL.Path
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer srv.Close()
+
+	c := &Catalog{
+		ASR:     map[string]config.ASRProvider{"voxtral": {ID: "voxtral", Type: config.ASRTypeMistral}},
+		Mistral: map[string]Pinger{"voxtral": &mistral.Client{ID: "voxtral", BaseURL: srv.URL, APIKey: testKey}},
+		HTTP:    srv.Client(),
+	}
+	res, err := c.Test(context.Background(), "voxtral", KindASR)
+	if err != nil || res.Message != "連線成功。" || gotPath != "/models" || gotAuth != "Bearer "+testKey {
+		t.Fatalf("voxtral test = %+v, err=%v, path=%q, auth=%q", res, err, gotPath, gotAuth)
+	}
+
+	c.Mistral = map[string]Pinger{"voxtral": &mistral.Client{ID: "voxtral", BaseURL: srv.URL}}
+	_, err = c.Test(context.Background(), "voxtral", KindASR)
+	if ce := needsAction(t, err); !strings.Contains(ce.Message, "voxtral") || !slices.Equal(ce.Actions, []string{ActionSetAPIKey}) {
+		t.Errorf("沒有 key：%v", ce)
 	}
 }

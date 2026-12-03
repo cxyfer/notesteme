@@ -22,7 +22,7 @@ func TestLoadASRProviders(t *testing.T) {
       timing: word
       env_allowlist: [PATH, HOME, HF_HOME]
     groq: { type: openai-compatible, base_url: "https://api.groq.com/openai/v1", model: whisper-large-v3-turbo }
-    voxtral: { type: mistral, model: voxtral-mini-transcribe-3 }
+    voxtral: { type: mistral, model: voxtral-mini-transcribe-3, timing: segment }
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestLoadASRProviders(t *testing.T) {
 	if g := cfg.ASRProviders["groq"]; g.Type != ASRTypeOpenAICompatible || g.BaseURL == "" || g.Model != "whisper-large-v3-turbo" {
 		t.Errorf("groq = %+v", g)
 	}
-	if v := cfg.ASRProviders["voxtral"]; v.Type != ASRTypeMistral || v.Model != "voxtral-mini-transcribe-3" {
+	if v := cfg.ASRProviders["voxtral"]; v.Type != ASRTypeMistral || v.Model != "voxtral-mini-transcribe-3" || v.Timing != "segment" {
 		t.Errorf("voxtral = %+v", v)
 	}
 }
@@ -85,6 +85,10 @@ func TestLoadASRProvidersRejectsInvalid(t *testing.T) {
 		{"command 帶 base_url", validCommand + "      base_url: http://x\n", "asr.providers.p.type"},
 		{"其他類型帶 command", "      type: openai-compatible\n      command: [x]\n", "asr.providers.p.type"},
 		{"其他類型帶 output", "      type: mistral\n      output: { format: srt, path: p }\n", "asr.providers.p.type"},
+		{"mistral 指定 word timing", "      type: mistral\n      timing: word\n", "asr.providers.p.timing"},
+		{"mistral 指定 cue timing", "      type: mistral\n      timing: cue\n", "asr.providers.p.timing"},
+		{"mistral 指定 chunk timing", "      type: mistral\n      timing: chunk\n", "asr.providers.p.timing"},
+		{"mistral 指定 model timing", "      type: mistral\n      timing: model\n", "asr.providers.p.timing"},
 		{"打錯欄位名稱", validCommand + "      env_allowlsit: [PATH]\n", "env_allowlsit"},
 	} {
 		_, err := loadASR(t, "asr:\n  providers:\n    p:\n"+c.body)
@@ -144,5 +148,54 @@ func TestLoadASRRejectsUnknownSectionFields(t *testing.T) {
 		if !strings.Contains(err.Error(), "asr") || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s：錯誤訊息應指出 asr 與 %s：%v", c.name, c.want, err)
 		}
+	}
+}
+
+func TestASRProviderKeyEnvVar(t *testing.T) {
+	cases := map[string]string{
+		"voxtral":    "NOTESTEME_VOXTRAL_API_KEY",
+		"voxtral-eu": "NOTESTEME_VOXTRAL_EU_API_KEY",
+		"mistral.1":  "NOTESTEME_MISTRAL_1_API_KEY",
+	}
+	for id, want := range cases {
+		if got := ASRProviderKeyEnvVar(id); got != want {
+			t.Errorf("ASRProviderKeyEnvVar(%q) = %q，預期 %q", id, got, want)
+		}
+	}
+}
+
+func TestLoadASRProvidersRejectsEnvVarCollision(t *testing.T) {
+	for _, c := range []struct {
+		name, body, want string
+	}{
+		{
+			"連字號與底線碰撞",
+			"    voxtral-eu: { type: mistral }\n    voxtral_eu: { type: mistral }\n",
+			"NOTESTEME_VOXTRAL_EU_API_KEY",
+		},
+		{
+			"句點與底線碰撞",
+			"    voxtral.eu: { type: mistral }\n    voxtral_eu: { type: mistral }\n",
+			"NOTESTEME_VOXTRAL_EU_API_KEY",
+		},
+		{
+			"大小寫碰撞",
+			"    VOXTRAL_EU: { type: mistral }\n    voxtral-eu: { type: mistral }\n",
+			"NOTESTEME_VOXTRAL_EU_API_KEY",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := loadASR(t, "asr:\n  providers:\n"+c.body)
+			if err == nil {
+				t.Fatal("應該載入失敗")
+			}
+			if !strings.Contains(err.Error(), "asr.providers") || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("錯誤訊息應指出 asr.providers 與 %s：%v", c.want, err)
+			}
+		})
+	}
+
+	if _, err := loadASR(t, "asr:\n  providers:\n    voxtral-eu: { type: mistral }\n    voxtral-us: { type: mistral }\n"); err != nil {
+		t.Errorf("不碰撞的 id 應該成功：%v", err)
 	}
 }

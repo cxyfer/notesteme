@@ -22,6 +22,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/pathguard"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/source/youtube"
 	"github.com/cxyfer/notesteme/internal/store"
@@ -67,6 +68,16 @@ type Groq interface {
 	MaxFileBytes() int64
 }
 
+// Mistral 是設定檔中 type 為 mistral 的語音轉錄來源（*mistral.Client 實作它）；測試可以替換。
+type Mistral interface {
+	Transcribe(ctx context.Context, audioPath, langHint string, opts ...mistral.Option) (*mistral.Result, error)
+	Configured(ctx context.Context) (bool, error)
+	Endpoint() (baseURL, model string)
+	TimingGranularity() string
+	MaxFileBytes() int64
+	MaxDurationS() float64
+}
+
 // Deps 是 Pipeline 的依賴。
 type Deps struct {
 	Store *store.Store
@@ -84,6 +95,8 @@ type Deps struct {
 	Groq Groq
 	// Whisper1 是 OpenAI 官方 Whisper（whisper-1）語音轉錄來源；nil 代表來源沒有註冊。
 	Whisper1 Groq
+	// Mistral 是設定檔 asr.providers 中 type 為 mistral 的語音轉錄來源，以 provider id 為 key。
+	Mistral map[string]Mistral
 	// HTTP 是對外 HTTP 的 client（netguard 的 Transport，ADR-0014）；nil 時辨識網址不會抓取任何內容。
 	HTTP *http.Client
 	// CheckURL 在不連線的情況下預檢網址的目的地會不會被封鎖（netguard.CheckURL）；新增 Podcast 單集時用來提早回報（GRD-R2）。
@@ -144,8 +157,9 @@ type Pipeline struct {
 	bili    Bilibili
 	// fetchers 是可以執行的 fallback 來源（SRC-R3），依來源 ID。
 	fetchers map[string]fallbackFetcher
-	// asr 是已註冊的 ASR 來源規格，給估價與重跑估算使用（依來源 ID）。
+	// asr 是已註冊的內建 ASR 來源規格，給估價與重跑估算使用（依來源 ID）。
 	asr     map[string]asrSpec
+	mistral map[string]Mistral
 	http    *http.Client
 	checkFn func(ctx context.Context, rawURL string) error
 	media   *media.Tool
@@ -223,7 +237,16 @@ func New(d Deps) *Pipeline {
 	if retention <= 0 {
 		retention = DefaultTrashRetention
 	}
-	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
+	var mistralClients map[string]Mistral
+	if len(d.Mistral) > 0 {
+		mistralClients = make(map[string]Mistral, len(d.Mistral))
+		for k, v := range d.Mistral {
+			if v != nil {
+				mistralClients[k] = v
+			}
+		}
+	}
+	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
 		hub: d.Hub, hubPrecheck: d.HubPrecheck, secretValues: d.SecretValues}
 }
 

@@ -111,7 +111,7 @@ func (p *Pipeline) runPodcastMetadata(ctx context.Context, it store.Item, lang L
 	// 趁著剛取得字幕軌，決定下游 transcript 任務的資源類別（與 transcript 步驟選軌的結論一致）。
 	tracks := podcastTracks(m.Podcast.Transcripts, feed.Language)
 	origLang, _ := inferOriginalLang(it.Platform, mu.item.OriginalLang, tracks, lang)
-	res.transcriptASR = transcriptNeedsASR(it.Platform, lang, tracks, origLang)
+	res.transcriptASR = p.transcriptNeedsASR(it.Platform, lang, tracks, origLang)
 	return res, nil
 }
 

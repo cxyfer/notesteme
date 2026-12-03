@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 )
@@ -28,6 +30,14 @@ func asrPreprocess(maxFileBytes int64) map[string]any {
 		"codec": "opus", "bitrate_kbps": 32, "channels": 1, "sample_rate": 16000,
 		"max_file_bytes": maxFileBytes, "chunk_safety": audio.Safety, "chunk_overlap_s": audio.Overlap, "cut_window_s": audio.CutWindow,
 	}
+}
+
+func asrPreprocessWithDuration(maxFileBytes int64, maxDurationS float64) map[string]any {
+	m := asrPreprocess(maxFileBytes)
+	if maxDurationS > 0 {
+		m["max_duration_s"] = maxDurationS
+	}
+	return m
 }
 
 // audioSource 取得 ASR 要轉錄的原始音訊（ADR-0016）：YouTube 用 yt-dlp 下載，本機影音直接用原檔，
@@ -86,6 +96,56 @@ type transcriber interface {
 	MaxFileBytes() int64
 }
 
+type asrResult struct {
+	Lang      string
+	Cues      []subtitle.Cue
+	DurationS float64
+}
+
+type asrClient interface {
+	transcribe(ctx context.Context, audioPath, langHint string, expectS float64) (*asrResult, error)
+	maxFileBytes() int64
+	maxDurationS() float64
+}
+
+type groqASR struct {
+	tr   transcriber
+	opts []groq.Option
+}
+
+func (g groqASR) maxFileBytes() int64   { return g.tr.MaxFileBytes() }
+func (g groqASR) maxDurationS() float64 { return 0 }
+func (g groqASR) transcribe(ctx context.Context, audioPath, langHint string, expectS float64) (*asrResult, error) {
+	opts := slices.Clone(g.opts)
+	if expectS > 0 {
+		opts = append(opts, groq.WithExpectedDuration(expectS))
+	}
+	res, err := g.tr.Transcribe(ctx, audioPath, langHint, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &asrResult{Lang: res.Lang, Cues: res.Cues, DurationS: res.DurationS}, nil
+}
+
+type mistralASR struct {
+	mc   Mistral
+	opts []mistral.Option
+}
+
+func (m mistralASR) maxFileBytes() int64   { return m.mc.MaxFileBytes() }
+func (m mistralASR) maxDurationS() float64 { return m.mc.MaxDurationS() }
+func (m mistralASR) transcribe(ctx context.Context, audioPath, langHint string, expectS float64) (*asrResult, error) {
+	opts := slices.Clone(m.opts)
+	if expectS > 0 {
+		opts = append(opts, mistral.WithExpectedDuration(expectS))
+	}
+	res, err := m.mc.Transcribe(ctx, audioPath, langHint, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &asrResult{Lang: res.Lang, Cues: res.Cues, DurationS: res.DurationS}, nil
+}
+
 // errChunkTooLarge 表示切出的塊仍超過單檔上限，要多切一塊重新規劃。
 var errChunkTooLarge = errors.New("切出的音訊塊超過單檔上限")
 
@@ -99,6 +159,15 @@ var errChunkTooLarge = errors.New("切出的音訊塊超過單檔上限")
 // in 與 dir 必須是絕對路徑；dir 的內容由呼叫端清除。langHint 為空代表讓 Whisper 自行偵測。
 // 切塊時不做語言不符的重試：整份轉錄結果的語言由呼叫端檢查。
 func transcribeASR(ctx context.Context, m *media.Tool, tr transcriber, in, dir, langHint string, opts ...groq.Option) (*groq.Result, error) {
+	res, err := transcribeASRClient(ctx, m, groqASR{tr: tr, opts: opts}, in, dir, langHint, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &groq.Result{Lang: res.Lang, Cues: res.Cues, DurationS: res.DurationS}, nil
+}
+
+// transcribeASRClient 是各 HTTP ASR provider 共用的前處理與切塊轉錄流程（支援檔案大小與音訊長度上限）。
+func transcribeASRClient(ctx context.Context, m *media.Tool, tr asrClient, in, dir, langHint string, expectS float64) (*asrResult, error) {
 	if m == nil {
 		return nil, &errclass.Error{Class: errclass.ClassNeedsAction, Source: "ffmpeg", Message: msgNoFFmpeg, Actions: []string{"安裝 ffmpeg"}}
 	}
@@ -110,12 +179,23 @@ func transcribeASR(ctx context.Context, m *media.Tool, tr transcriber, in, dir, 
 	if err != nil {
 		return nil, err
 	}
-	limit := tr.MaxFileBytes()
-	var res *groq.Result
-	if fi.Size() <= limit {
-		res, err = tr.Transcribe(ctx, prepared, langHint, opts...)
+	limit, maxDur := tr.maxFileBytes(), tr.maxDurationS()
+	var (
+		probed    bool
+		durationS float64
+	)
+	if maxDur > 0 && fi.Size() <= limit {
+		info, err := m.Probe(ctx, prepared)
+		if err != nil {
+			return nil, err
+		}
+		probed, durationS = true, info.DurationS
+	}
+	var res *asrResult
+	if (limit > 0 && fi.Size() > limit) || (maxDur > 0 && durationS > maxDur) {
+		res, err = transcribeChunksClient(ctx, m, tr, in, prepared, fi.Size(), limit, maxDur, probed, durationS, langHint)
 	} else {
-		res, err = transcribeChunks(ctx, m, tr, in, prepared, fi.Size(), limit, langHint, opts...)
+		res, err = tr.transcribe(ctx, prepared, langHint, expectS)
 	}
 	if err != nil {
 		return nil, err
@@ -151,24 +231,33 @@ func collapseRepeats(cues []subtitle.Cue) []subtitle.Cue {
 	return out
 }
 
-// transcribeChunks 是 transcribeASR 的切塊路徑；size 是前處理後的大小，已確認超過 limit。
-func transcribeChunks(ctx context.Context, m *media.Tool, tr transcriber, in, prepared string, size, limit int64, langHint string, opts ...groq.Option) (*groq.Result, error) {
-	info, err := m.Probe(ctx, prepared)
-	if err != nil {
-		return nil, err
+// transcribeChunksClient 是 transcribeASRClient 的切塊路徑；size 或長度已確認超過上限。
+func transcribeChunksClient(ctx context.Context, m *media.Tool, tr asrClient, in, prepared string, size, limit int64, maxDur float64, probed bool, d float64, langHint string) (*asrResult, error) {
+	if !probed {
+		info, err := m.Probe(ctx, prepared)
+		if err != nil {
+			return nil, err
+		}
+		d = info.DurationS
 	}
-	d := info.DurationS
 	if d <= 0 {
 		return nil, &errclass.Error{Class: errclass.ClassPermanent, Source: "ffprobe", Message: "無法取得音訊長度，無法切塊。"}
 	}
 
-	n := max(2, audio.ChunkCount(size, limit, audio.Safety))
+	n := 2
+	if limit > 0 && size > limit {
+		n = max(n, audio.ChunkCount(size, limit, audio.Safety))
+	}
+	if maxDur > 0 && d > maxDur {
+		n = max(n, int(math.Ceil(d/(maxDur*audio.Safety))))
+	}
 	var (
 		chunks []audio.Chunk
 		files  []string
+		err    error
 	)
 	for extra := 0; ; extra++ {
-		chunks, files, err = planChunks(ctx, m, in, prepared, d, n+extra, limit)
+		chunks, files, err = planChunks(ctx, m, in, prepared, d, n+extra, limit, maxDur)
 		if err == nil {
 			break
 		}
@@ -187,9 +276,8 @@ func transcribeChunks(ctx context.Context, m *media.Tool, tr transcriber, in, pr
 	var lang string
 	hint := langHint
 	for i, f := range files {
-		// 每一塊各自記帳，預留依這一塊的長度（COST-R5）；後面的 WithExpectedDuration 取代整個音檔的長度。
-		chunkOpts := append(slices.Clone(opts), groq.WithExpectedDuration(chunks[i].EndS-chunks[i].StartS))
-		res, err := tr.Transcribe(ctx, f, hint, chunkOpts...)
+		// 每一塊各自記帳，預留依這一塊的長度（COST-R5）。
+		res, err := tr.transcribe(ctx, f, hint, chunks[i].EndS-chunks[i].StartS)
 		_ = os.Remove(f) // 傳完就刪，減少暫存用量
 		switch {
 		case err == nil:
@@ -210,13 +298,13 @@ func transcribeChunks(ctx context.Context, m *media.Tool, tr transcriber, in, pr
 	if len(cues) == 0 {
 		return nil, groq.ErrNoTranscript
 	}
-	return &groq.Result{Lang: lang, Cues: cues, DurationS: d}, nil
+	return &asrResult{Lang: lang, Cues: cues, DurationS: d}, nil
 }
 
 // planChunks 規劃成 n 塊並切出檔案（prepared 同目錄下的 chunk-<i>.ogg）：
-// 在每個切點（總長的 k/n）附近找靜音，再從原始檔 in 重新編碼各塊。有任一塊超過 limit 時
+// 在每個切點（總長的 k/n）附近找靜音，再從原始檔 in 重新編碼各塊。有任一塊超過 limit 或 maxDur 時
 // 刪除已切出的檔案並回傳 errChunkTooLarge。
-func planChunks(ctx context.Context, m *media.Tool, in, prepared string, d float64, n int, limit int64) ([]audio.Chunk, []string, error) {
+func planChunks(ctx context.Context, m *media.Tool, in, prepared string, d float64, n int, limit int64, maxDur float64) ([]audio.Chunk, []string, error) {
 	cuts := make([]float64, 0, n-1)
 	for k := 1; k < n; k++ {
 		target := d * float64(k) / float64(n)
@@ -247,7 +335,7 @@ func planChunks(ctx context.Context, m *media.Tool, in, prepared string, d float
 			cleanup()
 			return nil, nil, err
 		}
-		if fi.Size() > limit {
+		if (limit > 0 && fi.Size() > limit) || (maxDur > 0 && (c.EndS-c.StartS) > maxDur) {
 			cleanup()
 			return nil, nil, errChunkTooLarge
 		}

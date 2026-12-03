@@ -32,6 +32,14 @@ func newProviderCatalog(cfg *config.Config, deps pipeline.Deps) *providers.Catal
 	if sd, ok := deps.Supadata.(*supadata.Client); ok && sd != nil {
 		c.Supadata = sd
 	}
+	if len(deps.Mistral) > 0 {
+		c.Mistral = make(map[string]providers.Pinger, len(deps.Mistral))
+		for id, mc := range deps.Mistral {
+			if p, ok := mc.(providers.Pinger); ok && p != nil {
+				c.Mistral[id] = p
+			}
+		}
+	}
 	return c
 }
 

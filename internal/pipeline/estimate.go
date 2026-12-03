@@ -15,6 +15,8 @@ import (
 	"github.com/cxyfer/notesteme/internal/podcast"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
+	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/transcript"
@@ -174,6 +176,53 @@ type estimator struct {
 	supadataOnce  sync.Once
 	supadataReady bool
 	supadataNote  string
+
+	mistralMu    sync.Mutex
+	mistralCache map[string]mistralEstState
+}
+
+type mistralEstState struct {
+	ready      bool
+	model      string
+	customBase bool
+	note       string
+}
+
+func (e *estimator) mistralState(ctx context.Context, id string) (ready bool, model string, customBase bool, note string) {
+	e.mistralMu.Lock()
+	if st, ok := e.mistralCache[id]; ok {
+		e.mistralMu.Unlock()
+		return st.ready, st.model, st.customBase, st.note
+	}
+	e.mistralMu.Unlock()
+
+	mc := e.p.mistral[id]
+	var st mistralEstState
+	if mc == nil {
+		st.note = "已略過 " + id + "：來源沒有註冊。"
+	} else {
+		var base string
+		base, st.model = mc.Endpoint()
+		st.customBase = strings.TrimRight(base, "/") != strings.TrimRight(mistral.DefaultBaseURL, "/")
+		ok, err := mc.Configured(ctx)
+		switch {
+		case err != nil:
+			e.p.log.DebugContext(ctx, "估價時讀取 ASR API key 失敗，視為沒有設定", "provider", id, "error", err.Error())
+			st.note = "已略過 " + id + "：無法確認 API key。"
+		case !ok:
+			st.note = "已略過 " + id + "：沒有設定 API key。"
+		default:
+			st.ready = true
+		}
+	}
+
+	e.mistralMu.Lock()
+	if e.mistralCache == nil {
+		e.mistralCache = map[string]mistralEstState{}
+	}
+	e.mistralCache[id] = st
+	e.mistralMu.Unlock()
+	return st.ready, st.model, st.customBase, st.note
 }
 
 func newEstimator(p *Pipeline, lang Language, eff Effective) *estimator {
@@ -485,6 +534,22 @@ func supadataPlatform(platform string) bool {
 // fallback 依 language.fallback 的順序找第一個有設定、支援這個平台的來源並估價；都沒有時 ExpectedSource 為 nil。
 func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform string) {
 	for _, id := range e.lang.Fallback {
+		// 自訂 Mistral provider 可能覆蓋內建 ID（例如 groq、supadata），必須優先於內建來源分派（同 newFetchers）。
+		if e.p.mistral[id] != nil {
+			ready, model, customBase, note := e.mistralState(ctx, id)
+			if !ready {
+				it.Notes = append(it.Notes, note)
+				continue
+			}
+			if !asrPlatform(platform) {
+				continue
+			}
+			src := id
+			it.ExpectedSource = &src
+			e.asrPriceFor(ctx, it, id, model, customBase)
+			it.finish()
+			return
+		}
 		switch {
 		case id == supadata.ID:
 			// 與處理時相同：先看來源支不支援這個平台，再看 API key；
@@ -513,7 +578,7 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			}
 			src := id
 			it.ExpectedSource = &src
-			e.asrPrice(ctx, it, spec, model, customBase)
+			e.asrPriceFor(ctx, it, spec.costProvider, model, customBase)
 			it.finish()
 			return
 		}
@@ -523,31 +588,42 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 	it.finish()
 }
 
-// asrPrice 以音訊長度乘上單價算出語音轉錄費用；長度或單價未知時為 nil，並在 notes 說明。
+// asrPriceFor 以音訊長度乘上單價算出語音轉錄費用；長度或單價未知時為 nil，並在 notes 說明。
 // 單價依 COST-R2 的順序（覆寫優先，再來是內建計價表；自訂的 base_url 不套用內建計價表），與預留相同（COST-R5）。
-func (e *estimator) asrPrice(ctx context.Context, it *EstimateItem, spec asrSpec, model string, customBase bool) {
+func (e *estimator) asrPriceFor(ctx context.Context, it *EstimateItem, providerID, model string, customBase bool) {
 	if it.DurationS == nil {
 		it.unknown = true
 		it.Notes = append(it.Notes, "不知道影音的長度，無法估算語音轉錄費用。")
 		return
 	}
 	est, priced, err := e.unitEstimate(ctx, cost.Call{
-		Stage: StageTranscript, Provider: spec.costProvider, Model: model, CustomBase: customBase,
+		Stage: StageTranscript, Provider: providerID, Model: model, CustomBase: customBase,
 		Unit: cost.UnitAudioHour, Units: *it.DurationS / 3600,
 	})
 	switch {
 	case err != nil:
-		e.p.log.DebugContext(ctx, "估價時讀取 ASR 的單價失敗", "source", spec.id, "error", err.Error())
+		e.p.log.DebugContext(ctx, "估價時讀取 ASR 的單價失敗", "provider", providerID, "error", err.Error())
 		it.unknown = true
 		it.Notes = append(it.Notes, "無法讀取 "+model+" 的單價，無法估算語音轉錄費用。")
 	case !priced && customBase:
 		it.unknown = true
-		it.Notes = append(it.Notes, spec.displayName+" 使用自訂的 base_url，沒有內建單價，也沒有設定單價，無法估算語音轉錄費用。")
+		it.Notes = append(it.Notes, providerDisplayName(providerID)+" 使用自訂的 base_url，沒有內建單價，也沒有設定單價，無法估算語音轉錄費用。")
 	case !priced:
 		it.unknown = true
 		it.Notes = append(it.Notes, "沒有 "+model+" 的單價，無法估算語音轉錄費用。")
 	default:
 		it.ASRUSD = usd(est.USD())
+	}
+}
+
+func providerDisplayName(id string) string {
+	switch id {
+	case groq.ID:
+		return "Groq"
+	case "openai", groq.OpenAIWhisperID:
+		return groq.OpenAIDisplayName
+	default:
+		return id
 	}
 }
 

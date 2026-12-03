@@ -7,6 +7,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 )
 
@@ -19,13 +20,16 @@ import (
 //   - Groq 與 OpenAI Whisper（whisper-1）：預設建立內建 client，沒有 API key 時轉錄前就回報 ErrNoKey
 //     （記為 not_configured，SRC-R10）；whisper-1 共用 "openai" 的 API key（NOTESTEME_OPENAI_API_KEY 與 DB key）。
 //     若設定檔 asr.providers 已定義同名 id（覆寫內建 provider），則略過建立內建 client；連線同樣走 deps.HTTP。
+//   - Mistral（asr.providers.<id> 的 type: mistral）：每個設定的 provider 建立對應的 client，
+//     API key 優先序為 NOTESTEME_<ID>_API_KEY > NOTESTEME_MISTRAL_API_KEY > 資料庫的 mistral key。
 func (s *Server) configureSources(_ context.Context, deps *pipeline.Deps, env Env, cfg *config.Config) error {
-	var supadataKeyFunc, groqKeyFunc, openaiKeyFunc func(context.Context) (string, error)
+	var supadataKeyFunc, groqKeyFunc, openaiKeyFunc, mistralKeyFunc func(context.Context) (string, error)
 	if s.services != nil {
 		svc := s.services
 		supadataKeyFunc = providerKeyFunc(svc, supadata.ID)
 		groqKeyFunc = providerKeyFunc(svc, groq.ID)
 		openaiKeyFunc = providerKeyFunc(svc, "openai")
+		mistralKeyFunc = providerKeyFunc(svc, "mistral")
 	}
 
 	var shadowed map[string]config.ASRProvider
@@ -54,6 +58,28 @@ func (s *Server) configureSources(_ context.Context, deps *pipeline.Deps, env En
 			MaxBytes:       groq.OpenAIMaxFileBytes,
 			APIKey:         strings.TrimSpace(env.Vars[config.EnvOpenAIAPIKey]),
 			KeyFunc:        openaiKeyFunc,
+		}
+	}
+	if cfg != nil {
+		for id, p := range cfg.ASRProviders {
+			if p.Type != config.ASRTypeMistral {
+				continue
+			}
+			if deps.Mistral == nil {
+				deps.Mistral = make(map[string]pipeline.Mistral)
+			}
+			key := strings.TrimSpace(env.Vars[config.ASRProviderKeyEnvVar(id)])
+			if key == "" {
+				key = strings.TrimSpace(env.Vars[config.EnvMistralAPIKey])
+			}
+			deps.Mistral[id] = &mistral.Client{
+				ID:      id,
+				HTTP:    deps.HTTP,
+				BaseURL: p.BaseURL,
+				Model:   p.Model,
+				APIKey:  key,
+				KeyFunc: mistralKeyFunc,
+			}
 		}
 	}
 	return nil

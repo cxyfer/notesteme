@@ -127,6 +127,8 @@ type Catalog struct {
 	Groq     Pinger
 	Whisper1 Pinger
 	Supadata Pinger
+	// Mistral 是設定檔 asr.providers 中 type 為 mistral 的來源（以 provider id 為 key）；nil 時測試回 needs_action。
+	Mistral map[string]Pinger
 	// HTTP 是 netguard 的 client（ADR-0014）。nil 時 HTTP 類的測試是 permanent。
 	HTTP *http.Client
 	// Deprecations 是停用公告；nil 時用套件的 Deprecations。
@@ -182,8 +184,8 @@ func (c *Catalog) listKind(kind string) []Info {
 		}
 		for id, p := range c.ASR {
 			in := Info{ID: id, Type: p.Type, Kind: KindASR, DefinedIn: DefinedInConfigFile, Testable: true}
-			if p.Type != config.ASRTypeCommand {
-				// 設定檔的 openai-compatible、mistral 還沒有接上處理流程，也沒有對應的 client 與 API key 來源（SEC 待決問題）。
+			if p.Type != config.ASRTypeCommand && p.Type != config.ASRTypeMistral {
+				// 設定檔的 openai-compatible 還沒有接上處理流程，也沒有對應的 client 與 API key 來源（SEC 待決問題）。
 				in.Testable = false
 				in.UntestableReason = "這種 provider 還沒有接上處理流程，無法測試連線。"
 			}
@@ -249,11 +251,22 @@ func (c *Catalog) Test(ctx context.Context, id, kind string) (Result, error) {
 	var err error
 	switch {
 	case in.Kind == KindASR && in.DefinedIn == DefinedInConfigFile:
-		err = c.testCommand(id, c.ASR[id])
-		if err == nil {
-			return Result{Latency: now().Sub(start), Message: "找到指令且可以執行；沒有實際執行。"}, nil
+		switch c.ASR[id].Type {
+		case config.ASRTypeCommand:
+			err = c.testCommand(id, c.ASR[id])
+			if err == nil {
+				return Result{Latency: now().Sub(start), Message: "找到指令且可以執行；沒有實際執行。"}, nil
+			}
+			return Result{}, err
+		case config.ASRTypeMistral:
+			var p Pinger
+			if c.Mistral != nil {
+				p = c.Mistral[id]
+			}
+			err = c.ping(ctx, id, timeout, p, "ASR provider "+id)
+		default:
+			return Result{}, ErrNotTestable
 		}
-		return Result{}, err
 	case in.Kind == KindLLM:
 		var req *http.Request
 		req, err = c.LLM.PingRequest(ctx, id)
