@@ -225,3 +225,30 @@ func TestConfigureSourcesWhisper1SharesOpenAIKey(t *testing.T) {
 		t.Errorf("Whisper1 APIKey = %q, want sk-env-openai", w.APIKey)
 	}
 }
+
+// 設定檔 asr.providers 定義同名 id（覆寫內建 provider）時，不建立內建 client。
+func TestConfigureSourcesSkipsBuiltinWhenShadowedByConfig(t *testing.T) {
+	ctx := context.Background()
+	s := &Server{}
+	env := Env{Vars: map[string]string{
+		config.EnvGroqAPIKey:   "gsk-env",
+		config.EnvOpenAIAPIKey: "sk-env-openai",
+	}}
+	cfg := &config.Config{
+		ASRProviders: map[string]config.ASRProvider{
+			groq.OpenAIWhisperID: {ID: groq.OpenAIWhisperID, Type: config.ASRTypeCommand},
+			groq.ID:              {ID: groq.ID, Type: config.ASRTypeOpenAICompatible},
+		},
+	}
+
+	var deps pipeline.Deps
+	if err := s.configureSources(ctx, &deps, env, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if deps.Whisper1 != nil {
+		t.Errorf("asr.providers.whisper-1 存在時不應建立內建 Whisper1：%#v", deps.Whisper1)
+	}
+	if deps.Groq != nil {
+		t.Errorf("asr.providers.groq 存在時不應建立內建 Groq：%#v", deps.Groq)
+	}
+}
