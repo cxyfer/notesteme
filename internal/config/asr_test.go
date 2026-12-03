@@ -163,3 +163,39 @@ func TestASRProviderKeyEnvVar(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadASRProvidersRejectsEnvVarCollision(t *testing.T) {
+	for _, c := range []struct {
+		name, body, want string
+	}{
+		{
+			"連字號與底線碰撞",
+			"    voxtral-eu: { type: mistral }\n    voxtral_eu: { type: mistral }\n",
+			"NOTESTEME_VOXTRAL_EU_API_KEY",
+		},
+		{
+			"句點與底線碰撞",
+			"    voxtral.eu: { type: mistral }\n    voxtral_eu: { type: mistral }\n",
+			"NOTESTEME_VOXTRAL_EU_API_KEY",
+		},
+		{
+			"大小寫碰撞",
+			"    VOXTRAL_EU: { type: mistral }\n    voxtral-eu: { type: mistral }\n",
+			"NOTESTEME_VOXTRAL_EU_API_KEY",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := loadASR(t, "asr:\n  providers:\n"+c.body)
+			if err == nil {
+				t.Fatal("應該載入失敗")
+			}
+			if !strings.Contains(err.Error(), "asr.providers") || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("錯誤訊息應指出 asr.providers 與 %s：%v", c.want, err)
+			}
+		})
+	}
+
+	if _, err := loadASR(t, "asr:\n  providers:\n    voxtral-eu: { type: mistral }\n    voxtral-us: { type: mistral }\n"); err != nil {
+		t.Errorf("不碰撞的 id 應該成功：%v", err)
+	}
+}

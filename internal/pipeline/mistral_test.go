@@ -338,3 +338,39 @@ func TestMistralShadowingBuiltinsEstimateAndRerun(t *testing.T) {
 		t.Errorf("無片長時 shadowing supadata EstimateRerun = %+v，預期 Unknown=1", reNoDur)
 	}
 }
+
+func TestMistralShadowingSupadataClassifiedAsASR(t *testing.T) {
+	sd := &fakeSupadata{}
+	mc := &fakeMistral{model: "voxtral-mini-transcribe-3", lang: "en", billedS: 10}
+	l := newLocalRig(t, func(d *Deps) {
+		d.Supadata = sd
+		d.Mistral = map[string]Mistral{"supadata": mc}
+	})
+
+	lang := DefaultLanguage() // Fallback 預設以 "supadata" 開頭
+	if !l.p.transcriptNeedsASR("local", lang, nil, "") {
+		t.Fatal("shadowing supadata（local）應歸類為 ASR")
+	}
+	if !l.p.transcriptNeedsASR("podcast", lang, nil, "") {
+		t.Fatal("shadowing supadata（podcast）應歸類為 ASR")
+	}
+
+	// 端對端驗證本機檔案：metadata 完成後建立的 transcript 任務必須歸為 ResourceASR，並由 shadowing Mistral 執行。
+	media := l.file("talk.mp4", "MEDIA")
+	out, err := l.p.IngestLocal(context.Background(), LocalTarget{
+		Key: "talk.mp4", SourcePath: media, Origin: store.OriginManual, Until: StageTranscript,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.run()
+	if got := l.transcriptClass(out.Item); got != queue.ResourceASR {
+		t.Errorf("shadowing supadata 的 transcript 資源類別 = %s，預期 %s", got, queue.ResourceASR)
+	}
+	mc.mu.Lock()
+	calls := len(mc.audios)
+	mc.mu.Unlock()
+	if calls != 1 || len(sd.urls) != 0 {
+		t.Errorf("shadowing supadata 呼叫次數 = %d，內建 supadata = %v", calls, sd.urls)
+	}
+}

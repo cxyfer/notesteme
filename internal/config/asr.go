@@ -101,11 +101,19 @@ func parseASRProviders(node *yaml.Node, path string) (map[string]ASRProvider, er
 	sort.Strings(ids) // 固定順序，錯誤訊息才不會每次不同
 
 	out := make(map[string]ASRProvider, len(ids))
+	// envVar 是 id 對應的 API key 環境變數名稱（-、. 換成 _ 且轉大寫）：voxtral-eu、voxtral_eu 與 VOXTRAL_EU 會讀到同一個變數。
+	byEnvVar := map[string]string{}
 	for _, id := range ids {
 		field := "asr.providers." + id
 		if !asrProviderID.MatchString(id) {
 			return nil, fmt.Errorf("設定檔 %s 的欄位 asr.providers 有不合法的 id %q：只能用英數字、底線、連字號與句點，並以英數字開頭。", path, id)
 		}
+		envVar := ASRProviderKeyEnvVar(id)
+		if other, ok := byEnvVar[envVar]; ok {
+			return nil, fmt.Errorf("設定檔 %s 的欄位 asr.providers 的 id %q 與 %q 會使用同一個 API key 環境變數 %s，請改用不同的 id。",
+				path, other, id, envVar)
+		}
+		byEnvVar[envVar] = id
 		n := asr.Providers[id]
 		p, err := decodeASRProvider(&n, id, field, path)
 		if err != nil {
