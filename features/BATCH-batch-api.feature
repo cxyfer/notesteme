@@ -321,3 +321,40 @@ Feature: Batch API for background work
     And the cost ledger entries of "yt:batch1xxxxx" are:
       | stage   | state  | usd  | batch |
       | summary | actual | 0.02 | true  |
+
+  # proofread 也照同一套 batch 流程（BATCH-R1 列出的步驟）。
+
+  @BATCH-01 @BATCH-R1 @BATCH-R2 @BATCH-R3 @BATCH-R4 @BATCH-R6 @BATCH-R8
+  Scenario: Proofreads of subscription work go through the batch API
+    Given the profile "batch-proofread" is:
+      """
+      stages:
+        translate: { executor: api, provider: anthropic, model: fixture-model, prompt: translate-default, batch: off }
+        proofread: { executor: api, provider: anthropic, model: fixture-model, prompt: proofread-default, batch: auto }
+      language:
+        targets: [ja]
+      """
+    And the default profile is "batch-proofread"
+    And the LLM provider "anthropic" answers "translate" with "translate-echo-target"
+    And the LLM provider "anthropic" answers "proofread" with "proofread-echo"
+    And the item "yt:batch1xxxxx" has been ingested as subscription
+    And the worker runs until idle
+    And the stage "proofread" of "yt:batch1xxxxx" is "waiting"
+    When the clock advances by "15m"
+    And the worker runs until idle
+    Then the stage "proofread" of "yt:batch1xxxxx" is "done"
+    And the batch count of "anthropic" is 1
+    And the batch request count of "anthropic" is 2
+    And the LLM provider "anthropic" received 0 requests for "proofread"
+    And the "proofread" artifact of "yt:batch1xxxxx" has the provenance:
+      | field             | value |
+      | batch             | true  |
+      | chunks.0.mode     | batch |
+      | chunks.0.batch_id | *     |
+      | chunks.1.mode     | batch |
+      | chunks.1.batch_id | *     |
+    And the cost ledger entries of "yt:batch1xxxxx" are:
+      | stage     | state  | usd  | batch |
+      | translate | actual | 0.04 | false |
+      | proofread | actual | 0.02 | true  |
+      | proofread | actual | 0.02 | true  |

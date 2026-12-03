@@ -93,12 +93,21 @@ type batchWork struct {
 	opts llm.RunOptions
 	// trn 是 translate 的 chunk：結果要分回各 cue（TRN-R3、R4、R7）；其他步驟是 nil。
 	trn *trnChunkWork
+	// prf 是 proofread 的 chunk：結果與退回需對照初譯 Draft（PRF）；其他步驟是 nil。
+	prf *prfChunkWork
 }
 
 // prepareBatchWork 依 stage run 的步驟組出 batchWork；chunk 已經有結果時 done 為 true。
 func (p *Pipeline) prepareBatchWork(ctx context.Context, r *store.Repo, t store.Task, run store.StageRun, it store.Item, eff Effective) (*batchWork, bool, error) {
-	if run.Stage == StageTranslate {
+	switch run.Stage {
+	case StageTranslate:
 		w, done, err := p.trnPrepareChunk(ctx, r, t, run, it, eff)
+		if err != nil || done {
+			return nil, done, err
+		}
+		return w.batchWork(), false, nil
+	case StageProofread:
+		w, done, err := p.prfPrepareChunk(ctx, r, t, run, it, eff)
 		if err != nil || done {
 			return nil, done, err
 		}
@@ -643,6 +652,12 @@ func (p *Pipeline) finishBatch(ctx context.Context, api BatchAPI, b store.Batch,
 				// 分不回各 cue（不應該發生）：當成不能解碼，改走一般 API。
 				p.log.WarnContext(p.taskLogCtx(ctx, tid, e.Run), "batch 的譯文無法分回各句，改走一般 API", "batch", b.ID, "error", err)
 				v.decoded, v.trnRes, v.trnPrior = false, nil, nil
+			}
+		} else if w.prf != nil && (v.verr == nil || v.retries < 1) {
+			if v.trnRes, err = w.prf.batchOutcome(v.out, v.verr, resp.Usage); err != nil {
+				// 組不出校對結果（不應該發生）：當成不能解碼，改走一般 API。
+				p.log.WarnContext(p.taskLogCtx(ctx, tid, e.Run), "batch 的校對結果無法組出各句，改走一般 API", "batch", b.ID, "error", err)
+				v.decoded, v.trnRes = false, nil
 			}
 		}
 	}

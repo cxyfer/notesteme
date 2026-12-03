@@ -70,7 +70,7 @@ type prfJob struct {
 func (p *Pipeline) runProofreadLLM(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, pl llmPayload) (result, error) {
 	switch {
 	case t.ChunkIndex != nil:
-		return p.prfChunk(ctx, t, run, it, eff)
+		return p.prfChunk(ctx, t, run, it, eff, pl)
 	case pl.Phase == llmPhaseAssemble:
 		rows, err := p.st.Read().LLMChunks(ctx, run.ID)
 		if err != nil {
@@ -428,70 +428,135 @@ func (p *Pipeline) currentProofread(arts []store.Artifact, lang, key string) str
 	return ""
 }
 
-func (p *Pipeline) prfChunk(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective) (result, error) {
-	if p.llm == nil {
-		return result{}, errPermanent("沒有設定 LLM provider")
-	}
-	r := p.st.Read()
+// prfChunkWork 是一個 proofread chunk 任務送出之前算好的內容；一般 API（prfChunk）與 Batch API（submitBatch、
+// finishBatch）共用。
+type prfChunkWork struct {
+	row  store.LLMChunk
+	plan prfChunkPlan
+	b    *prfBase
+	job  *prfJob
+}
+
+// prfPrepareChunk 讀出 chunk 的記錄並組出校對的工作內容。chunk 已經有結果時 done 為 true（不再送出）。
+func (p *Pipeline) prfPrepareChunk(ctx context.Context, r *store.Repo, t store.Task, run store.StageRun, it store.Item, eff Effective) (*prfChunkWork, bool, error) {
 	row, err := r.LLMChunk(ctx, run.ID, *t.ChunkIndex)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return result{}, errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", *t.ChunkIndex))
+			return nil, false, errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", *t.ChunkIndex))
 		}
-		return result{}, err
+		return nil, false, err
 	}
 	if row.Status != store.ChunkPending {
-		return result{task: taskDone, keepState: true}, nil
+		return nil, true, nil
 	}
 	var plan prfChunkPlan
 	if err := json.Unmarshal(row.Plan, &plan); err != nil {
-		return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
+		return nil, false, errPermanent("chunk 的記錄不正確：" + err.Error())
 	}
 	if plan.Target < 0 || plan.Target >= len(plan.Targets) {
-		return result{}, errPermanent(fmt.Sprintf("chunk %d 的目標不正確", row.Chunk))
+		return nil, false, errPermanent(fmt.Sprintf("chunk %d 的目標不正確", row.Chunk))
 	}
 	b, err := p.prfPrepare(ctx, it, eff, plan.Input)
 	if err != nil {
-		return result{}, err
+		return nil, false, err
 	}
 	job, err := p.prfJobFor(ctx, b, plan.Targets[plan.Target])
 	if err != nil {
-		return result{}, err
+		return nil, false, err
 	}
 	if plan.To > len(job.cues) || plan.From < 1 || plan.From > plan.To || plan.Chunks != len(job.chunks) {
-		return result{}, errPermanent(fmt.Sprintf("chunk %d 的範圍與輸入字幕不符", row.Chunk))
+		return nil, false, errPermanent(fmt.Sprintf("chunk %d 的範圍與輸入字幕不符", row.Chunk))
 	}
-	client, err := p.llm.Client(ctx, b.cfg.Provider)
+	return &prfChunkWork{row: row, plan: plan, b: b, job: job}, false, nil
+}
+
+// runOptions 是這個 chunk 請求的 RunChunk 輸入（不含 Client 與 hook）；一般 API 與 Batch API 共用（BATCH-R2）。
+// retry 非空時代表從 Batch API 驗證失敗改走一般 API，第一次請求即附上錯誤說明並扣減剩餘重試次數（LLM-R5）。
+func (w *prfChunkWork) runOptions(retry string) llm.RunOptions {
+	opts := llm.RunOptions{
+		Spec:       w.job.spec,
+		Model:      w.b.cfg.Model,
+		Fixed:      w.job.fixed,
+		Input:      w.job.chunkInput(w.plan.Chunk),
+		MaxRetries: w.b.settings.MaxValidationRetries,
+	}
+	if retry != "" {
+		opts.Retry, opts.MaxRetries = retry, max(opts.MaxRetries-1, 0)
+	}
+	return opts
+}
+
+func (w *prfChunkWork) batchWork() *batchWork {
+	return &batchWork{provider: w.b.cfg.Provider, model: w.b.cfg.Model, opts: w.runOptions(""), prf: w}
+}
+
+// batchOutcome 在 Batch 結果通過驗證或重試額度已用盡時組出 chunk 結果；未通過驗證的句子退回初譯 Draft。
+func (w *prfChunkWork) batchOutcome(out json.RawMessage, verr *llm.ValidationError, usage llm.Usage) (*store.ChunkResult, error) {
+	res := llm.ChunkResult{Output: out}
+	if out == nil {
+		res.Fallback = verr
+	}
+	in := w.job.chunkInput(w.plan.Chunk)
+	collected := collectProofreadChunk(w.job.opts, in.ProofreadCues, res)
+	cr, err := trnChunkResult(collected, usage)
+	if err != nil {
+		return nil, err
+	}
+	return &cr, nil
+}
+
+func (p *Pipeline) prfChunk(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, pl llmPayload) (result, error) {
+	if p.llm == nil {
+		return result{}, errPermanent("沒有設定 LLM provider")
+	}
+	w, done, err := p.prfPrepareChunk(ctx, p.st.Read(), t, run, it, eff)
 	if err != nil {
 		return result{}, err
 	}
-	m := p.newMeter(t, run, it, b.cfg.Provider, b.cfg.Model)
-	in := job.chunkInput(plan.Chunk)
-	res, err := llm.RunChunk(ctx, llm.RunOptions{
-		Client:        client,
-		Spec:          job.spec,
-		Model:         b.cfg.Model,
-		Fixed:         job.fixed,
-		Input:         in,
-		MaxRetries:    b.settings.MaxValidationRetries,
-		Timeout:       p.chunkTimeout(t),
-		BeforeRequest: m.then(p.trnLimiter(b.cfg.Provider, false)),
-		AfterRequest:  m.afterFunc(),
-	})
+	if done {
+		return result{task: taskDone, keepState: true}, nil
+	}
+	if p.batchEligible(t, run, w.b.cfg, eff, pl) {
+		if handled, err := p.submitBatch(ctx, t, run, it, w.batchWork()); handled || err != nil {
+			return result{parked: err == nil}, err
+		}
+	}
+	client, err := p.llm.Client(ctx, w.b.cfg.Provider)
+	if err != nil {
+		return result{}, err
+	}
+	m := p.newMeter(t, run, it, w.b.cfg.Provider, w.b.cfg.Model)
+	retry := ""
+	if pl.Batch != nil {
+		retry = pl.Batch.Retry
+	}
+	opts := w.runOptions(retry)
+	opts.Client = client
+	opts.Timeout = p.chunkTimeout(t)
+	opts.BeforeRequest = m.then(p.trnLimiter(w.b.cfg.Provider, false))
+	opts.AfterRequest = m.afterFunc()
+	res, err := llm.RunChunk(ctx, opts)
 	if err != nil {
 		return result{}, err
 	}
 	paidReturned(run.Stage)
-	out := collectProofreadChunk(job.opts, in.ProofreadCues, res)
+	out := collectProofreadChunk(w.job.opts, opts.Input.ProofreadCues, res)
 	cr, err := trnChunkResult(out, res.Usage)
 	if err != nil {
 		return result{}, err
 	}
 	if cr.Status == store.ChunkFallback {
-		p.log.WarnContext(ctx, "校對驗證重試用盡，退回初譯", "item", it.ID, "chunk", row.Chunk, "reason", cr.Reason)
+		p.log.WarnContext(ctx, "校對驗證重試用盡，退回初譯", "item", it.ID, "chunk", w.row.Chunk, "reason", cr.Reason)
 	}
+	fb := pl.Batch
 	return result{task: taskDone, keepState: true, afterCommit: paidLanded(run.Stage), inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
-		return finishChunkTx(ctx, tx, it.ID, run, t.Priority, row.Chunk, cr)
+		if fb != nil {
+			// 來源紀錄的 mode 與 fallback_reason（BATCH-R8）。
+			if err := tx.SetLLMChunkBatch(ctx, run.ID, w.row.Chunk, fb.record()); err != nil {
+				return false, err
+			}
+		}
+		return finishChunkTx(ctx, tx, it.ID, run, t.Priority, w.row.Chunk, cr)
 	}}, nil
 }
 
@@ -538,6 +603,7 @@ func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, t
 	keys := make([]string, 0, len(targets))
 	clean := true
 	firstReuse := ""
+	notice := "" // BATCH-R11 的提醒
 	for _, tg := range targets {
 		keys = append(keys, tg.Key)
 		if tg.Reuse != "" {
@@ -546,10 +612,13 @@ func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, t
 			}
 			continue
 		}
-		art, fellBack, err := p.prfAssembleTarget(ctx, it, b, tg, rows)
+		art, fellBack, n, err := p.prfAssembleTarget(ctx, it, b, tg, rows)
 		if err != nil {
 			discard()
 			return result{}, err
+		}
+		if notice == "" {
+			notice = n
 		}
 		if fellBack {
 			clean = false
@@ -563,7 +632,7 @@ func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, t
 		task:      taskDone,
 		advance:   true,
 		stage:     stage,
-		state:     store.StageState{Status: store.StatusDone},
+		state:     store.StageState{Status: store.StatusDone, Message: notice},
 		supersede: proofreadSupersede(removedProofreadLangs(b.draftArts, targets)),
 	}
 	if len(outs) == 0 {
@@ -574,14 +643,15 @@ func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, t
 	return res, nil
 }
 
-func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfBase, tg prfTarget, rows []store.LLMChunk) (*store.NewArtifact, bool, error) {
+func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfBase, tg prfTarget, rows []store.LLMChunk) (art *store.NewArtifact, fellBack bool, notice string, err error) {
 	job, err := p.prfJobFor(ctx, b, tg)
 	if err != nil {
-		return nil, false, err
+		return nil, false, "", err
 	}
 	if len(job.chunks) != tg.Chunks {
-		return nil, false, errPermanent(fmt.Sprintf("%s 的校對切分結果有 %d 個 chunk，記錄有 %d 個", tg.Lang, len(job.chunks), tg.Chunks))
+		return nil, false, "", errPermanent(fmt.Sprintf("%s 的校對切分結果有 %d 個 chunk，記錄有 %d 個", tg.Lang, len(job.chunks), tg.Chunks))
 	}
+	viaBatch := false
 	texts := make([]*trnCueOut, len(job.draftTr.Cues))
 	chunkOf := make([]int, len(job.draftTr.Cues))
 	records := make([]chunkRecord, 0, tg.Chunks)
@@ -589,20 +659,20 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 		g := tg.Offset + c.Index
 		i := slices.IndexFunc(rows, func(r store.LLMChunk) bool { return r.Chunk == g })
 		if i < 0 {
-			return nil, false, errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", g))
+			return nil, false, "", errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", g))
 		}
 		row := rows[i]
 		if row.Status != store.ChunkDone && row.Status != store.ChunkFallback {
-			return nil, false, errPermanent(fmt.Sprintf("chunk %d 還沒有結果", g))
+			return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 還沒有結果", g))
 		}
 		var out trnChunkOutput
 		if err := json.Unmarshal(row.Output, &out); err != nil {
-			return nil, false, errPermanent(fmt.Sprintf("chunk %d 的輸出不正確：%v", g, err))
+			return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出不正確：%v", g, err))
 		}
 		for _, cue := range out.Cues {
 			k := cue.I - 1
 			if k < 0 || k >= len(texts) {
-				return nil, false, errPermanent(fmt.Sprintf("chunk %d 的輸出有不存在的第 %d 句", g, cue.I))
+				return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出有不存在的第 %d 句", g, cue.I))
 			}
 			if texts[k] == nil {
 				cp := cue
@@ -616,6 +686,11 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 		if !row.Reused && len(row.Usage) > 0 {
 			_ = json.Unmarshal(row.Usage, &rec.Usage)
 		}
+		via, n := rec.applyBatch(row)
+		viaBatch = viaBatch || via
+		if notice == "" {
+			notice = n
+		}
 		records = append(records, rec)
 	}
 	limit := llm.ReadingSpeedLimit(tg.Lang)
@@ -623,7 +698,7 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 	fallbacks, warnings := []trnRecord{}, []trnRecord{}
 	for k, c := range job.draftTr.Cues {
 		if texts[k] == nil {
-			return nil, false, errPermanent(fmt.Sprintf("%s 的校對結果缺少第 %d 句", tg.Lang, k+1))
+			return nil, false, "", errPermanent(fmt.Sprintf("%s 的校對結果缺少第 %d 句", tg.Lang, k+1))
 		}
 		out := texts[k]
 		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: out.Text, Timing: c.Timing, Speaker: c.Speaker}
@@ -650,17 +725,20 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 			{"artifact": tg.DraftID, "variant": string(subtitle.VariantTranslated), "sha256": tg.DraftSHA},
 		},
 	}
+	if viaBatch {
+		fields["batch"] = true
+	}
 	if len(fallbacks) == 0 {
 		fields["cache_key"] = tg.Key
 	}
 	prov, err := p.provenance(fields, nil)
 	if err != nil {
-		return nil, false, err
+		return nil, false, "", err
 	}
-	art, err := p.writeCuesArtifact(ctx, it.ID, subtitle.Transcript{
+	art, err = p.writeCuesArtifact(ctx, it.ID, subtitle.Transcript{
 		Lang: tg.Lang, Variant: subtitle.VariantProofread, Speakers: job.draftTr.Speakers, Cues: cues,
 	}, []string{b.sourceArt.ID, tg.DraftID}, prov)
-	return art, len(fallbacks) > 0, err
+	return art, len(fallbacks) > 0, notice, err
 }
 
 func proofreadSupersede(langs []string) *supersedeSet {
