@@ -271,7 +271,7 @@ const usageText = `用法：notesteme <子命令> [旗標]
 子命令：
   serve                                 啟動 server
   ingest <url|ref|path>                 新增影音（--profile、--until、--wait、--timeout）
-  items ls | show <item> | rerun <item> --from <stage>
+  items ls | show <item> | rerun <item> [--from <stage>] [--until <stage>] [--profile <name>] [--chunks <list>] [--wait]
   items rm <ref>... [--purge] [--delete-outputs] [--yes] | restore <ref>...
   items continue <ref>...               繼續摘要後等你決定的影音（M4）
   trash ls | empty [--yes]              列出、清空垃圾桶

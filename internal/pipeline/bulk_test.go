@@ -173,7 +173,7 @@ func TestEstimateRerun(t *testing.T) {
 	if _, err := c.p.EstimateRerun(ctx, "nope", StageCorrect, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("不存在 = %v", err)
 	}
-	if _, err := c.p.EstimateRerun(ctx, c.it.ID, "proofread", ""); err == nil {
+	if _, err := c.p.EstimateRerun(ctx, c.it.ID, "nonexistent", ""); err == nil {
 		t.Error("不認識的步驟要回錯誤")
 	}
 	if _, err := c.p.EstimateRerun(ctx, c.it.ID, StageCorrect, "nope"); err == nil {

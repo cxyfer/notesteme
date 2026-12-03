@@ -28,6 +28,8 @@ const (
 	SourceLocalEmbedded = "local-embedded"
 	// Podcast：feed 中 <podcast:transcript> 指向的字幕檔（SRC-R14）。
 	SourcePodcastTranscript = "podcast-transcript"
+	// 純字幕檔：直接匯入處理的獨立字幕檔（sub:...）。
+	SourceSubtitleFile = "subtitle-file"
 )
 
 // 平台名稱（與 items.platform 相同；這裡不引用 source 套件，因為它依賴本套件）。
@@ -36,6 +38,7 @@ const (
 	PlatformBilibili = "bilibili"
 	PlatformLocal    = "local"
 	PlatformPodcast  = "podcast"
+	PlatformSubtitle = "subtitle"
 )
 
 // OriginalLang 在 caption_priority 中代表影音的原文語言。
@@ -99,6 +102,9 @@ const (
 // Podcast：一律是 podcast-transcript。
 // 沒有指定平台時視為 YouTube。
 func PlatformSource(platform, kind string) string {
+	if platform == PlatformSubtitle {
+		return SourceSubtitleFile
+	}
 	if platform == PlatformPodcast {
 		return SourcePodcastTranscript
 	}

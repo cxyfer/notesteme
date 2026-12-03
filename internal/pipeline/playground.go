@@ -247,7 +247,11 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 	if err != nil {
 		return PlaygroundResult{}, err
 	}
-	meta.Glossary = glossaryForSource(terms, srcLang, picked)
+	if stage == StageCorrect {
+		meta.Glossary = glossaryForCorrect(terms, srcLang, picked)
+	} else {
+		meta.Glossary = glossaryForSource(terms, srcLang, picked)
+	}
 	fixed, err := llm.BuildFixed(spec, rp.Body, llm.TemplateVars{SourceLang: srcLang, Mixed: it.LangMixed}, meta)
 	if err != nil {
 		return PlaygroundResult{}, invalidFields([]validate.FieldError{{Path: "prompt", Message: fmt.Sprintf("prompt 無法渲染：%s", err.Error())}})

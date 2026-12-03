@@ -124,6 +124,33 @@ func resolveExecutor(eff Effective, stage string, sc StageContext) (StageResolut
 			res.Skip, res.Reason = true, SkipManualCaptions
 		}
 		return res, nil
+	case stage == StageProofread:
+		cfg, err := eff.Stage(stage)
+		if err != nil {
+			return StageResolution{}, err
+		}
+		if !slices.Contains(StageExecutors(stage), cfg.Executor) {
+			return StageResolution{}, invalidf("stages.%s.executor 不支援 %q。", stage, cfg.Executor)
+		}
+		res := StageResolution{Stage: stage, Executor: cfg.Executor, Provider: cfg.Provider, Model: cfg.Model, Prompt: cfg.Prompt}
+		lang, err := eff.Language()
+		if err != nil {
+			return StageResolution{}, err
+		}
+		for _, t := range PlanTargets(sc.SourceLang, lang) {
+			if t.Kind != TargetSame {
+				res.Wanted = append(res.Wanted, t.Lang)
+			}
+		}
+		switch {
+		case cfg.Executor == ExecutorOff:
+			res.Skip, res.Reason = true, SkipOff
+		case len(res.Wanted) == 0:
+			res.Skip, res.Reason = true, SkipSameLanguage
+		case cfg.Executor == ExecutorAPI && (cfg.Provider == "" || cfg.Model == ""):
+			res.Skip, res.Reason = true, SkipNotConfigured
+		}
+		return res, nil
 	case stage == StageSponsorBlock:
 		sb, err := eff.SponsorBlock()
 		if err != nil {
@@ -243,6 +270,8 @@ func stageImplemented(stage, executor string) bool {
 	case IsLLMStage(stage):
 		// api：有登記在 llmStages 的步驟（correct、segment、translate）。
 		return executor == ExecutorAgent || usesLLMEngine(stage, executor)
+	case stage == StageProofread:
+		return usesLLMEngine(stage, executor)
 	case stage == StageSponsorBlock:
 		// M3-S1：確定性的 HTTP 查詢（SPB）。
 		return executor == ExecutorLocal
@@ -307,6 +336,15 @@ func (p *Pipeline) applyChain(ctx context.Context, r *store.Repo, itemID string,
 				if err := withdrawUnwanted(ctx, r, itemID, res.Wanted); err != nil {
 					return created, err
 				}
+				if err := withdrawVariantUnwanted(ctx, r, itemID, subtitle.VariantProofread, res.Wanted); err != nil {
+					return created, err
+				}
+			}
+			if res.Stage == StageProofread {
+				// proofread 略過時撤下既有 proofread 版本，避免過時校對版壓過重新翻譯後的 translated。
+				if err := withdrawVariantUnwanted(ctx, r, itemID, subtitle.VariantProofread, nil); err != nil {
+					return created, err
+				}
 			}
 			continue
 		}
@@ -338,18 +376,22 @@ func (p *Pipeline) applyChain(ctx context.Context, r *store.Repo, itemID string,
 
 // withdrawUnwanted 撤下現行的 translated 產出中，語言（正規化後）不在 wanted 裡的。
 func withdrawUnwanted(ctx context.Context, r *store.Repo, itemID string, wanted []string) error {
+	return withdrawVariantUnwanted(ctx, r, itemID, subtitle.VariantTranslated, wanted)
+}
+
+func withdrawVariantUnwanted(ctx context.Context, r *store.Repo, itemID string, variant subtitle.Variant, wanted []string) error {
 	cur, err := r.CurrentArtifacts(ctx, itemID, "transcript")
 	if err != nil {
 		return err
 	}
 	var langs []string
 	for _, a := range cur {
-		if a.Variant == string(subtitle.VariantTranslated) && !slices.Contains(wanted, langtag.Parse(a.Lang).String()) && !slices.Contains(langs, a.Lang) {
+		if a.Variant == string(variant) && !slices.Contains(wanted, langtag.Parse(a.Lang).String()) && !slices.Contains(langs, a.Lang) {
 			langs = append(langs, a.Lang)
 		}
 	}
 	if len(langs) == 0 {
 		return nil // 空的 langs 在 WithdrawArtifacts 代表全部語言
 	}
-	return r.WithdrawArtifacts(ctx, itemID, "transcript", string(subtitle.VariantTranslated), langs)
+	return r.WithdrawArtifacts(ctx, itemID, "transcript", string(variant), langs)
 }

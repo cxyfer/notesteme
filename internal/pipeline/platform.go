@@ -19,6 +19,7 @@ type probed struct {
 	Title        string
 	DurationS    *int
 	Language     string // 平台沒有語言中繼資料（Bilibili）時為空
+	LangSource   string // 指定來源（如純字幕檔經文字偵測時為 "detected"）；空字串代表預設 "metadata"
 	Availability string
 	// Live 為 true 代表還在直播或尚未首播（SRC-R7）。
 	Live        bool
@@ -65,6 +66,8 @@ func (p *Pipeline) adapterFor(platform string) (platformAdapter, error) {
 		return bilibiliAdapter{p.bili}, nil
 	case platform == source.PlatformLocal && p.files != nil:
 		return localAdapter{files: p.files, media: p.media, dataDir: p.dataDir}, nil
+	case platform == source.PlatformSubtitle && p.files != nil:
+		return subtitleAdapter{files: p.files, dataDir: p.dataDir}, nil
 	case platform == source.PlatformPodcast && p.http != nil:
 		return podcastAdapter{http: p.http}, nil
 	}
@@ -156,6 +159,8 @@ func cacheProvider(platform string) string {
 	switch platform {
 	case source.PlatformLocal:
 		return "local"
+	case source.PlatformSubtitle:
+		return "subtitle"
 	case source.PlatformPodcast:
 		return "podcast"
 	}
@@ -168,6 +173,12 @@ func selectTracks(platform string, tracks []transcript.Track, originalLang strin
 	switch platform {
 	case source.PlatformLocal:
 		return transcript.SelectLocal(tracks, originalLang, lang.CaptionPriority)
+	case source.PlatformSubtitle:
+		if len(tracks) == 0 {
+			return nil, nil
+		}
+		t := tracks[0]
+		return &t, []transcript.Decision{{Source: transcript.SourceSubtitleFile, Lang: t.Lang, Kind: t.Kind, State: transcript.StateUsed}}
 	case source.PlatformPodcast:
 		return transcript.SelectPodcast(tracks, originalLang, lang.CaptionPriority)
 	}
@@ -199,6 +210,10 @@ func inferOriginalLang(platform, current string, tracks []transcript.Track, lang
 	case source.PlatformLocal:
 		if chosen, _ := transcript.SelectLocal(tracks, "", lang.CaptionPriority); chosen != nil && chosen.Lang != "" {
 			return transcript.NormalizeLang(chosen.Lang), true
+		}
+	case source.PlatformSubtitle:
+		if len(tracks) > 0 && tracks[0].Lang != "" {
+			return transcript.NormalizeLang(tracks[0].Lang), true
 		}
 	case source.PlatformPodcast:
 		if chosen, _ := transcript.SelectPodcast(tracks, "", lang.CaptionPriority); chosen != nil && chosen.Lang != "" {

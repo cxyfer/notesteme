@@ -187,7 +187,8 @@
     "youtube": "YouTube",
     "bilibili": "Bilibili",
     "podcast": "Podcast",
-    "local": "Local file"
+    "local": "Local file",
+    "subtitle": "Subtitle file"
   },
   "stage": {
     "metadata": "Details",
@@ -197,6 +198,7 @@
     "segment": "Segment",
     "correct": "Correct",
     "translate": "Translate",
+    "proofread": "Proofread",
     "sponsorblock": "Sponsor segments",
     "chapters": "Chapters",
     "frames": "Frames",
@@ -656,6 +658,7 @@
         "corrected": "Corrected",
         "diff": "Changes",
         "translated": "Translation",
+        "proofread": "Proofread",
         "parallel": "Side by side",
         "edited": "Edited"
       },
@@ -1648,6 +1651,7 @@
       "segment": "Segment",
       "correct": "Correct",
       "translate": "Translate",
+      "proofread": "Proofread",
       "frames": "Keyframes",
       "note": "Notes",
       "other": "Other"
@@ -1656,6 +1660,7 @@
       "segment": "Segment",
       "correct": "Correct",
       "translate": "Translate",
+      "proofread": "Proofread",
       "frames.select": "Keyframes",
       "note": "Notes",
       "summary": "Summary",

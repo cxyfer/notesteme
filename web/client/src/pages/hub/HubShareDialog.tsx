@@ -39,6 +39,8 @@ export function shareableArtifacts(
   if (done.has("correct")) out.push({ kind: "transcript", variant: "corrected", lang });
   if (done.has("translate"))
     for (const l of targets) out.push({ kind: "transcript", variant: "translated", lang: l });
+  if (done.has("proofread"))
+    for (const l of targets) out.push({ kind: "transcript", variant: "proofread", lang: l });
   if (hasEdited) out.push({ kind: "transcript", variant: "edited", lang });
   if (done.has("chapters")) out.push({ kind: "chapters" });
   if (done.has("note")) out.push({ kind: "note" });

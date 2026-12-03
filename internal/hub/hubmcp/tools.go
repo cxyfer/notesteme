@@ -22,7 +22,7 @@ type searchArgs struct {
 	Video             string `json:"video,omitempty" jsonschema:"<platform>:<external_id>，Bilibili 的分P加 /p<n>"`
 	Lang              string `json:"lang,omitempty" jsonschema:"語言（BCP 47）"`
 	Kind              string `json:"kind,omitempty" jsonschema:"transcript、chapters、note 或 frames"`
-	Variant           string `json:"variant,omitempty" jsonschema:"source、normalized、segmented、corrected、translated 或 edited"`
+	Variant           string `json:"variant,omitempty" jsonschema:"source、normalized、segmented、corrected、translated、proofread 或 edited"`
 	TranscribeModel   string `json:"transcribe_model,omitempty" jsonschema:"轉錄模型，例如 groq/whisper-large-v3"`
 	CorrectModel      string `json:"correct_model,omitempty" jsonschema:"校正模型"`
 	TranslateModel    string `json:"translate_model,omitempty" jsonschema:"翻譯模型"`

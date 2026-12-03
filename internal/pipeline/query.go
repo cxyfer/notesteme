@@ -394,7 +394,7 @@ func (p *Pipeline) pickTranscript(ctx context.Context, itemID string, q CuesQuer
 		return store.Item{}, store.Artifact{}, &InTrashError{ItemID: it.ID}
 	}
 	if q.Variant != "" && !subtitle.Variant(q.Variant).Valid() {
-		return store.Item{}, store.Artifact{}, invalidf("variant 必須是 source、normalized、segmented、corrected、translated 或 edited。")
+		return store.Item{}, store.Artifact{}, invalidf("variant 必須是 source、normalized、segmented、corrected、translated、proofread 或 edited。")
 	}
 	arts, err := r.CurrentArtifacts(ctx, itemID, "transcript")
 	if err != nil {

@@ -185,7 +185,8 @@
     "youtube": "YouTube",
     "bilibili": "Bilibili",
     "podcast": "Podcast",
-    "local": "本機檔案"
+    "local": "本機檔案",
+    "subtitle": "字幕檔"
   },
   "stage": {
     "metadata": "取得資訊",
@@ -195,6 +196,7 @@
     "segment": "分段",
     "correct": "校正",
     "translate": "翻譯",
+    "proofread": "潤飾校對",
     "sponsorblock": "廣告片段",
     "chapters": "章節",
     "frames": "關鍵畫面",
@@ -627,6 +629,7 @@
         "corrected": "校正",
         "diff": "差異",
         "translated": "譯文",
+        "proofread": "潤飾譯文",
         "parallel": "對照",
         "edited": "已編輯"
       },
@@ -1590,6 +1593,7 @@
       "segment": "分段",
       "correct": "校正",
       "translate": "翻譯",
+      "proofread": "潤飾校對",
       "frames": "選圖",
       "note": "筆記",
       "other": "其他"
@@ -1598,6 +1602,7 @@
       "segment": "分段",
       "correct": "校正",
       "translate": "翻譯",
+      "proofread": "潤飾校對",
       "frames.select": "選圖",
       "note": "筆記",
       "summary": "摘要",

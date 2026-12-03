@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/cxyfer/notesteme/internal/queue"
+	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/groq"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/transcript"
@@ -21,6 +22,7 @@ const (
 	StageSegment      = "segment"
 	StageCorrect      = "correct"
 	StageTranslate    = "translate"
+	StageProofread    = "proofread"
 	StageSponsorBlock = "sponsorblock"
 	StageChapters     = "chapters"
 	StageFrames       = "frames"
@@ -31,7 +33,7 @@ const (
 // Stages 是步驟的執行順序（M3 的四個步驟接在 translate 之後、publish 之前，ADR-0020 第 1 點；
 // M4 的 summary 在 normalize 之後、segment 之前，ADR-0021 第 3 點）。
 var Stages = []string{
-	StageMetadata, StageTranscript, StageNormalize, StageSummary, StageSegment, StageCorrect, StageTranslate,
+	StageMetadata, StageTranscript, StageNormalize, StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread,
 	StageSponsorBlock, StageChapters, StageFrames, StageNote, StagePublish,
 }
 
@@ -97,6 +99,8 @@ func StageExecutors(stage string) []string {
 		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
 	case StageTranslate:
 		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff, ExecutorOpenCC}
+	case StageProofread:
+		return []string{ExecutorAPI, ExecutorOff}
 	case StageChapters, StageNote, StageSummary:
 		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
 	case StageFrames:
@@ -114,6 +118,7 @@ const (
 	segmentImplVersion    = 1
 	correctImplVersion    = 1
 	translateImplVersion  = 1
+	proofreadImplVersion  = 1
 	publishImplVersion    = 1
 	// M3 的步驟（ADR-0020）。
 	sponsorblockImplVersion = 1
@@ -139,6 +144,8 @@ func defaultImplVersion(stage string) int {
 		return correctImplVersion
 	case StageTranslate:
 		return translateImplVersion
+	case StageProofread:
+		return proofreadImplVersion
 	case StagePublish:
 		return publishImplVersion
 	case StageSponsorBlock:
@@ -192,7 +199,7 @@ func (p *Pipeline) SetImplVersion(stage string, v int) error {
 // M4 的 summary 走 api 或 agent 時是 llm（ADR-0021 第 6 點）。
 func resourceClass(stage, executor string, transcriptASR bool) string {
 	switch {
-	case stage == StageChapters || stage == StageNote || stage == StageSummary:
+	case stage == StageChapters || stage == StageNote || stage == StageSummary || stage == StageProofread:
 		if executor == ExecutorAPI || executor == ExecutorAgent {
 			return queue.ResourceLLM
 		}
@@ -223,6 +230,9 @@ func isASR(sourceID string) bool {
 // 這是建立任務時的推定（PIPE 規格待決問題）：實際走哪個來源要等 transcript 執行時才知道。
 // tracks 與 originalLang 是剛取得的平台字幕軌與原文語言；從 transcript 重跑時不知道字幕軌，呼叫端不使用這個判斷。
 func transcriptNeedsASR(platform string, lang Language, tracks []transcript.Track, originalLang string) bool {
+	if platform == source.PlatformSubtitle {
+		return false
+	}
 	// 不支援這個平台的來源（例如本機影音的 Supadata）不會被執行，不算「第一個來源」。
 	first := slices.IndexFunc(lang.Fallback, func(id string) bool { return id != supadata.ID || supadataSupports(platform) })
 	if first < 0 || !isASR(lang.Fallback[first]) {

@@ -113,7 +113,7 @@ func TestBatchValidation(t *testing.T) {
 		{"不支援的動作", `{"action":"pause","ids":["x"]}`, "action", "不支援的批次動作 pause。"},
 		{"沒有動作", `{"ids":["x"]}`, "action", "不支援的批次動作 。"},
 		{"動作太長", `{"action":"` + long + `","ids":["x"]}`, "action", "不支援的批次動作 " + strings.Repeat("x", 64) + "…。"},
-		{"from 不是步驟", `{"action":"rerun","ids":["x"],"from":"proofread"}`, "from", "from 必須是 pipeline 的步驟。"},
+		{"from 不是步驟", `{"action":"rerun","ids":["x"],"from":"nonexistent"}`, "from", "from 必須是 pipeline 的步驟。"},
 		{"沒有 from", `{"action":"rerun","ids":["x"]}`, "from", "from 必須是 pipeline 的步驟。"},
 		{"change_profile 沒有 from", `{"action":"change_profile","ids":["x"],"profile":"default"}`, "from", "from 必須是 pipeline 的步驟。"},
 		{"處理方案不存在", `{"action":"change_profile","ids":["x"],"profile":"nope","from":"correct"}`, "profile", "找不到處理方案 nope。"},

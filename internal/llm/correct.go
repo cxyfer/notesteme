@@ -151,17 +151,87 @@ func oneToOne(in ChunkInput, out json.RawMessage) ([]Cue, *ValidationError) {
 	if err != nil {
 		return nil, &ValidationError{Reason: ReasonSchema, Message: "output does not match the schema: " + err.Error()}
 	}
-	if len(cues) != len(in.Cues) {
-		return nil, &ValidationError{Reason: ReasonCueCount, Message: fmt.Sprintf(
-			"output has %d cues but the input has %d; return exactly one cue for every input cue, with the same i", len(cues), len(in.Cues))}
+	expected := make([]int, len(in.Cues))
+	for i, c := range in.Cues {
+		expected[i] = c.I
 	}
-	for k, c := range cues {
-		if c.I != in.Cues[k].I {
-			return nil, &ValidationError{Reason: ReasonCueIndex, Message: fmt.Sprintf(
-				"cue %d of the output has i=%d but the input cue at that position has i=%d; keep every i and the order unchanged", k+1, c.I, in.Cues[k].I)}
-		}
+	if verr := checkCueAlignment(expected, cues); verr != nil {
+		return nil, verr
 	}
 	return cues, nil
+}
+
+// checkCueAlignment 檢查輸出 cue 的數量、順序與句號是否與輸入一對一對齊，並產出明確的缺漏／多餘／重複診斷給模型自我修正。
+func checkCueAlignment(expected []int, cues []Cue) *ValidationError {
+	if len(cues) != len(expected) {
+		msg := fmt.Sprintf("output has %d cues but the input has %d; return exactly one cue for every input cue, with the same i", len(cues), len(expected))
+		if diag := formatCueIDDiagnostics(expected, cues); diag != "" {
+			msg += " (" + diag + ")"
+		}
+		return &ValidationError{Reason: ReasonCueCount, Message: msg}
+	}
+	for k, c := range cues {
+		if c.I != expected[k] {
+			msg := fmt.Sprintf("cue %d of the output has i=%d but the input cue at that position has i=%d; keep every i and the order unchanged", k+1, c.I, expected[k])
+			if diag := formatCueIDDiagnostics(expected, cues); diag != "" {
+				msg += " (" + diag + ")"
+			}
+			return &ValidationError{Reason: ReasonCueIndex, Message: msg}
+		}
+	}
+	return nil
+}
+
+func formatCueIDDiagnostics(expected []int, got []Cue) string {
+	expSet := make(map[int]bool, len(expected))
+	for _, id := range expected {
+		expSet[id] = true
+	}
+	gotCount := make(map[int]int, len(got))
+	for _, c := range got {
+		gotCount[c.I]++
+	}
+	var missing, unexpected, duplicate []int
+	for _, id := range expected {
+		if gotCount[id] == 0 {
+			missing = append(missing, id)
+		}
+	}
+	seenUnexpected := map[int]bool{}
+	seenDup := map[int]bool{}
+	for _, c := range got {
+		if !expSet[c.I] && !seenUnexpected[c.I] {
+			seenUnexpected[c.I] = true
+			unexpected = append(unexpected, c.I)
+		}
+		if gotCount[c.I] > 1 && !seenDup[c.I] {
+			seenDup[c.I] = true
+			duplicate = append(duplicate, c.I)
+		}
+	}
+	var parts []string
+	if len(missing) > 0 {
+		parts = append(parts, "missing cue IDs: "+formatIntPreview(missing, maxQuotedKeys))
+	}
+	if len(unexpected) > 0 {
+		parts = append(parts, "unexpected cue IDs: "+formatIntPreview(unexpected, maxQuotedKeys))
+	}
+	if len(duplicate) > 0 {
+		parts = append(parts, "duplicate cue IDs: "+formatIntPreview(duplicate, maxQuotedKeys))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func formatIntPreview(nums []int, limit int) string {
+	n := min(len(nums), limit)
+	parts := make([]string, 0, n+1)
+	for _, v := range nums[:n] {
+		parts = append(parts, fmt.Sprint(v))
+	}
+	if len(nums) > n {
+		parts = append(parts, fmt.Sprintf("and %d more", len(nums)-n))
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
 }
 
 // MergeCues 依 chunk 的順序合併各 chunk 的一對一輸出：每個 chunk 開頭的重疊句以前一個 chunk 為準（LLM-R1）。

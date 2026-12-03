@@ -36,6 +36,9 @@ type ChunkInput struct {
 	Chunks  int
 	Context []Cue
 	Cues    []Cue
+	// ProofreadContext 與 ProofreadCues 僅用於 proofread 步驟（帶原文與初譯雙語對照）。
+	ProofreadContext []ProofreadContextCue
+	ProofreadCues    []ProofreadCue
 }
 
 // Spec 是一個 LLM 步驟自己的部分：輸出的 JSON schema、輸出規則與驗證（LLM 規格的「各步驟只定義自己的輸出格式與驗證規則」）。
@@ -58,6 +61,8 @@ type Spec struct {
 	// GeminiSchema 是送給 Gemini 的 responseSchema（OpenAPI 的子集：沒有 additionalProperties，型別用大寫，GEM-R4）；
 	// 只有可以由 type 為 gemini 的 provider 執行的步驟才有，驗證仍用 Schema。
 	GeminiSchema map[string]any
+	// OutputScale 調整 OutputBudgetFor 的輸入放大倍率（0 或 <=0 時視為預設 2 倍；含反思欄位時可設 3 或 4）。
+	OutputScale int
 }
 
 // Ready 檢查 Spec 可以使用：有步驟名稱，schema 符合 OpenAI strict 模式（ValidateStrictSchema）。
@@ -79,6 +84,13 @@ func (s *Spec) ToolName() string { return ToolPrefix + s.Stage }
 // 再交給步驟的 Check。通過時回傳 compact 的輸出。agent 提交結果時也走這個函式（AGT）。
 func (s *Spec) Validate(in ChunkInput, out []byte) (json.RawMessage, *ValidationError) {
 	v, err := decodeJSON(out)
+	if err != nil {
+		if repaired, ok := repairJSONObject(out); ok {
+			if v2, err2 := decodeJSON(repaired); err2 == nil {
+				v, err, out = v2, nil, repaired
+			}
+		}
+	}
 	if err != nil {
 		return nil, &ValidationError{Reason: ReasonInvalidJSON, Message: "output was not valid JSON: " + err.Error()}
 	}

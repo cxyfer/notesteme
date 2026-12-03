@@ -16,6 +16,7 @@ export const VARIANTS = [
   "segmented",
   "corrected",
   "translated",
+  "proofread",
   "edited",
 ] as const;
 

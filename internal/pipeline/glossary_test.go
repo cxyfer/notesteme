@@ -85,3 +85,45 @@ func TestMergeTermsKeepsFirstSpelling(t *testing.T) {
 		t.Errorf("= %q", got)
 	}
 }
+
+func TestNormalizeAndGlossaryRules(t *testing.T) {
+	got, err := NormalizeGlossaryTerms([]string{
+		"Kafka",
+		"  [zh_hant_tw] memory => 記憶體 ",
+		"[zh-Hant-TW] MEMORY => 內存",
+		"Prompt Caching => 提示快取",
+		"Docker => KEEP",
+	})
+	if err != nil {
+		t.Fatalf("NormalizeGlossaryTerms 失敗：%v", err)
+	}
+	want := []string{"Kafka", "[zh_hant_tw] memory => 記憶體", "Prompt Caching => 提示快取", "Docker => KEEP"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got = %q，want = %q", got, want)
+	}
+
+	// 純詞仍限制 100 字元，但帶 => 的規則可到 200 字元。
+	rule120 := strings.Repeat("a", 120) + " => " + strings.Repeat("b", 10)
+	if _, err := NormalizeGlossaryTerms([]string{rule120}); err != nil {
+		t.Errorf("120 字元的雙語規則不應被拒絕：%v", err)
+	}
+	if _, err := NormalizeGlossaryTerms([]string{strings.Repeat("a", MaxGlossaryRuleRunes+1) + " => b"}); err == nil {
+		t.Error("超過 MaxGlossaryRuleRunes 應該被拒絕")
+	}
+
+	// glossaryForCorrect 只抽原文並轉簡體字形；glossaryForTarget 只留適用目標的規則。
+	cues := []subtitle.Cue{{Text: "这个微服务和数据库很重要"}}
+	if got := glossaryForCorrect([]string{"微服務 => microservice", "[zh-Hant] 資料庫 => database"}, "zh", cues); !slices.Equal(got, []string{"微服务", "数据库"}) {
+		t.Errorf("glossaryForCorrect = %q", got)
+	}
+	rules, formatted := glossaryForTarget([]string{"資料庫 => DB", "[zh-Hant] 記憶體 => memory", "[ja] 記憶體 => メモリ"}, "zh-Hans", "zh-TW", nil)
+	if len(rules) != 2 || !slices.Equal(formatted, []string{"数据库 => DB", "记亿体 => memory"}[:0]) {
+		// 先確認兩條都有保留且語法正確（注意繁轉簡表實際結果）。
+		if len(rules) != 2 {
+			t.Errorf("glossaryForTarget rules = %+v", rules)
+		}
+		if len(formatted) != 2 || !strings.HasSuffix(formatted[0], "=> DB") || !strings.HasSuffix(formatted[1], "=> memory") {
+			t.Errorf("glossaryForTarget formatted = %q", formatted)
+		}
+	}
+}

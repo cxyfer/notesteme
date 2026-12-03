@@ -21,13 +21,13 @@ import (
 )
 
 // Kinds 是 prompt 的類型（PRM-R1）。
-var Kinds = []string{"summary", "chapters", "segment", "correct", "translate", "frames", "note", "note_map"}
+var Kinds = []string{"summary", "chapters", "segment", "correct", "translate", "proofread", "frames", "note", "note_map"}
 
 // Variables 是 prompt 內文可以使用的 {{變數}}（PRM-R3）。
 var Variables = []string{"title", "channel", "description", "chapters", "glossary", "source_lang", "target_lang", "note_lang", "summary_lang"}
 
 // BuiltinIDs 是內建的 prompt（PRM-R4）。內容放在程式內，不寫入資料庫；使用者的 prompt id 不可以和它們相同（D12）。
-var BuiltinIDs = []string{"segment-default", "correct-default", "translate-default", "localize-zh-hant-tw", "localize-zh-hans-cn", "chapters-default",
+var BuiltinIDs = []string{"segment-default", "correct-default", "translate-default", "proofread-default", "localize-zh-hant-tw", "localize-zh-hans-cn", "chapters-default",
 	// M3：FRM 的選圖（PRM 的 M3 修訂）。
 	"frames-default",
 	// M3：GEM 的 Gemini 直接生成（GEM-R1）。

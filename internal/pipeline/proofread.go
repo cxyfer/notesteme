@@ -1,0 +1,685 @@
+package pipeline
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/cxyfer/notesteme/internal/llm"
+	"github.com/cxyfer/notesteme/internal/queue"
+	"github.com/cxyfer/notesteme/internal/store"
+	"github.com/cxyfer/notesteme/internal/subtitle"
+)
+
+// prfTarget 是 proofread 要校對的一個目標語言（對應一份現行 VariantTranslated 產出）。
+type prfTarget struct {
+	Lang      string `json:"lang"`
+	DraftID   string `json:"draft_id"`
+	DraftSHA  string `json:"draft_sha"`
+	DraftExec string `json:"draft_executor,omitempty"`
+	Key       string `json:"key,omitempty"`
+	Reuse     string `json:"reuse,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
+	Chunks    int    `json:"chunks,omitempty"`
+}
+
+// prfChunkPlan 是 proofread 的 llm_chunks.plan_json；與 trnChunkPlan 相容以共用 chunkspans 解析。
+type prfChunkPlan struct {
+	llm.Chunk
+	Chunks  int         `json:"chunks"`
+	Input   string      `json:"input"`
+	Target  int         `json:"target"`
+	Targets []prfTarget `json:"targets"`
+}
+
+type prfBase struct {
+	cfg           StageConfig
+	settings      LLMSettings
+	prompt        ResolvedPrompt
+	sourceArt     store.Artifact
+	sourceTr      subtitle.Transcript
+	sourceLang    string
+	draftArts     []store.Artifact
+	meta          llm.Metadata
+	chapters      []time.Duration
+	glossary      []string
+	reflect       bool
+	includeNonLLM bool
+	minSimilarity float64
+	ratio         [2]float64
+	extras        map[string]any
+}
+
+type prfJob struct {
+	target    prfTarget
+	draftTr   subtitle.Transcript
+	opts      llm.ProofreadOptions
+	spec      *llm.Spec
+	cues      []llm.ProofreadCue
+	context   []llm.ProofreadContextCue
+	chunks    []llm.Chunk
+	fixed     llm.Fixed
+	fixedSHA  string
+	paramsSHA string
+}
+
+// runProofreadLLM 是 proofread 走 api executor 的任務，依 payload 的 phase 分派。
+func (p *Pipeline) runProofreadLLM(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, pl llmPayload) (result, error) {
+	switch {
+	case t.ChunkIndex != nil:
+		return p.prfChunk(ctx, t, run, it, eff)
+	case pl.Phase == llmPhaseAssemble:
+		rows, err := p.st.Read().LLMChunks(ctx, run.ID)
+		if err != nil {
+			return result{}, err
+		}
+		if len(rows) == 0 {
+			return result{}, errPermanent("找不到這個步驟的 chunk 記錄")
+		}
+		var first prfChunkPlan
+		if err := json.Unmarshal(rows[0].Plan, &first); err != nil {
+			return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
+		}
+		b, err := p.prfPrepare(ctx, it, eff, first.Input)
+		if err != nil {
+			return result{}, err
+		}
+		return p.prfAssemble(ctx, it, b, first.Targets, rows)
+	default:
+		return p.prfPlan(ctx, t, run, it, eff, pl.Chunks)
+	}
+}
+
+func (p *Pipeline) prfPrepare(ctx context.Context, it store.Item, eff Effective, inputID string) (*prfBase, error) {
+	b := &prfBase{}
+	var err error
+	if b.cfg, err = eff.Stage(StageProofread); err != nil {
+		return nil, err
+	}
+	if b.settings, err = eff.LLM(); err != nil {
+		return nil, err
+	}
+	if b.extras, err = stageExtras(eff, StageProofread); err != nil {
+		return nil, err
+	}
+	if b.prompt, err = p.stagePrompt(ctx, b.cfg); err != nil {
+		return nil, err
+	}
+	b.reflect = extraBool(b.extras, "reflect", true)
+	b.includeNonLLM = extraBool(b.extras, "include_non_llm", false)
+	b.minSimilarity = extraFloat(b.extras, "min_similarity", llm.DefaultProofreadSimilarity)
+	b.ratio = lengthRatio(b.extras)
+
+	r := p.st.Read()
+	if inputID != "" {
+		b.sourceArt, err = r.Artifact(ctx, inputID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, errPermanent("輸入的字幕產出已不存在")
+		}
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		art, found, err := translateSource(ctx, r, it.ID, "")
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, errPermanent(errNoSource.Error())
+		}
+		b.sourceArt = art
+	}
+	if b.sourceTr, err = p.readTranscriptArtifact(ctx, b.sourceArt); err != nil {
+		if errors.Is(err, ErrCorruptArtifact) {
+			return nil, errPermanent(err.Error())
+		}
+		return nil, err
+	}
+	b.sourceLang = b.sourceArt.Lang
+	if b.sourceLang == "" {
+		b.sourceLang = it.OriginalLang
+	}
+	b.draftArts, err = r.CurrentArtifacts(ctx, it.ID, "transcript")
+	if err != nil {
+		return nil, err
+	}
+	b.meta, b.chapters = llmMetadata(it)
+	if sumCtx, serr := p.loadUpstreamSummary(ctx, r, it.ID); serr != nil {
+		return nil, serr
+	} else {
+		b.meta.Summary = sumCtx
+	}
+	terms, err := p.glossaryTerms(ctx, it, eff)
+	if err != nil {
+		return nil, err
+	}
+	b.glossary = glossaryForSource(terms, b.sourceLang, b.sourceTr.Cues)
+	return b, nil
+}
+
+func draftExecutorOf(a store.Artifact) string {
+	var prov struct {
+		Executor string `json:"executor"`
+	}
+	if json.Unmarshal(a.Provenance, &prov) == nil {
+		return prov.Executor
+	}
+	return ""
+}
+
+func (p *Pipeline) prfTargets(ctx context.Context, b *prfBase) []prfTarget {
+	// 同一語言有多筆歷史切換時取最後一筆現行 VariantTranslated。
+	byLang := map[string]store.Artifact{}
+	var order []string
+	for _, a := range b.draftArts {
+		if a.Kind != "transcript" || a.Variant != string(subtitle.VariantTranslated) {
+			continue
+		}
+		if _, seen := byLang[a.Lang]; !seen {
+			order = append(order, a.Lang)
+		}
+		byLang[a.Lang] = a
+	}
+	var targets []prfTarget
+	for _, lang := range order {
+		a := byLang[lang]
+		exec := draftExecutorOf(a)
+		if !b.includeNonLLM && (exec == ExecutorOpenCC || exec == executorPlatform) {
+			continue
+		}
+		targets = append(targets, prfTarget{
+			Lang: a.Lang, DraftID: a.ID, DraftSHA: a.SHA256, DraftExec: exec,
+		})
+	}
+	return targets
+}
+
+func (p *Pipeline) prfJobFor(ctx context.Context, b *prfBase, tg prfTarget) (*prfJob, error) {
+	var draftArt store.Artifact
+	found := false
+	for _, a := range b.draftArts {
+		if a.ID == tg.DraftID {
+			draftArt, found = a, true
+			break
+		}
+	}
+	if !found {
+		var err error
+		draftArt, err = p.st.Read().Artifact(ctx, tg.DraftID)
+		if err != nil {
+			return nil, errPermanent("初譯字幕產出已不存在")
+		}
+	}
+	draftTr, err := p.readTranscriptArtifact(ctx, draftArt)
+	if err != nil {
+		if errors.Is(err, ErrCorruptArtifact) {
+			return nil, errPermanent(err.Error())
+		}
+		return nil, err
+	}
+	if len(draftTr.Cues) != len(b.sourceTr.Cues) {
+		return nil, errPermanent(fmt.Sprintf("%s 的初譯句數（%d）與原文（%d）不符，無法雙語校對", tg.Lang, len(draftTr.Cues), len(b.sourceTr.Cues)))
+	}
+
+	rules := llm.FilterGlossaryForTarget(b.glossary, tg.Lang)
+	formatted := llm.FormatGlossaryRules(rules)
+	opts := llm.ProofreadOptions{
+		Source: b.sourceLang, Target: tg.Lang, Reflect: b.reflect, MinRatio: b.ratio[0], MaxRatio: b.ratio[1],
+		MinSimilarity: b.minSimilarity, Glossary: formatted, GlossaryRules: rules,
+	}
+	spec := llm.ProofreadSpec(opts)
+
+	cues := make([]llm.ProofreadCue, len(b.sourceTr.Cues))
+	ctxCues := make([]llm.ProofreadContextCue, len(b.sourceTr.Cues))
+	planCues := make([]llm.PlanCue, len(b.sourceTr.Cues))
+	for k, sc := range b.sourceTr.Cues {
+		dc := draftTr.Cues[k]
+		cues[k] = llm.ProofreadCue{I: k + 1, Source: sc.Text, Draft: dc.Text}
+		ctxCues[k] = llm.ProofreadContextCue{I: k + 1, Source: sc.Text, Text: dc.Text}
+		planCues[k] = llm.PlanCue{Start: time.Duration(sc.StartMS) * time.Millisecond, Text: sc.Text + " " + dc.Text}
+	}
+	chunks := llm.PlanChunks(planCues, b.chapters, b.settings.Chunk)
+
+	meta := b.meta
+	meta.Glossary = formatted
+	fixed, err := llm.BuildFixed(spec, b.prompt.Body, llm.TemplateVars{SourceLang: b.sourceLang, TargetLang: tg.Lang}, meta)
+	if err != nil {
+		return nil, errPermanent("prompt 無法渲染：" + err.Error())
+	}
+	fixedJSON, _ := json.Marshal(fixed)
+	fixedSHA := sha256Hex(fixedJSON)
+	params := map[string]any{
+		"chunk": b.settings.Chunk, "glossary": formatted, "stage": b.extras, "target": tg.Lang,
+		"reflect": b.reflect, "include_non_llm": b.includeNonLLM, "min_similarity": b.minSimilarity,
+		"ratio": b.ratio, "draft_sha": tg.DraftSHA,
+	}
+	return &prfJob{
+		target: tg, draftTr: draftTr, opts: opts, spec: spec, cues: cues, context: ctxCues,
+		chunks: chunks, fixed: fixed, fixedSHA: fixedSHA, paramsSHA: paramsSHA(params),
+	}, nil
+}
+
+func (j *prfJob) key(p *Pipeline, it store.Item, b *prfBase) string {
+	return cacheKey{
+		Item: it.ID, Stage: StageProofread, Impl: p.implVersion(StageProofread),
+		Upstream: b.sourceArt.SHA256 + "+" + j.target.DraftSHA + "+" + j.fixedSHA,
+		Provider: b.cfg.Provider, Model: b.cfg.Model, Prompt: b.prompt.SHA256, Params: j.paramsSHA,
+	}.String() + "/" + j.target.Lang
+}
+
+func (j *prfJob) chunkInput(c llm.Chunk) llm.ChunkInput {
+	in := llm.ChunkInput{
+		Chunk: c, Chunks: len(j.chunks), ProofreadCues: j.cues[c.From-1 : c.To],
+		ProofreadContext: []llm.ProofreadContextCue{},
+	}
+	if c.HasContext() {
+		in.ProofreadContext = j.context[c.ContextFrom-1 : c.ContextTo]
+	}
+	return in
+}
+
+func (j *prfJob) chunkKey(impl int, b *prfBase, c llm.Chunk) (string, error) {
+	in := j.chunkInput(c)
+	data, err := llm.DataBlockProofread(c.Index, len(j.chunks), in.ProofreadContext, in.ProofreadCues)
+	if err != nil {
+		return "", err
+	}
+	return paramsSHA(map[string]any{
+		"stage": StageProofread, "impl_version": impl, "provider": b.cfg.Provider, "model": b.cfg.Model,
+		"fixed": j.fixedSHA, "params": j.paramsSHA, "data": data, "target": j.target.Lang,
+	}), nil
+}
+
+func (p *Pipeline) prfPlan(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, force []int) (result, error) {
+	b, err := p.prfPrepare(ctx, it, eff, "")
+	if err != nil {
+		return result{}, err
+	}
+	targets := p.prfTargets(ctx, b)
+	if len(targets) == 0 {
+		return result{
+			task: taskDone, advance: true,
+			stage:     &store.StageResult{Executor: ExecutorAPI, ImplVersion: p.implVersion(StageProofread)},
+			state:     skippedState(SkipNotApplicable),
+			supersede: proofreadSupersede(removedProofreadLangs(b.draftArts, nil)),
+		}, nil
+	}
+
+	impl := p.implVersion(StageProofread)
+	offset := 0
+	for i := range targets {
+		tg := &targets[i]
+		job, err := p.prfJobFor(ctx, b, *tg)
+		if err != nil {
+			return result{}, err
+		}
+		tg.Key = job.key(p, it, b)
+		tg.Offset, tg.Chunks = offset, len(job.chunks)
+		offset += len(job.chunks)
+		if len(force) == 0 {
+			tg.Reuse = p.currentProofread(b.draftArts, tg.Lang, tg.Key)
+		}
+	}
+
+	existing, err := runChunks(ctx, p.st.Read(), run.ID)
+	if err != nil {
+		return result{}, err
+	}
+	var rows []store.LLMChunk
+	var pending []int
+	for i, tg := range targets {
+		if tg.Reuse != "" {
+			continue
+		}
+		job, err := p.prfJobFor(ctx, b, tg)
+		if err != nil {
+			return result{}, err
+		}
+		for _, c := range job.chunks {
+			g := tg.Offset + c.Index
+			if ex, ok := existing[g]; ok {
+				if ex.Status == store.ChunkPending {
+					pending = append(pending, g)
+				}
+				rows = append(rows, ex)
+				continue
+			}
+			key, err := job.chunkKey(impl, b, c)
+			if err != nil {
+				return result{}, err
+			}
+			plan, err := json.Marshal(prfChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.sourceArt.ID, Target: i, Targets: targets})
+			if err != nil {
+				return result{}, err
+			}
+			row := store.LLMChunk{StageRunID: run.ID, Chunk: g, ItemID: it.ID, Stage: run.Stage, CacheKey: key, Status: store.ChunkPending, Plan: plan}
+			if !slices.Contains(force, g) {
+				if hit, err := p.st.Read().DoneLLMChunkByCacheKey(ctx, it.ID, run.Stage, key); err == nil {
+					row.Status, row.Output, row.Reused = store.ChunkDone, hit.Output, true
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return result{}, err
+				}
+			}
+			if row.Status == store.ChunkPending {
+				pending = append(pending, g)
+			}
+			rows = append(rows, row)
+		}
+	}
+	insertRows := func(ctx context.Context, tx *store.Repo) error {
+		for _, row := range rows {
+			if _, ok := existing[row.Chunk]; ok {
+				continue
+			}
+			if err := tx.InsertLLMChunk(ctx, row); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if len(pending) == 0 {
+		res, err := p.prfAssemble(ctx, it, b, targets, rows)
+		if err != nil {
+			return result{}, err
+		}
+		if len(rows) > 0 {
+			res.inTx = func(ctx context.Context, tx *store.Repo) (bool, error) { return false, insertRows(ctx, tx) }
+		}
+		return res, nil
+	}
+	return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
+		if err := insertRows(ctx, tx); err != nil {
+			return false, err
+		}
+		payload, err := json.Marshal(llmPayload{ItemID: it.ID, Phase: llmPhaseChunk})
+		if err != nil {
+			return false, err
+		}
+		for _, k := range pending {
+			idx := k
+			if _, err := tx.InsertTask(ctx, store.NewTask{
+				StageRunID: run.ID, Kind: run.Stage, Executor: queue.ExecutorBuiltin, ResourceClass: queue.ResourceLLM,
+				Priority: t.Priority, Payload: payload, ChunkIndex: &idx, MaxAttempts: queue.DefaultMaxAttempts,
+			}); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	}}, nil
+}
+
+func (p *Pipeline) currentProofread(arts []store.Artifact, lang, key string) string {
+	for _, a := range arts {
+		if a.Kind != "transcript" || a.Variant != string(subtitle.VariantProofread) || a.Lang != lang {
+			continue
+		}
+		var prov struct {
+			CacheKey string `json:"cache_key"`
+		}
+		if json.Unmarshal(a.Provenance, &prov) == nil && prov.CacheKey == key {
+			if _, err := readTranscript(p.dataDir, a.Path, a.SHA256); err == nil {
+				return a.ID
+			}
+		}
+	}
+	return ""
+}
+
+func (p *Pipeline) prfChunk(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective) (result, error) {
+	if p.llm == nil {
+		return result{}, errPermanent("沒有設定 LLM provider")
+	}
+	r := p.st.Read()
+	row, err := r.LLMChunk(ctx, run.ID, *t.ChunkIndex)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return result{}, errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", *t.ChunkIndex))
+		}
+		return result{}, err
+	}
+	if row.Status != store.ChunkPending {
+		return result{task: taskDone, keepState: true}, nil
+	}
+	var plan prfChunkPlan
+	if err := json.Unmarshal(row.Plan, &plan); err != nil {
+		return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
+	}
+	if plan.Target < 0 || plan.Target >= len(plan.Targets) {
+		return result{}, errPermanent(fmt.Sprintf("chunk %d 的目標不正確", row.Chunk))
+	}
+	b, err := p.prfPrepare(ctx, it, eff, plan.Input)
+	if err != nil {
+		return result{}, err
+	}
+	job, err := p.prfJobFor(ctx, b, plan.Targets[plan.Target])
+	if err != nil {
+		return result{}, err
+	}
+	if plan.To > len(job.cues) || plan.From < 1 || plan.From > plan.To || plan.Chunks != len(job.chunks) {
+		return result{}, errPermanent(fmt.Sprintf("chunk %d 的範圍與輸入字幕不符", row.Chunk))
+	}
+	client, err := p.llm.Client(ctx, b.cfg.Provider)
+	if err != nil {
+		return result{}, err
+	}
+	m := p.newMeter(t, run, it, b.cfg.Provider, b.cfg.Model)
+	in := job.chunkInput(plan.Chunk)
+	res, err := llm.RunChunk(ctx, llm.RunOptions{
+		Client:        client,
+		Spec:          job.spec,
+		Model:         b.cfg.Model,
+		Fixed:         job.fixed,
+		Input:         in,
+		MaxRetries:    b.settings.MaxValidationRetries,
+		Timeout:       p.chunkTimeout(t),
+		BeforeRequest: m.then(p.trnLimiter(b.cfg.Provider, false)),
+		AfterRequest:  m.afterFunc(),
+	})
+	if err != nil {
+		return result{}, err
+	}
+	paidReturned(run.Stage)
+	out := collectProofreadChunk(job.opts, in.ProofreadCues, res)
+	cr, err := trnChunkResult(out, res.Usage)
+	if err != nil {
+		return result{}, err
+	}
+	if cr.Status == store.ChunkFallback {
+		p.log.WarnContext(ctx, "校對驗證重試用盡，退回初譯", "item", it.ID, "chunk", row.Chunk, "reason", cr.Reason)
+	}
+	return result{task: taskDone, keepState: true, afterCommit: paidLanded(run.Stage), inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
+		return finishChunkTx(ctx, tx, it.ID, run, t.Priority, row.Chunk, cr)
+	}}, nil
+}
+
+// collectProofreadChunk 收集校對輸出；重試用盡時只退回未通過的句子至該句初譯 Draft。
+func collectProofreadChunk(opts llm.ProofreadOptions, sent []llm.ProofreadCue, res llm.ChunkResult) trnChunkOutput {
+	raw := res.Output
+	if raw == nil && res.Fallback != nil {
+		raw = res.Fallback.Output
+	}
+	var got []llm.Cue
+	if raw != nil {
+		got, _ = llm.DecodeCues(raw)
+	}
+	out := trnChunkOutput{Cues: make([]trnCueOut, len(sent))}
+	for k, sc := range sent {
+		if len(got) != len(sent) || got[k].I != sc.I {
+			reason := llm.ReasonSchema
+			if res.Fallback != nil {
+				reason = res.Fallback.Reason
+			}
+			out.Cues[k] = trnCueOut{I: sc.I, Text: sc.Draft, Reason: reason}
+			continue
+		}
+		if res.Output == nil {
+			if reason, _ := opts.CheckUnit(sc.Source, sc.Draft, got[k].Text); reason != "" {
+				out.Cues[k] = trnCueOut{I: sc.I, Text: sc.Draft, Reason: reason}
+				continue
+			}
+		}
+		out.Cues[k] = trnCueOut{I: sc.I, Text: got[k].Text}
+	}
+	return out
+}
+
+func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, targets []prfTarget, rows []store.LLMChunk) (result, error) {
+	impl := p.implVersion(StageProofread)
+	stage := &store.StageResult{Executor: ExecutorAPI, ImplVersion: impl}
+	var outs []*store.NewArtifact
+	discard := func() {
+		for _, a := range outs {
+			p.discardArtifactFile(ctx, a)
+		}
+	}
+	keys := make([]string, 0, len(targets))
+	clean := true
+	firstReuse := ""
+	for _, tg := range targets {
+		keys = append(keys, tg.Key)
+		if tg.Reuse != "" {
+			if firstReuse == "" {
+				firstReuse = tg.Reuse
+			}
+			continue
+		}
+		art, fellBack, err := p.prfAssembleTarget(ctx, it, b, tg, rows)
+		if err != nil {
+			discard()
+			return result{}, err
+		}
+		if fellBack {
+			clean = false
+		}
+		outs = append(outs, art)
+	}
+	if clean {
+		stage.CacheKey = paramsSHA(keys)
+	}
+	res := result{
+		task:      taskDone,
+		advance:   true,
+		stage:     stage,
+		state:     store.StageState{Status: store.StatusDone},
+		supersede: proofreadSupersede(removedProofreadLangs(b.draftArts, targets)),
+	}
+	if len(outs) == 0 {
+		stage.ArtifactID = firstReuse
+		return res, nil
+	}
+	res.artifacts = outs
+	return res, nil
+}
+
+func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfBase, tg prfTarget, rows []store.LLMChunk) (*store.NewArtifact, bool, error) {
+	job, err := p.prfJobFor(ctx, b, tg)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(job.chunks) != tg.Chunks {
+		return nil, false, errPermanent(fmt.Sprintf("%s 的校對切分結果有 %d 個 chunk，記錄有 %d 個", tg.Lang, len(job.chunks), tg.Chunks))
+	}
+	texts := make([]*trnCueOut, len(job.draftTr.Cues))
+	chunkOf := make([]int, len(job.draftTr.Cues))
+	records := make([]chunkRecord, 0, tg.Chunks)
+	for _, c := range job.chunks {
+		g := tg.Offset + c.Index
+		i := slices.IndexFunc(rows, func(r store.LLMChunk) bool { return r.Chunk == g })
+		if i < 0 {
+			return nil, false, errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", g))
+		}
+		row := rows[i]
+		if row.Status != store.ChunkDone && row.Status != store.ChunkFallback {
+			return nil, false, errPermanent(fmt.Sprintf("chunk %d 還沒有結果", g))
+		}
+		var out trnChunkOutput
+		if err := json.Unmarshal(row.Output, &out); err != nil {
+			return nil, false, errPermanent(fmt.Sprintf("chunk %d 的輸出不正確：%v", g, err))
+		}
+		for _, cue := range out.Cues {
+			k := cue.I - 1
+			if k < 0 || k >= len(texts) {
+				return nil, false, errPermanent(fmt.Sprintf("chunk %d 的輸出有不存在的第 %d 句", g, cue.I))
+			}
+			if texts[k] == nil {
+				cp := cue
+				texts[k], chunkOf[k] = &cp, c.Index
+			}
+		}
+		rec := chunkRecord{Chunk: c.Index, Cues: [2]int{c.From, c.To}, Reused: row.Reused}
+		if c.HasContext() {
+			rec.Context = &[2]int{c.ContextFrom, c.ContextTo}
+		}
+		if !row.Reused && len(row.Usage) > 0 {
+			_ = json.Unmarshal(row.Usage, &rec.Usage)
+		}
+		records = append(records, rec)
+	}
+	limit := llm.ReadingSpeedLimit(tg.Lang)
+	cues := make([]subtitle.Cue, len(job.draftTr.Cues))
+	fallbacks, warnings := []trnRecord{}, []trnRecord{}
+	for k, c := range job.draftTr.Cues {
+		if texts[k] == nil {
+			return nil, false, errPermanent(fmt.Sprintf("%s 的校對結果缺少第 %d 句", tg.Lang, k+1))
+		}
+		out := texts[k]
+		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: out.Text, Timing: c.Timing, Speaker: c.Speaker}
+		if out.Reason != "" {
+			fallbacks = append(fallbacks, trnRecord{Cue: k + 1, Reason: out.Reason, Chunk: chunkOf[k]})
+			continue
+		}
+		if dur := c.EndMS - c.StartMS; dur > 0 {
+			cps := float64(llm.ReadingChars(out.Text)) * 1000 / float64(dur)
+			if cps > limit {
+				v := float64(int(cps*10+0.5)) / 10
+				warnings = append(warnings, trnRecord{Cue: k + 1, Reason: llm.ReasonReadingSpeed, CPS: &v})
+			}
+		}
+	}
+	fields := map[string]any{
+		"stage": StageProofread, "impl_version": p.implVersion(StageProofread),
+		"executor": ExecutorAPI, "provider": b.cfg.Provider, "model": b.cfg.Model,
+		"prompt":        map[string]any{"id": b.prompt.ID, "version": b.prompt.Version, "sha256": b.prompt.SHA256},
+		"params_sha256": job.paramsSHA, "reflect": b.reflect, "source_lang": b.sourceLang, "target": tg.Lang,
+		"chunks": records, "fallbacks": fallbacks, "warnings": warnings,
+		"derived_from": []map[string]string{
+			{"artifact": b.sourceArt.ID, "variant": b.sourceArt.Variant, "sha256": b.sourceArt.SHA256},
+			{"artifact": tg.DraftID, "variant": string(subtitle.VariantTranslated), "sha256": tg.DraftSHA},
+		},
+	}
+	if len(fallbacks) == 0 {
+		fields["cache_key"] = tg.Key
+	}
+	prov, err := p.provenance(fields, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	art, err := p.writeCuesArtifact(ctx, it.ID, subtitle.Transcript{
+		Lang: tg.Lang, Variant: subtitle.VariantProofread, Speakers: job.draftTr.Speakers, Cues: cues,
+	}, []string{b.sourceArt.ID, tg.DraftID}, prov)
+	return art, len(fallbacks) > 0, err
+}
+
+func proofreadSupersede(langs []string) *supersedeSet {
+	if len(langs) == 0 {
+		return nil
+	}
+	return &supersedeSet{Kind: "transcript", Variant: string(subtitle.VariantProofread), Langs: langs}
+}
+
+func removedProofreadLangs(arts []store.Artifact, keep []prfTarget) []string {
+	wanted := map[string]bool{}
+	for _, t := range keep {
+		wanted[t.Lang] = true
+	}
+	var removed []string
+	for _, a := range arts {
+		if a.Kind == "transcript" && a.Variant == string(subtitle.VariantProofread) && !wanted[a.Lang] && !slices.Contains(removed, a.Lang) {
+			removed = append(removed, a.Lang)
+		}
+	}
+	return removed
+}
