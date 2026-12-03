@@ -374,3 +374,43 @@ func TestMistralShadowingSupadataClassifiedAsASR(t *testing.T) {
 		t.Errorf("shadowing supadata 呼叫次數 = %d，內建 supadata = %v", calls, sd.urls)
 	}
 }
+
+func TestMistralFallbackIDDoesNotOverwriteCacheKey(t *testing.T) {
+	fm, tool := newFakeMedia(t)
+	mcFallback := &fakeMistral{model: "voxtral-mini-transcribe-3", lang: "en", billedS: 4}
+	mcVoxtral := &fakeMistral{model: "voxtral-mini-transcribe-3", lang: "en", billedS: 4}
+	r := newRig(t, func(d *Deps) {
+		d.Media = tool
+		d.Mistral = map[string]Mistral{
+			"fallback": mcFallback,
+			"voxtral":  mcVoxtral,
+		}
+	})
+	r.fm = fm
+	r.yt.info.Tracks = nil
+
+	// 第一次使用 [fallback, voxtral]：會選用 "fallback"，快取鍵不得覆蓋頂層 fallback 順序。
+	it := r.ingest(watch, fallbackOverride("fallback", "voxtral"), StageTranscript)
+	r.run()
+	mcFallback.mu.Lock()
+	fbCalls := len(mcFallback.audios)
+	mcFallback.mu.Unlock()
+	mcVoxtral.mu.Lock()
+	vxCallsBefore := len(mcVoxtral.audios)
+	mcVoxtral.mu.Unlock()
+	if fbCalls != 1 || vxCallsBefore != 0 {
+		t.Fatalf("第一次應只呼叫 fallback provider，fallback=%d voxtral=%d", fbCalls, vxCallsBefore)
+	}
+
+	// 改用 [voxtral, fallback] 重跑：快取鍵必須不同（不得命中舊結果），並改為呼叫 "voxtral"。
+	if err := r.rerunTranscript(it, fallbackOverride("voxtral", "fallback")); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	mcVoxtral.mu.Lock()
+	vxCallsAfter := len(mcVoxtral.audios)
+	mcVoxtral.mu.Unlock()
+	if vxCallsAfter != 1 {
+		t.Errorf("調換 fallback 順序後應重算快取鍵並呼叫 voxtral，voxtral audios = %d", vxCallsAfter)
+	}
+}

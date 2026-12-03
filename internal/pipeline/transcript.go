@@ -200,16 +200,30 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 	// 所以後者要重算快取鍵，否則換 mode 或 model 重跑會命中舊結果。
 	keyFor := func(withFallback bool) string {
 		params := map[string]any{"caption_priority": lang.CaptionPriority, "allow_platform_translated": lang.AllowPlatformTranslated, "fallback": lang.Fallback}
-		if withFallback && slices.Contains(lang.Fallback, supadata.ID) {
-			// Supadata 的參數影響結果。
+		if withFallback && slices.Contains(lang.Fallback, supadata.ID) && p.mistral[supadata.ID] == nil {
+			// Supadata 的參數影響結果（若被同名 Mistral provider 覆蓋則改由 asr_providers 納入）。
 			params["supadata"] = lang.Supadata
 		}
 		if withFallback {
+			var asrParams map[string]any
 			for _, id := range lang.Fallback {
-				if f, ok := p.fetchers[id]; ok && (id == groq.ID || f.isASR) && f.params != nil {
-					// ASR provider 的 base_url、model 與語言提示影響結果。
-					params[id] = f.params(fit, lang)
+				f, ok := p.fetchers[id]
+				if !ok || !(id == groq.ID || f.isASR) || f.params == nil {
+					continue
 				}
+				// 內建 groq 維持 params["groq"] 以相容既有快取鍵；
+				// 動態 ASR provider 放入獨立的 asr_providers 命名空間，避免與 fallback 等頂層欄位碰撞。
+				if id == groq.ID && p.mistral[id] == nil {
+					params[id] = f.params(fit, lang)
+					continue
+				}
+				if asrParams == nil {
+					asrParams = map[string]any{}
+				}
+				asrParams[id] = f.params(fit, lang)
+			}
+			if len(asrParams) > 0 {
+				params["asr_providers"] = asrParams
 			}
 		}
 		if it.Platform == source.PlatformLocal {
