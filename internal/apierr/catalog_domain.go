@@ -75,7 +75,7 @@ var domainMessages = map[string]translation{
 	"batch 只能是 auto 或 off。":                                            {"batch 只能是 auto 或 off。", "batch can only be auto or off."},
 	"bot_token 格式不正確（<數字>:<至少 30 個字元>）。":                               {"bot_token 格式不正确（<数字>:<至少 30 个字符>）。", "bot_token is malformed (<digits>:<at least 30 characters>)."},
 	"chat_id 必須是數字，或 @ 開頭的頻道名稱。":                                       {"chat_id 必须是数字，或 @ 开头的频道名称。", "chat_id must be a number or a channel name starting with @."},
-	"chunks 只能用在 LLM 步驟（segment、correct、translate）。":                   {"chunks 只能用在 LLM 步骤（segment、correct、translate）。", "chunks can only be used with LLM stages (segment, correct, translate)."},
+	"chunks 只能用在 LLM 步驟（segment、correct、translate、proofread）。":                   {"chunks 只能用在 LLM 步骤（segment、correct、translate、proofread）。", "chunks can only be used with LLM stages (segment, correct, translate, proofread)."},
 	"chunk 必須是從 1 起算的整數。":                                              {"chunk 必须是从 1 开始的整数。", "chunk must be an integer starting from 1."},
 	"cursor 不正確。":                                                      {"cursor 不正确。", "cursor is invalid."},
 	"Discord webhook 只能指向 discord.com，或設定檔 notify.allow_hosts 中列出的主機。": {"Discord webhook 只能指向 discord.com，或配置文件 notify.allow_hosts 中列出的主机。", "A Discord webhook can only point to discord.com or a host listed in notify.allow_hosts in the config file."},
@@ -233,7 +233,7 @@ var domainMessages = map[string]translation{
 	"stages.note.map_reduce_after 必須是正的時間長度（例如 60m）。":                        {"stages.note.map_reduce_after 必须是正的时长（例如 60m）。", "stages.note.map_reduce_after must be a positive duration (for example 60m)."},
 	"stages 必須是物件。":                                                          {"stages 必须是对象。", "stages must be an object."},
 	"timing 必須是 source、merged、silence、interpolated 或 model。":                 {"timing 必须是 source、merged、silence、interpolated 或 model。", "timing must be source, merged, silence, interpolated or model."},
-	"variant 必須是 source、normalized、segmented、corrected、translated 或 edited。": {"variant 必须是 source、normalized、segmented、corrected、translated 或 edited。", "variant must be source, normalized, segmented, corrected, translated or edited."},
+	"variant 必須是 source、normalized、segmented、corrected、translated、proofread 或 edited。": {"variant 必须是 source、normalized、segmented、corrected、translated、proofread 或 edited。", "variant must be source, normalized, segmented, corrected, translated, proofread or edited."},
 	"YAML 格式不正確：找不到文件內容。":                                                    {"YAML 格式不正确：找不到文档内容。", "The YAML is malformed: no document content was found."},
 	"YouTube 影片沒有分P 或單集可以選擇。":                                                {"YouTube 视频没有分P 或单集可以选择。", "YouTube videos have no parts or episodes to choose from."},
 	"不支援 YAML 合併鍵（<<）；請把內容直接寫出來。":                                            {"不支持 YAML 合并键（<<）；请把内容直接写出来。", "YAML merge keys (<<) are not supported; write the content out directly."},
@@ -314,6 +314,11 @@ var domainMessages = map[string]translation{
 	"更新請求不正確：不能同時指定 pin 與 unpin。":            {"更新请求不正确：不能同时指定 pin 与 unpin。", "The update request is invalid: pin and unpin cannot be used together."},
 	"沒有可以回到的上一個 yt-dlp 版本。：上一版 yt-dlp 無法執行。": {"没有可以回到的上一个 yt-dlp 版本。：上一版 yt-dlp 无法执行。", "There is no previous yt-dlp version to go back to: the previous yt-dlp version cannot run."},
 	"樣式預覽需要 ffmpeg":                          {"样式预览需要 ffmpeg", "style previews, which need ffmpeg"},
+	"詞彙表規則的語言標記缺少結尾「]」。":                      {"词汇表规则的语言标记缺少结尾「]」。", "The glossary rule language tag is missing a closing \"]\"."},
+	"詞彙表規則的語言標記不正確。":                           {"词汇表规则的语言标记不正确。", "The glossary rule language tag is invalid."},
+	"詞彙表規則「=>」兩側都必須有內容。":                       {"词汇表规则「=>」两侧都必须有内容。", "Both sides of \"=>\" in a glossary rule must be non-empty."},
+	"詞彙表規則只能有一個「=>」。":                          {"词汇表规则只能有一个「=>」。", "A glossary rule can only have one \"=>\"."},
+	"詞彙表規則格式不正確。":                              {"词汇表规则格式不正确。", "The glossary rule format is invalid."},
 }
 
 // domainFormats 是 domain 套件以 fmt.Sprintf 組出的訊息：hant 是原本的格式字串（照抄），hans、en 用 {0}、{1}…。

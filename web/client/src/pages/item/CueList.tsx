@@ -159,9 +159,11 @@ export function CueList({
   const { t } = useTranslation();
   const [lang, setLang] = useState<string | undefined>(undefined);
   const translatedLang = lang && targetLangs.includes(lang) ? lang : undefined;
-  const needsTarget = mode === "translated" || mode === "parallel";
+  const needsTarget = mode === "translated" || mode === "proofread" || mode === "parallel";
 
-  const primary = useCues(itemId, modeVariant(mode), needsTarget ? translatedLang : undefined);
+  const primaryVariant =
+    mode === "parallel" && modes.includes("proofread") ? "proofread" : modeVariant(mode);
+  const primary = useCues(itemId, primaryVariant, needsTarget ? translatedLang : undefined);
   // 校正前的句子：差異模式一定要；「校正」模式在還沒有校正結果（404）時拿來顯示「尚未校正」
   const correctedMissing = mode === "corrected" && primary.isSuccess && primary.data === null;
   const useBase = mode === "diff" || correctedMissing;

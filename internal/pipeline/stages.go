@@ -20,6 +20,7 @@ const (
 	StageSegment      = "segment"
 	StageCorrect      = "correct"
 	StageTranslate    = "translate"
+	StageProofread    = "proofread"
 	StageSponsorBlock = "sponsorblock"
 	StageChapters     = "chapters"
 	StageFrames       = "frames"
@@ -30,7 +31,7 @@ const (
 // Stages 是步驟的執行順序（M3 的四個步驟接在 translate 之後、publish 之前，ADR-0020 第 1 點；
 // M4 的 summary 在 normalize 之後、segment 之前，ADR-0021 第 3 點）。
 var Stages = []string{
-	StageMetadata, StageTranscript, StageNormalize, StageSummary, StageSegment, StageCorrect, StageTranslate,
+	StageMetadata, StageTranscript, StageNormalize, StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread,
 	StageSponsorBlock, StageChapters, StageFrames, StageNote, StagePublish,
 }
 
@@ -96,6 +97,8 @@ func StageExecutors(stage string) []string {
 		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
 	case StageTranslate:
 		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff, ExecutorOpenCC}
+	case StageProofread:
+		return []string{ExecutorAPI, ExecutorOff}
 	case StageChapters, StageNote, StageSummary:
 		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
 	case StageFrames:
@@ -113,6 +116,7 @@ const (
 	segmentImplVersion    = 1
 	correctImplVersion    = 1
 	translateImplVersion  = 1
+	proofreadImplVersion  = 1
 	publishImplVersion    = 1
 	// M3 的步驟（ADR-0020）。
 	sponsorblockImplVersion = 1
@@ -138,6 +142,8 @@ func defaultImplVersion(stage string) int {
 		return correctImplVersion
 	case StageTranslate:
 		return translateImplVersion
+	case StageProofread:
+		return proofreadImplVersion
 	case StagePublish:
 		return publishImplVersion
 	case StageSponsorBlock:
@@ -191,7 +197,7 @@ func (p *Pipeline) SetImplVersion(stage string, v int) error {
 // M4 的 summary 走 api 或 agent 時是 llm（ADR-0021 第 6 點）。
 func resourceClass(stage, executor string, transcriptASR bool) string {
 	switch {
-	case stage == StageChapters || stage == StageNote || stage == StageSummary:
+	case stage == StageChapters || stage == StageNote || stage == StageSummary || stage == StageProofread:
 		if executor == ExecutorAPI || executor == ExecutorAgent {
 			return queue.ResourceLLM
 		}

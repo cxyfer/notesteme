@@ -35,6 +35,7 @@ const (
 	VariantSegmented  Variant = "segmented"
 	VariantCorrected  Variant = "corrected"
 	VariantTranslated Variant = "translated"
+	VariantProofread  Variant = "proofread"
 	VariantEdited     Variant = "edited"
 )
 
@@ -42,7 +43,7 @@ const (
 func (v Variant) Valid() bool {
 	switch v {
 	case VariantSource, VariantNormalized, VariantSegmented,
-		VariantCorrected, VariantTranslated, VariantEdited:
+		VariantCorrected, VariantTranslated, VariantProofread, VariantEdited:
 		return true
 	}
 	return false

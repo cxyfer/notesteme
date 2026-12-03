@@ -35,7 +35,15 @@ type RunOptions struct {
 
 // ChunkRequest 組出 RunChunk 第一次送出的請求。Batch API 的每個請求用同一個內容（BATCH-R2）。
 func ChunkRequest(o RunOptions) (Request, error) {
-	data, err := DataBlock(o.Input.Chunk.Index, o.Input.Chunks, o.Input.Context, o.Input.Cues)
+	var (
+		data string
+		err  error
+	)
+	if len(o.Input.ProofreadCues) > 0 {
+		data, err = DataBlockProofread(o.Input.Chunk.Index, o.Input.Chunks, o.Input.ProofreadContext, o.Input.ProofreadCues)
+	} else {
+		data, err = DataBlock(o.Input.Chunk.Index, o.Input.Chunks, o.Input.Context, o.Input.Cues)
+	}
 	if err != nil {
 		return Request{}, err
 	}
@@ -163,6 +171,9 @@ func OutputBudgetFor(in ChunkInput, scale int) int {
 	n := 0
 	for _, c := range in.Cues {
 		n += EstimateTokens(c.Text) + 4
+	}
+	for _, c := range in.ProofreadCues {
+		n += EstimateTokens(c.Draft) + 4
 	}
 	base := 1024
 	if scale > 2 {

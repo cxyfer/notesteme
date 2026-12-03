@@ -97,7 +97,11 @@ func (p *Pipeline) RenderInput(ctx context.Context, itemID string, q CuesQuery) 
 	return out, nil
 }
 
-// renderQuery 補上 ASS 與雙語 SRT 的預設語言：沒有指定語言與變體時，目標語言是最近產生的譯文的語言。
+func isTranslatedVariant(v string) bool {
+	return v == string(subtitle.VariantTranslated) || v == string(subtitle.VariantProofread)
+}
+
+// renderQuery 補上 ASS 與雙語 SRT 的預設語言：沒有指定語言與變體時，目標語言是最近產生的譯文（proofread 優先於 translated）的語言。
 func (p *Pipeline) renderQuery(ctx context.Context, itemID string, q CuesQuery) (CuesQuery, error) {
 	if q.Lang != "" || q.Variant != "" {
 		return q, nil
@@ -106,10 +110,12 @@ func (p *Pipeline) renderQuery(ctx context.Context, itemID string, q CuesQuery) 
 	if err != nil {
 		return q, err
 	}
-	for i := len(arts) - 1; i >= 0; i-- {
-		if arts[i].Variant == string(subtitle.VariantTranslated) {
-			q.Lang = arts[i].Lang
-			break
+	for _, targetVar := range []string{string(subtitle.VariantProofread), string(subtitle.VariantTranslated)} {
+		for i := len(arts) - 1; i >= 0; i-- {
+			if arts[i].Variant == targetVar {
+				q.Lang = arts[i].Lang
+				return q, nil
+			}
 		}
 	}
 	return q, nil
@@ -230,7 +236,7 @@ func pickOriginal(arts []store.Artifact, origLang, mainLang string) (store.Artif
 	var cands []store.Artifact
 	var have []subtitle.Variant
 	for _, a := range arts {
-		if a.Variant == string(subtitle.VariantTranslated) || langtag.SameBase(a.Lang, mainLang) {
+		if isTranslatedVariant(a.Variant) || langtag.SameBase(a.Lang, mainLang) {
 			continue
 		}
 		cands = append(cands, a)
@@ -364,7 +370,7 @@ func importBase(arts []store.Artifact, lang string) (store.Artifact, bool) {
 	var cands []store.Artifact
 	var have []subtitle.Variant
 	for _, a := range arts {
-		if a.Variant == string(subtitle.VariantTranslated) || a.Variant == string(subtitle.VariantEdited) || !sameLang(a.Lang, lang) {
+		if isTranslatedVariant(a.Variant) || a.Variant == string(subtitle.VariantEdited) || !sameLang(a.Lang, lang) {
 			continue
 		}
 		cands = append(cands, a)
@@ -387,7 +393,7 @@ func flagStaleTranslation(ctx context.Context, r *store.Repo, itemID, importedLa
 	}
 	stale := false
 	for _, a := range arts {
-		if a.Variant == string(subtitle.VariantTranslated) && !langtag.SameBase(a.Lang, importedLang) {
+		if isTranslatedVariant(a.Variant) && !langtag.SameBase(a.Lang, importedLang) {
 			stale = true
 		}
 	}
@@ -398,14 +404,21 @@ func flagStaleTranslation(ctx context.Context, r *store.Repo, itemID, importedLa
 	if err != nil {
 		return false, err
 	}
-	run, ok := latestRuns(runs)[StageTranslate]
-	if !ok {
-		return false, nil
+	latest := latestRuns(runs)
+	flagged := false
+	if run, ok := latest[StageTranslate]; ok {
+		if err := r.SetStageNote(ctx, run.ID, MsgSubtitlesUpdated, []string{ActionRetranslate}); err != nil {
+			return false, err
+		}
+		flagged = true
 	}
-	if err := r.SetStageNote(ctx, run.ID, MsgSubtitlesUpdated, []string{ActionRetranslate}); err != nil {
-		return false, err
+	if run, ok := latest[StageProofread]; ok && run.Status == store.StatusDone {
+		if err := r.SetStageNote(ctx, run.ID, MsgSubtitlesUpdated, []string{ActionRetranslate}); err != nil {
+			return false, err
+		}
+		flagged = true
 	}
-	return true, nil
+	return flagged, nil
 }
 
 // ---- 樣式預覽（OUT-R9）----

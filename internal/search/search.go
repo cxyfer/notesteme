@@ -124,11 +124,12 @@ func runesEqual(a, b []rune) bool {
 // 不在表中的變體不索引。
 var variantRank = map[string]int{
 	"edited":     0,
-	"corrected":  1,
-	"segmented":  2,
-	"normalized": 3,
-	"translated": 4,
-	"source":     5,
+	"proofread":  1,
+	"corrected":  2,
+	"segmented":  3,
+	"normalized": 4,
+	"translated": 5,
+	"source":     6,
 }
 
 // Indexable 回報這個字幕變體是否可以被索引。

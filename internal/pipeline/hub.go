@@ -431,7 +431,7 @@ func clip(s string, n int) string {
 }
 
 // variantOrder 是分享時字幕變體的順序（管線順序）。
-var variantOrder = []string{"source", "normalized", "segmented", "corrected", "translated", "edited"}
+var variantOrder = []string{"source", "normalized", "segmented", "corrected", "translated", "proofread", "edited"}
 
 // kindOrder 是分享時產出種類的順序。
 var kindOrder = []string{"transcript", "chapters", "note", "frames"}

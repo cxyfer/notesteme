@@ -18,6 +18,7 @@ export const STAGES = [
   "segment",
   "correct",
   "translate",
+  "proofread",
   "sponsorblock",
   "chapters",
   "frames",

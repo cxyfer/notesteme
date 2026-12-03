@@ -19,7 +19,7 @@ import { formatUsd } from "../../i18n";
 import { STAGES } from "../library/filters";
 
 /** 可以指定 chunk 與覆寫 provider／model／prompt 的 LLM 步驟 */
-export const LLM_STAGES = ["segment", "correct", "translate"] as const;
+export const LLM_STAGES = ["segment", "correct", "translate", "proofread"] as const;
 
 /** 「2, 5-7」→ [2, 5, 6, 7]；格式不對回傳 null（空字串回傳 []） */
 export function parseChunks(text: string): number[] | null {

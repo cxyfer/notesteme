@@ -36,6 +36,9 @@ type ChunkInput struct {
 	Chunks  int
 	Context []Cue
 	Cues    []Cue
+	// ProofreadContext 與 ProofreadCues 僅用於 proofread 步驟（帶原文與初譯雙語對照）。
+	ProofreadContext []ProofreadContextCue
+	ProofreadCues    []ProofreadCue
 }
 
 // Spec 是一個 LLM 步驟自己的部分：輸出的 JSON schema、輸出規則與驗證（LLM 規格的「各步驟只定義自己的輸出格式與驗證規則」）。

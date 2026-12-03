@@ -38,7 +38,7 @@ func (p *Pipeline) estimateLLM(ctx context.Context, eff Effective, sc StageConte
 			// local、opencc、rules 不花錢；agent 由 Agent 自己的帳號計費（COST-R3）。
 		case usesLLMEngine(stage, res.Executor):
 			n := 1
-			if stage == StageTranslate {
+			if stage == StageTranslate || stage == StageProofread {
 				n = llmTargets(eff, sc)
 			}
 			if n == 0 {

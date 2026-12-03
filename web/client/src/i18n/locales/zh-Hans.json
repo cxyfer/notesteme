@@ -195,6 +195,7 @@
     "segment": "分段",
     "correct": "校正",
     "translate": "翻译",
+    "proofread": "润色校对",
     "sponsorblock": "广告片段",
     "chapters": "章节",
     "frames": "关键画面",
@@ -627,6 +628,7 @@
         "corrected": "校正",
         "diff": "差异",
         "translated": "译文",
+        "proofread": "润色译文",
         "parallel": "对照",
         "edited": "已编辑"
       },
@@ -1590,6 +1592,7 @@
       "segment": "分段",
       "correct": "校正",
       "translate": "翻译",
+      "proofread": "润色校对",
       "frames": "选图",
       "note": "笔记",
       "other": "其他"
@@ -1598,6 +1601,7 @@
       "segment": "分段",
       "correct": "校正",
       "translate": "翻译",
+      "proofread": "润色校对",
       "frames.select": "选图",
       "note": "笔记",
       "summary": "摘要",

@@ -70,7 +70,7 @@ func NormalizeGlossaryTerms(terms []string) ([]string, error) {
 			if isRule {
 				r, err := llm.ParseGlossaryRule(t)
 				if err != nil {
-					bad = append(bad, validate.FieldError{Path: path, Message: err.Error()})
+					bad = append(bad, validate.FieldError{Path: path, Message: glossaryRuleErrorMessage(err)})
 					continue
 				}
 				key = r.DedupeKey()
@@ -85,6 +85,21 @@ func NormalizeGlossaryTerms(terms []string) ([]string, error) {
 		return nil, invalidFields(bad)
 	}
 	return out, nil
+}
+
+func glossaryRuleErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, llm.ErrGlossaryMissingBracket):
+		return "詞彙表規則的語言標記缺少結尾「]」。"
+	case errors.Is(err, llm.ErrGlossaryInvalidLang):
+		return "詞彙表規則的語言標記不正確。"
+	case errors.Is(err, llm.ErrGlossaryMissingSides):
+		return "詞彙表規則「=>」兩側都必須有內容。"
+	case errors.Is(err, llm.ErrGlossaryMultipleArrows):
+		return "詞彙表規則只能有一個「=>」。"
+	default:
+		return "詞彙表規則格式不正確。"
+	}
 }
 
 // mergeTerms 依序合併詞彙表，同語言與同原文（大小寫相同）的重複只留第一次出現的寫法。

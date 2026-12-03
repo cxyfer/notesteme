@@ -95,7 +95,7 @@ var messages = map[string]translation{
 	},
 	"字幕的 format 必須是 json、srt、vtt 或 txt。":     {"字幕的 format 必须是 json、srt、vtt 或 txt。", "The subtitle format must be json, srt, vtt or txt."},
 	"筆記的 format 必須是 md。":                     {"笔记的 format 必须是 md。", "The note format must be md."},
-	"stage 必須是 segment、correct 或 translate。": {"stage 必须是 segment、correct 或 translate。", "stage must be segment, correct or translate."},
+	"stage 必須是 segment、correct、translate 或 proofread。": {"stage 必须是 segment、correct、translate 或 proofread。", "stage must be segment, correct, translate or proofread."},
 	"to 必須大於 from。":                          {"to 必须大于 from。", "to must be greater than from."},
 	"from 不是正確的時間。":                          {"from 不是正确的时间。", "from is not a valid time."},
 	"to 不是正確的時間。":                            {"to 不是正确的时间。", "to is not a valid time."},

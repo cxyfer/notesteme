@@ -116,6 +116,14 @@ var llmStages = map[string]llmStage{
 		},
 		variant: subtitle.VariantTranslated,
 	},
+	// proofread 的 plan、chunk、assemble 由 runProofreadLLM 處理（雙語對照與多目標校對）；
+	// 這裡的 Spec 供登記時檢查 strict schema，執行時依目標語言與 reflect 選項建立。
+	StageProofread: {
+		spec: func(extras map[string]any) *llm.Spec {
+			return llm.ProofreadSpec(llm.ProofreadOptions{Reflect: extraBool(extras, "reflect", true)})
+		},
+		variant: subtitle.VariantProofread,
+	},
 	// M3-S2：chapters 的輸出是章節，不是字幕（見 chapters.go）。
 	StageChapters: chaptersStage,
 	// M3-S4：note 的輸出是筆記（見 note.go）。
@@ -586,6 +594,9 @@ func (p *Pipeline) runLLM(ctx context.Context, t store.Task, run store.StageRun,
 	}
 	if run.Stage == StageTranslate {
 		return p.runTranslateLLM(ctx, t, run, it, eff, pl)
+	}
+	if run.Stage == StageProofread {
+		return p.runProofreadLLM(ctx, t, run, it, eff, pl)
 	}
 	switch {
 	case t.ChunkIndex != nil:

@@ -188,7 +188,7 @@
             "type": "string"
           },
           "variant": {
-            "description": "字幕的變體（source、normalized、segmented、corrected、translated、edited）；其他種類省略",
+            "description": "字幕的變體（source、normalized、segmented、corrected、translated、proofread、edited）；其他種類省略",
             "type": "string"
           }
         },
@@ -609,7 +609,7 @@
         "additionalProperties": false,
         "properties": {
           "chunk": {
-            "description": "chunk 編號，從 1 起算，就是 POST /api/items/{id}/rerun 的 chunks（translate 是各目標的全域編號）",
+            "description": "chunk 編號，從 1 起算，就是 POST /api/items/{id}/rerun 的 chunks（translate 與 proofread 是各目標的全域編號）",
             "format": "int64",
             "type": "integer"
           },
@@ -622,14 +622,15 @@
             "type": "string"
           },
           "lang": {
-            "description": "translate 的目標語言；其他步驟省略",
+            "description": "translate 與 proofread 的目標語言；其他步驟省略",
             "type": "string"
           },
           "stage": {
             "enum": [
               "segment",
               "correct",
-              "translate"
+              "translate",
+              "proofread"
             ],
             "type": "string"
           },
@@ -1289,7 +1290,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "summary、chapters、segment、correct、translate、frames、note 或 note_map",
+            "description": "summary、chapters、segment、correct、translate、proofread、frames、note 或 note_map",
             "type": "string"
           }
         },
@@ -5449,7 +5450,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "summary、chapters、segment、correct、translate、frames、note 或 note_map",
+            "description": "summary、chapters、segment、correct、translate、proofread、frames、note 或 note_map",
             "type": "string"
           },
           "latest_version": {
@@ -9996,12 +9997,12 @@
             }
           },
           {
-            "description": "只列這個步驟（segment、correct、translate）；省略時全部",
+            "description": "只列這個步驟（segment、correct、translate、proofread）；省略時全部",
             "explode": false,
             "in": "query",
             "name": "stage",
             "schema": {
-              "description": "只列這個步驟（segment、correct、translate）；省略時全部",
+              "description": "只列這個步驟（segment、correct、translate、proofread）；省略時全部",
               "type": "string"
             }
           },
@@ -10052,7 +10053,7 @@
             "description": "Error"
           }
         },
-        "summary": "列出影音的 LLM 步驟（segment、correct、translate）最近一次切分的每個 chunk 的時間範圍與狀態（LIB-R29）；編號和 POST /api/items/{id}/rerun 的 chunks 相同。from、to（秒）只列時間範圍和 [from, to) 重疊的 chunk"
+        "summary": "列出影音的 LLM 步驟（segment、correct、translate、proofread）最近一次切分的每個 chunk 的時間範圍與狀態（LIB-R29）；編號和 POST /api/items/{id}/rerun 的 chunks 相同。from、to（秒）只列時間範圍和 [from, to) 重疊的 chunk"
       }
     },
     "/api/items/{id}/continue": {

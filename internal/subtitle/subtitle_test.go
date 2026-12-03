@@ -417,7 +417,8 @@ func TestPickVariant(t *testing.T) {
 		ok   bool
 	}{
 		{"corrected beats normalized (scenario)", []Variant{VariantNormalized, VariantCorrected}, VariantCorrected, true},
-		{"edited wins", []Variant{VariantSource, VariantTranslated, VariantEdited, VariantCorrected}, VariantEdited, true},
+		{"edited wins", []Variant{VariantSource, VariantTranslated, VariantProofread, VariantEdited, VariantCorrected}, VariantEdited, true},
+		{"proofread over translated", []Variant{VariantTranslated, VariantProofread, VariantCorrected}, VariantProofread, true},
 		{"translated over corrected", []Variant{VariantCorrected, VariantTranslated}, VariantTranslated, true},
 		{"segmented over normalized", []Variant{VariantNormalized, VariantSegmented}, VariantSegmented, true},
 		{"normalized over source", []Variant{VariantSource, VariantNormalized}, VariantNormalized, true},

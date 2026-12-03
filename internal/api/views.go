@@ -35,8 +35,8 @@ const (
 const (
 	MaxViewNameLen = 60
 	MaxViews       = 100
-	// maxViewStatus 是 status 的個數上限：每個步驟的每個狀態各一個（12 個步驟 × 8 種狀態），媒體庫能勾的都存得下。
-	maxViewStatus = 96
+	// maxViewStatus 是 status 的個數上限：每個步驟的每個狀態各一個（13 個步驟 × 8 種狀態），媒體庫能勾的都存得下。
+	maxViewStatus = 104
 	maxViewText   = 200
 )
 

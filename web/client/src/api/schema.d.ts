@@ -669,7 +669,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** 列出影音的 LLM 步驟（segment、correct、translate）最近一次切分的每個 chunk 的時間範圍與狀態（LIB-R29）；編號和 POST /api/items/{id}/rerun 的 chunks 相同。from、to（秒）只列時間範圍和 [from, to) 重疊的 chunk */
+    /** 列出影音的 LLM 步驟（segment、correct、translate、proofread）最近一次切分的每個 chunk 的時間範圍與狀態（LIB-R29）；編號和 POST /api/items/{id}/rerun 的 chunks 相同。from、to（秒）只列時間範圍和 [from, to) 重疊的 chunk */
     get: operations["items-chunks"];
     put?: never;
     post?: never;
@@ -1989,7 +1989,7 @@ export interface components {
       size: number;
       /** @description 產生它的步驟（來源紀錄的 stage） */
       stage?: string;
-      /** @description 字幕的變體（source、normalized、segmented、corrected、translated、edited）；其他種類省略 */
+      /** @description 字幕的變體（source、normalized、segmented、corrected、translated、proofread、edited）；其他種類省略 */
       variant?: string;
     };
     ArtifactsOutputBody: {
@@ -2151,17 +2151,17 @@ export interface components {
     ChunkSpanBody: {
       /**
        * Format: int64
-       * @description chunk 編號，從 1 起算，就是 POST /api/items/{id}/rerun 的 chunks（translate 是各目標的全域編號）
+       * @description chunk 編號，從 1 起算，就是 POST /api/items/{id}/rerun 的 chunks（translate 與 proofread 是各目標的全域編號）
        */
       chunk: number;
       /** @description 這次切分屬於這個步驟目前（最新）的 stage run；false 是更早的執行的切分（例如之後的執行整個重用了快取，或新的執行還沒有切分） */
       current: boolean;
       /** @description 這個 chunk 負責輸出的最後一句的結束時間（HH:MM:SS.mmm）；輸入的字幕讀不到時省略 */
       end?: string;
-      /** @description translate 的目標語言；其他步驟省略 */
+      /** @description translate 與 proofread 的目標語言；其他步驟省略 */
       lang?: string;
       /** @enum {string} */
-      stage: "segment" | "correct" | "translate";
+      stage: "segment" | "correct" | "translate" | "proofread";
       /** @description 這個 chunk 負責輸出的第一句的開始時間（HH:MM:SS.mmm；不含開頭和前一個 chunk 重疊的句子）；輸入的字幕讀不到時省略 */
       start?: string;
       /**
@@ -2392,7 +2392,7 @@ export interface components {
       body?: string;
       /** @description 小寫英文字母、數字、「.」與「-」，不可以和內建的相同 */
       id?: string;
-      /** @description summary、chapters、segment、correct、translate、frames、note 或 note_map */
+      /** @description summary、chapters、segment、correct、translate、proofread、frames、note 或 note_map */
       kind?: string;
     };
     CreatePromptOutputBody: {
@@ -3771,7 +3771,7 @@ export interface components {
        */
       default_version: number;
       id: string;
-      /** @description summary、chapters、segment、correct、translate、frames、note 或 note_map */
+      /** @description summary、chapters、segment、correct、translate、proofread、frames、note 或 note_map */
       kind: string;
       /** Format: int64 */
       latest_version: number;
@@ -6187,7 +6187,7 @@ export interface operations {
   "items-chunks": {
     parameters: {
       query?: {
-        /** @description 只列這個步驟（segment、correct、translate）；省略時全部 */
+        /** @description 只列這個步驟（segment、correct、translate、proofread）；省略時全部 */
         stage?: string;
         /** @description 秒；只列結束時間晚於它的 chunk。省略時是 0 */
         from?: number;

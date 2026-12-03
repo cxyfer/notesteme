@@ -56,11 +56,21 @@ func formatGlossaryRule(lang, src, dst string, keep bool) string {
 	return src + " => " + right
 }
 
+// 詞彙表規則解析錯誤（供 pipeline 層轉為欄位驗證常數與多語系目錄）。
+var (
+	ErrGlossaryEmpty          = errors.New("不可以是空字串。")
+	ErrGlossaryMissingBracket = errors.New("詞彙表規則的語言標記缺少結尾「]」。")
+	ErrGlossaryInvalidLang    = errors.New("詞彙表規則的語言標記不正確。")
+	ErrGlossaryInvalidFormat  = errors.New("詞彙表規則格式不正確。")
+	ErrGlossaryMissingSides   = errors.New("詞彙表規則「=>」兩側都必須有內容。")
+	ErrGlossaryMultipleArrows = errors.New("詞彙表規則只能有一個「=>」。")
+)
+
 // ParseGlossaryRule 解析單條詞彙表規則；純專有名詞可直接通過以維持相容。
 func ParseGlossaryRule(raw string) (GlossaryRule, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return GlossaryRule{}, errors.New("不可以是空字串。")
+		return GlossaryRule{}, ErrGlossaryEmpty
 	}
 	if !strings.Contains(s, "=>") {
 		return GlossaryRule{Raw: s, Source: s}, nil
@@ -70,29 +80,29 @@ func ParseGlossaryRule(raw string) (GlossaryRule, error) {
 	if strings.HasPrefix(body, "[") {
 		closeIdx := strings.IndexByte(body, ']')
 		if closeIdx < 0 {
-			return GlossaryRule{}, errors.New("詞彙表規則的語言標記缺少結尾「]」。")
+			return GlossaryRule{}, ErrGlossaryMissingBracket
 		}
 		langRaw := strings.TrimSpace(body[1:closeIdx])
 		if !glossaryLangPattern.MatchString(langRaw) {
-			return GlossaryRule{}, errors.New("詞彙表規則的語言標記不正確。")
+			return GlossaryRule{}, ErrGlossaryInvalidLang
 		}
 		lang = langtag.Parse(langRaw).String()
 		if lang == "" {
-			return GlossaryRule{}, errors.New("詞彙表規則的語言標記不正確。")
+			return GlossaryRule{}, ErrGlossaryInvalidLang
 		}
 		body = strings.TrimSpace(body[closeIdx+1:])
 	}
 	src, dst, ok := strings.Cut(body, "=>")
 	if !ok {
-		return GlossaryRule{}, errors.New("詞彙表規則格式不正確。")
+		return GlossaryRule{}, ErrGlossaryInvalidFormat
 	}
 	src = strings.TrimSpace(src)
 	dst = strings.TrimSpace(dst)
 	if src == "" || dst == "" {
-		return GlossaryRule{}, errors.New("詞彙表規則「=>」兩側都必須有內容。")
+		return GlossaryRule{}, ErrGlossaryMissingSides
 	}
 	if strings.Contains(dst, "=>") {
-		return GlossaryRule{}, errors.New("詞彙表規則只能有一個「=>」。")
+		return GlossaryRule{}, ErrGlossaryMultipleArrows
 	}
 	if strings.EqualFold(dst, "KEEP") || strings.EqualFold(dst, "KEEP ORIGINAL") {
 		return GlossaryRule{

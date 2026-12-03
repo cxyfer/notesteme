@@ -363,7 +363,7 @@ func promptUsersIn(ctx context.Context, r *store.Repo, promptID string) ([]strin
 // layerUsesPrompt 回報設定層的 stages.<s>.prompt 有沒有引用這個 prompt（引用格式 "<id>"、"<id>@default"、"<id>@<N>"）。
 func layerUsesPrompt(layer map[string]any, promptID string) bool {
 	stages, _ := layer["stages"].(map[string]any)
-	for _, s := range []string{StageSegment, StageCorrect, StageTranslate} {
+	for _, s := range []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread, StageChapters, StageFrames, StageNote} {
 		entry, _ := stages[s].(map[string]any)
 		ref, _ := entry["prompt"].(string)
 		if ref == "" {

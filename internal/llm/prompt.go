@@ -185,6 +185,26 @@ func DataBlock(chunk, chunks int, context, cues []Cue) (string, error) {
 	return DataOpen + line + DataClose, nil
 }
 
+// DataBlockProofread 組出 proofread 專用的 <transcript_data> 區塊：每句帶 {i, source, draft}，context 帶 {i, source, text}。
+func DataBlockProofread(chunk, chunks int, context []ProofreadContextCue, cues []ProofreadCue) (string, error) {
+	if context == nil {
+		context = []ProofreadContextCue{}
+	}
+	if cues == nil {
+		cues = []ProofreadCue{}
+	}
+	line, err := marshalLine(struct {
+		Chunk   int                   `json:"chunk"`
+		Chunks  int                   `json:"chunks"`
+		Context []ProofreadContextCue `json:"context"`
+		Cues    []ProofreadCue        `json:"cues"`
+	}{chunk, chunks, context, cues})
+	if err != nil {
+		return "", err
+	}
+	return DataOpen + line + DataClose, nil
+}
+
 // RetryNote 是驗證失敗之後附在下一次請求中的錯誤說明（LLM-R5）；放在資料區塊之後，不影響固定前綴。
 func RetryNote(v *ValidationError) string {
 	return "上一次的輸出沒有通過驗證（" + v.Message + "）。請依照規則重新輸出完整的結果。"
