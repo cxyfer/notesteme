@@ -227,7 +227,7 @@ func (p *Pipeline) prfJobFor(ctx context.Context, b *prfBase, tg prfTarget) (*pr
 	rules := llm.FilterGlossaryForTarget(b.glossary, tg.Lang)
 	formatted := llm.FormatGlossaryRules(rules)
 	opts := llm.ProofreadOptions{
-		Target: tg.Lang, Reflect: b.reflect, MinRatio: b.ratio[0], MaxRatio: b.ratio[1],
+		Source: b.sourceLang, Target: tg.Lang, Reflect: b.reflect, MinRatio: b.ratio[0], MaxRatio: b.ratio[1],
 		MinSimilarity: b.minSimilarity, Glossary: formatted, GlossaryRules: rules,
 	}
 	spec := llm.ProofreadSpec(opts)

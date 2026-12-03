@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cxyfer/notesteme/internal/langdetect"
+	"github.com/cxyfer/notesteme/internal/langtag"
 )
 
 // DefaultProofreadSimilarity 是 proofread 對照初譯的預設最低相似度（防過度刪減或偏離初譯結構）。
@@ -28,8 +29,10 @@ type ProofreadContextCue struct {
 
 // ProofreadOptions 是 proofread 的 Spec 設定。
 type ProofreadOptions struct {
+	Source        string
 	Target        string
-	Reflect       bool // true 時輸出 {i, reflection, text}；false 時輸出 {i, text}
+	Mode          string // ModeLocalize（或 Source 與 Target 主語言相同）時允許與原文相同的有效目標語言文字
+	Reflect       bool   // true 時輸出 {i, reflection, text}；false 時輸出 {i, text}
 	MinRatio      float64
 	MaxRatio      float64
 	MinSimilarity float64
@@ -149,6 +152,7 @@ func (o ProofreadOptions) CheckUnit(src, draft, out string) (reason, detail stri
 		GlossaryRules: o.GlossaryRules,
 	}
 	rules := trOpts.effectiveGlossaryRules()
+	localize := o.Mode == ModeLocalize || samePrimaryLang(o.Source, o.Target)
 	if src != "" && collapse(text) == collapse(src) {
 		if rule, ok := CheckGlossaryRules(src, text, rules); !ok {
 			return ReasonGlossary, fmt.Sprintf("glossary rule %q was not applied", rule.Format())
@@ -156,7 +160,9 @@ func (o ProofreadOptions) CheckUnit(src, draft, out string) (reason, detail stri
 		if utf8.RuneCountInString(src) <= 3 || trOpts.properNoun(src) {
 			return "", ""
 		}
-		return ReasonUntranslated, "the text reverted to the source language; keep it translated into " + langCode(o.Target)
+		if !localize {
+			return ReasonUntranslated, "the text reverted to the source language; keep it translated into " + langCode(o.Target)
+		}
 	}
 	if !langdetect.Matches(o.Target, text) {
 		return ReasonWrongLanguage, "the proofread translation is not in " + langCode(o.Target)
@@ -181,4 +187,10 @@ func (o ProofreadOptions) CheckUnit(src, draft, out string) (reason, detail stri
 		}
 	}
 	return "", ""
+}
+
+func samePrimaryLang(source, target string) bool {
+	s := langtag.Parse(source).Lang
+	t := langtag.Parse(target).Lang
+	return s != "" && s == t
 }

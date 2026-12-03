@@ -75,3 +75,32 @@ func TestProofreadSpecValidate(t *testing.T) {
 		t.Errorf("缺漏句號應回報明確診斷：%v", verr)
 	}
 }
+
+func TestProofreadCheckUnitLocalizeUnchanged(t *testing.T) {
+	locOpts := ProofreadOptions{
+		Source:        "zh-Hans",
+		Target:        "zh-Hant-TW",
+		MinRatio:      0.3,
+		MaxRatio:      3.0,
+		MinSimilarity: DefaultProofreadSimilarity,
+	}
+	// 中文在地化時，字形與用語本就相容的句子不改動應通過。
+	if reason, detail := locOpts.CheckUnit("今天下午一起去吃午餐。", "今天下午一起去吃午餐。", "今天下午一起去吃午餐。"); reason != "" {
+		t.Errorf("在地化不需改動的合法句子不應失敗：%s (%s)", reason, detail)
+	}
+	// 若原文含簡體特有字而未轉換，仍應被語言檢查攔下。
+	if reason, _ := locOpts.CheckUnit("这个软件很好用。", "這個軟體很好用。", "这个软件很好用。"); reason != ReasonWrongLanguage {
+		t.Errorf("未轉換的簡體原文應報 wrong_language，實際：%q", reason)
+	}
+	// 跨語翻譯（en -> zh-Hant-TW）原封不動退回原文仍應報 untranslated。
+	crossOpts := ProofreadOptions{
+		Source:        "en",
+		Target:        "zh-Hant-TW",
+		MinRatio:      0.3,
+		MaxRatio:      3.0,
+		MinSimilarity: DefaultProofreadSimilarity,
+	}
+	if reason, _ := crossOpts.CheckUnit("We use Prompt Caching in production.", "我們在正式環境使用提示快取。", "We use Prompt Caching in production."); reason != ReasonUntranslated {
+		t.Errorf("跨語退回原文應報 untranslated，實際：%q", reason)
+	}
+}
