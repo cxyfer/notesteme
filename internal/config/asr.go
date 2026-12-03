@@ -31,6 +31,12 @@ var asrTimings = map[string]bool{"word": true, "segment": true, "cue": true, "ch
 // asrProviderID 是 provider id 允許的字元：id 會放在 URL 路徑（GET /api/providers/{id}），所以不含 `/` 與空白。
 var asrProviderID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
+// ASRProviderKeyEnvVar 回傳 asr.providers.<id> 專屬的 API key 環境變數名稱（NOTESTEME_<ID 大寫>_API_KEY）。
+func ASRProviderKeyEnvVar(id string) string {
+	r := strings.NewReplacer("-", "_", ".", "_")
+	return "NOTESTEME_" + r.Replace(strings.ToUpper(id)) + "_API_KEY"
+}
+
 // ASRProvider 是設定檔 asr.providers.<id> 的內容。
 //
 // command 類型的 Command 與環境變數 allowlist 可能含敏感資訊，API 只回報 id 與類型，不回傳這些欄位。

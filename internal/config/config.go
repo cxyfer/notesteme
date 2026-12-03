@@ -40,6 +40,8 @@ const (
 	// EnvGroqAPIKey 是 Groq 的 API key（SEC-R1，對應 asr.providers.groq 的 key）。
 	// 目前只從環境變數讀取（SEC-R4 加密存放時一併整理命名）；沒有設定時 Groq 視為 not_configured。
 	EnvGroqAPIKey = "NOTESTEME_GROQ_API_KEY"
+	// EnvMistralAPIKey 是 Mistral 的預設 API key（對應 asr.providers.<id> 的 type: mistral，SEC-R1）。
+	EnvMistralAPIKey = "NOTESTEME_MISTRAL_API_KEY"
 	// EnvTrustedProxies 是額外的 trusted_proxies：以逗號分隔的 CIDR，與設定檔的 trusted_proxies 取聯集。
 	// compose 的 vps profile 以它把 Caddy 的位址設成可信任的反向代理（AUTH-R6、OPS-R19）。
 	EnvTrustedProxies = "NOTESTEME_TRUSTED_PROXIES"

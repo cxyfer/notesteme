@@ -16,6 +16,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/transcript"
@@ -170,6 +171,53 @@ type estimator struct {
 	groqReady bool
 	groqModel string
 	groqNote  string
+
+	mistralMu    sync.Mutex
+	mistralCache map[string]mistralEstState
+}
+
+type mistralEstState struct {
+	ready      bool
+	model      string
+	customBase bool
+	note       string
+}
+
+func (e *estimator) mistralState(ctx context.Context, id string) (ready bool, model string, customBase bool, note string) {
+	e.mistralMu.Lock()
+	if st, ok := e.mistralCache[id]; ok {
+		e.mistralMu.Unlock()
+		return st.ready, st.model, st.customBase, st.note
+	}
+	e.mistralMu.Unlock()
+
+	mc := e.p.mistral[id]
+	var st mistralEstState
+	if mc == nil {
+		st.note = "已略過 " + id + "：來源沒有註冊。"
+	} else {
+		var base string
+		base, st.model = mc.Endpoint()
+		st.customBase = strings.TrimRight(base, "/") != strings.TrimRight(mistral.DefaultBaseURL, "/")
+		ok, err := mc.Configured(ctx)
+		switch {
+		case err != nil:
+			e.p.log.DebugContext(ctx, "估價時讀取 ASR API key 失敗，視為沒有設定", "provider", id, "error", err.Error())
+			st.note = "已略過 " + id + "：無法確認 API key。"
+		case !ok:
+			st.note = "已略過 " + id + "：沒有設定 API key。"
+		default:
+			st.ready = true
+		}
+	}
+
+	e.mistralMu.Lock()
+	if e.mistralCache == nil {
+		e.mistralCache = map[string]mistralEstState{}
+	}
+	e.mistralCache[id] = st
+	e.mistralMu.Unlock()
+	return st.ready, st.model, st.customBase, st.note
 }
 
 // groqState 回報 Groq 有沒有設定 API key，以及使用的 model；整次估價只查一次。
@@ -502,7 +550,24 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			}
 			src := groq.ID
 			it.ExpectedSource = &src
-			e.asrPrice(ctx, it, model)
+			e.asrPriceFor(ctx, it, groq.ID, model, e.groqCustomBase)
+			it.finish()
+			return
+		default:
+			if e.p.mistral[id] == nil {
+				continue
+			}
+			ready, model, customBase, note := e.mistralState(ctx, id)
+			if !ready {
+				it.Notes = append(it.Notes, note)
+				continue
+			}
+			if !asrPlatform(platform) {
+				continue
+			}
+			src := id
+			it.ExpectedSource = &src
+			e.asrPriceFor(ctx, it, id, model, customBase)
 			it.finish()
 			return
 		}
@@ -512,32 +577,39 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 	it.finish()
 }
 
-// asrPrice 以音訊長度乘上單價算出語音轉錄費用；長度或單價未知時為 nil，並在 notes 說明。
+// asrPriceFor 以音訊長度乘上單價算出語音轉錄費用；長度或單價未知時為 nil，並在 notes 說明。
 // 單價依 COST-R2 的順序（覆寫優先，再來是內建計價表；自訂的 base_url 不套用內建計價表），與預留相同（COST-R5）。
-func (e *estimator) asrPrice(ctx context.Context, it *EstimateItem, model string) {
+func (e *estimator) asrPriceFor(ctx context.Context, it *EstimateItem, providerID, model string, customBase bool) {
 	if it.DurationS == nil {
 		it.unknown = true
 		it.Notes = append(it.Notes, "不知道影音的長度，無法估算語音轉錄費用。")
 		return
 	}
 	est, priced, err := e.unitEstimate(ctx, cost.Call{
-		Stage: StageTranscript, Provider: groq.ID, Model: model, CustomBase: e.groqCustomBase,
+		Stage: StageTranscript, Provider: providerID, Model: model, CustomBase: customBase,
 		Unit: cost.UnitAudioHour, Units: *it.DurationS / 3600,
 	})
 	switch {
 	case err != nil:
-		e.p.log.DebugContext(ctx, "估價時讀取 Groq 的單價失敗", "error", err.Error())
+		e.p.log.DebugContext(ctx, "估價時讀取 ASR 的單價失敗", "provider", providerID, "error", err.Error())
 		it.unknown = true
 		it.Notes = append(it.Notes, "無法讀取 "+model+" 的單價，無法估算語音轉錄費用。")
-	case !priced && e.groqCustomBase:
+	case !priced && customBase:
 		it.unknown = true
-		it.Notes = append(it.Notes, "Groq 使用自訂的 base_url，沒有內建單價，也沒有設定單價，無法估算語音轉錄費用。")
+		it.Notes = append(it.Notes, providerDisplayName(providerID)+" 使用自訂的 base_url，沒有內建單價，也沒有設定單價，無法估算語音轉錄費用。")
 	case !priced:
 		it.unknown = true
 		it.Notes = append(it.Notes, "沒有 "+model+" 的單價，無法估算語音轉錄費用。")
 	default:
 		it.ASRUSD = usd(est.USD())
 	}
+}
+
+func providerDisplayName(id string) string {
+	if id == groq.ID {
+		return "Groq"
+	}
+	return id
 }
 
 // supadataPrice 估算 Supadata 的費用（source_usd）：依取得模式與片長估算的 credit 數乘以 credit 的單價（與預留相同）。

@@ -146,3 +146,16 @@ func TestLoadASRRejectsUnknownSectionFields(t *testing.T) {
 		}
 	}
 }
+
+func TestASRProviderKeyEnvVar(t *testing.T) {
+	cases := map[string]string{
+		"voxtral":    "NOTESTEME_VOXTRAL_API_KEY",
+		"voxtral-eu": "NOTESTEME_VOXTRAL_EU_API_KEY",
+		"mistral.1":  "NOTESTEME_MISTRAL_1_API_KEY",
+	}
+	for id, want := range cases {
+		if got := ASRProviderKeyEnvVar(id); got != want {
+			t.Errorf("ASRProviderKeyEnvVar(%q) = %q，預期 %q", id, got, want)
+		}
+	}
+}

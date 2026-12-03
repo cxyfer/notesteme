@@ -23,6 +23,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
@@ -203,9 +204,13 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 			// Supadata 的參數影響結果。
 			params["supadata"] = lang.Supadata
 		}
-		if f, ok := p.fetchers[groq.ID]; ok && withFallback && slices.Contains(lang.Fallback, groq.ID) {
-			// 同理，Groq 的 base_url、model 與語言提示影響結果。
-			params["groq"] = f.params(fit, lang)
+		if withFallback {
+			for _, id := range lang.Fallback {
+				if f, ok := p.fetchers[id]; ok && (id == groq.ID || f.isASR) && f.params != nil {
+					// ASR provider 的 base_url、model 與語言提示影響結果。
+					params[id] = f.params(fit, lang)
+				}
+			}
 		}
 		if it.Platform == source.PlatformLocal {
 			// 本機影音的內容改變（sha256 不同）時，快取不能命中。
@@ -584,6 +589,10 @@ type fetchResult struct {
 type fallbackFetcher struct {
 	// timing 是來源宣告的時間粒度（寫進來源紀錄）。
 	timing string
+	// isASR 回報這個來源是否為語音轉錄（ASR）來源。
+	isASR bool
+	// paid 回報這個來源是否需要付費（用於 Hub 預查詢、durable 寫回與預算規則）。
+	paid bool
 	// params 是會影響結果的設定與輸入（寫進來源紀錄與快取鍵）。
 	params func(store.Item, Language) any
 	fetch  func(ctx context.Context, it store.Item, lang Language) (*fetchResult, error)
@@ -609,6 +618,7 @@ func newFetchers(d Deps) map[string]fallbackFetcher {
 	if sd := d.Supadata; sd != nil {
 		f := fallbackFetcher{
 			timing:   supadataTiming,
+			paid:     true,
 			supports: supadataSupports,
 			params:   func(_ store.Item, l Language) any { return l.Supadata },
 			fetch: func(ctx context.Context, it store.Item, l Language) (*fetchResult, error) {
@@ -634,7 +644,62 @@ func newFetchers(d Deps) map[string]fallbackFetcher {
 	if gc := d.Groq; gc != nil {
 		out[groq.ID] = groqFetcher(d, gc)
 	}
+	for id, mc := range d.Mistral {
+		if mc != nil {
+			out[id] = mistralFetcher(d, id, mc)
+		}
+	}
 	return out
+}
+
+// prepareASRAudio 檢查 API key 並下載音檔到暫存目錄，回傳音檔路徑、暫存目錄、工具版本與清理函式。
+func prepareASRAudio(ctx context.Context, d Deps, id string, configured func(context.Context) (bool, error), noKeyErr error, it store.Item) (path, dir string, versions map[string]string, cleanup func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", nil, nil, err
+	}
+	ok, err := configured(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", "", nil, nil, ctx.Err()
+		}
+		return "", "", nil, nil, &errclass.Error{Class: errclass.ClassRetryable, Source: id, Detail: "讀取 API key 失敗", Err: err}
+	}
+	if !ok {
+		return "", "", nil, nil, &errclass.Error{Class: errclass.ClassNeedsAction, Source: id, Err: noKeyErr}
+	}
+	src := audioSourceFor(d, it.Platform)
+	if src == nil {
+		return "", "", nil, nil, &errclass.Error{Class: errclass.ClassPermanent, Source: id, Detail: "還不支援這個平台的音訊下載"}
+	}
+	tmpRoot, err := filepath.Abs(filepath.Join(d.DataDir, "tmp"))
+	if err != nil {
+		return "", "", nil, nil, err
+	}
+	if err := os.MkdirAll(tmpRoot, dirPerm); err != nil {
+		return "", "", nil, nil, err
+	}
+	dir, err = os.MkdirTemp(tmpRoot, "asr-")
+	if err != nil {
+		return "", "", nil, nil, err
+	}
+	cleanup = func() { _ = os.RemoveAll(dir) }
+
+	path, srcVersions, err := src.fetch(ctx, it, dir)
+	if err != nil {
+		cleanup()
+		return "", "", nil, nil, err
+	}
+	// 工具版本要在轉錄之前取得：轉錄要付費，轉錄成功之後不能再有會失敗的步驟（失敗重試會重複付費）。
+	tv := map[string]string{}
+	for k, v := range srcVersions {
+		tv[k] = v
+	}
+	if d.Media != nil {
+		if v, ok := d.Media.Versions(ctx)["ffmpeg"]; ok {
+			tv["ffmpeg"] = v
+		}
+	}
+	return path, dir, tv, cleanup, nil
 }
 
 // groqFetcher 是 Groq 語音轉錄來源（SRC-R3）：取得音訊（YouTube 用 yt-dlp 下載，本機影音用原檔），
@@ -642,6 +707,8 @@ func newFetchers(d Deps) map[string]fallbackFetcher {
 func groqFetcher(d Deps, gc Groq) fallbackFetcher {
 	return fallbackFetcher{
 		timing: groq.Timing,
+		isASR:  true,
+		paid:   true,
 		// COR-R7：Groq 的 Whisper 接受 prompt，詞彙表組成的提示會影響結果，所以進快取鍵。
 		supportsGlossary: true,
 		params: func(it store.Item, lang Language) any {
@@ -659,54 +726,12 @@ func groqFetcher(d Deps, gc Groq) fallbackFetcher {
 			return params
 		},
 		fetch: func(ctx context.Context, it store.Item, lang Language) (*fetchResult, error) {
-			// 沒有 API key 時不取得音訊，直接回報沒有設定（SRC-R10）。
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			ok, err := gc.Configured(ctx)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				// 讀取 key 失敗不是「沒有設定」：和 Transcribe 一樣當成可以重試的錯誤。
-				return nil, &errclass.Error{Class: errclass.ClassRetryable, Source: groq.ID, Detail: "讀取 API key 失敗", Err: err}
-			}
-			if !ok {
-				return nil, &errclass.Error{Class: errclass.ClassNeedsAction, Source: groq.ID, Err: groq.ErrNoKey}
-			}
-			src := audioSourceFor(d, it.Platform)
-			if src == nil {
-				// 其他平台等各自的音訊來源實作。
-				return nil, &errclass.Error{Class: errclass.ClassPermanent, Source: groq.ID, Detail: "還不支援這個平台的音訊下載"}
-			}
-			// 暫存檔放在 <data>/tmp（啟動時也會清空），完成或失敗都清掉。
-			tmpRoot, err := filepath.Abs(filepath.Join(d.DataDir, "tmp"))
+			path, dir, tv, cleanup, err := prepareASRAudio(ctx, d, groq.ID, gc.Configured, groq.ErrNoKey, it)
 			if err != nil {
 				return nil, err
 			}
-			if err := os.MkdirAll(tmpRoot, dirPerm); err != nil {
-				return nil, err
-			}
-			dir, err := os.MkdirTemp(tmpRoot, "asr-")
-			if err != nil {
-				return nil, err
-			}
-			defer os.RemoveAll(dir)
+			defer cleanup()
 
-			path, versions, err := src.fetch(ctx, it, dir)
-			if err != nil {
-				return nil, err
-			}
-			// 工具版本要在轉錄之前取得：轉錄要付費，轉錄成功之後不能再有會失敗的步驟（失敗重試會重複付費）。
-			tv := map[string]string{}
-			for k, v := range versions {
-				tv[k] = v
-			}
-			if d.Media != nil {
-				if v, ok := d.Media.Versions(ctx)["ffmpeg"]; ok {
-					tv["ffmpeg"] = v
-				}
-			}
 			// 有原文語言才送提示；未知時讓 Whisper 自行偵測。
 			var opts []groq.Option
 			var asr map[string]any
@@ -724,6 +749,55 @@ func groqFetcher(d Deps, gc Groq) fallbackFetcher {
 				return nil, err
 			}
 			return &fetchResult{Lang: got.Lang, Cues: got.Cues, Timing: groq.Timing, ToolVersions: tv, ASR: asr, DurationS: got.DurationS}, nil
+		},
+	}
+}
+
+// mistralFetcher 是 Mistral Voxtral 語音轉錄來源（設定檔 asr.providers.<id> 的 type: mistral，ADR-0006）。
+func mistralFetcher(d Deps, id string, mc Mistral) fallbackFetcher {
+	return fallbackFetcher{
+		timing:           mc.TimingGranularity(),
+		isASR:            true,
+		paid:             true,
+		supportsGlossary: true,
+		configured:       mc.Configured,
+		params: func(it store.Item, lang Language) any {
+			baseURL, model := mc.Endpoint()
+			params := map[string]any{
+				"base_url":   baseURL,
+				"model":      model,
+				"lang_hint":  groq.LangHint(it.OriginalLang),
+				"preprocess": asrPreprocessWithDuration(mc.MaxFileBytes(), mc.MaxDurationS()),
+			}
+			if terms := mistral.ContextBiasTerms(lang.Glossary); len(terms) > 0 {
+				params["context_bias"] = terms
+			}
+			return params
+		},
+		fetch: func(ctx context.Context, it store.Item, lang Language) (*fetchResult, error) {
+			path, dir, tv, cleanup, err := prepareASRAudio(ctx, d, id, mc.Configured, mistral.ErrNoKey, it)
+			if err != nil {
+				return nil, err
+			}
+			defer cleanup()
+
+			var opts []mistral.Option
+			var asr map[string]any
+			if terms := mistral.ContextBiasTerms(lang.Glossary); len(terms) > 0 {
+				opts = append(opts, mistral.WithContextBias(terms))
+				asr = map[string]any{"context_bias": terms}
+			}
+			baseURL, model := mc.Endpoint()
+			customBase := strings.TrimRight(baseURL, "/") != strings.TrimRight(mistral.DefaultBaseURL, "/")
+			expectS := audioDurationS(ctx, d.Media, it, path)
+			if m := unitMeterFor(ctx, id, model, cost.UnitAudioHour, customBase); m != nil {
+				opts = append(opts, mistral.WithMeter(m.mistralMeter()))
+			}
+			got, err := transcribeASRClient(ctx, d.Media, mistralASR{mc: mc, opts: opts}, path, dir, groq.LangHint(it.OriginalLang), expectS)
+			if err != nil {
+				return nil, err
+			}
+			return &fetchResult{Lang: got.Lang, Cues: got.Cues, Timing: mc.TimingGranularity(), ToolVersions: tv, ASR: asr, DurationS: got.DurationS}, nil
 		},
 	}
 }
@@ -814,7 +888,7 @@ sources:
 			decisions = append(decisions, transcript.Decision{Source: id, State: transcript.StateUnavailable, Reason: transcript.ReasonUnsupported})
 			continue
 		}
-		if !prechecked && paidSource(id) && (f.configured == nil || configuredOK(ctx, f)) {
+		if !prechecked && p.isPaidSource(id) && (f.configured == nil || configuredOK(ctx, f)) {
 			prechecked = true
 			out, err := p.precheckHub(ctx, it, decisions)
 			if err != nil {
@@ -830,7 +904,7 @@ sources:
 			srcLang.Glossary = nil // 不支援詞彙提示的來源不會收到詞彙表（COR-R7）
 		}
 		got, err := f.fetch(ctx, it, srcLang)
-		if err == nil && paidSource(id) {
+		if err == nil && p.isPaidSource(id) {
 			faultpoint.Hit(faultpoint.PaidReturned, id) // NFR-REL-3：付費來源的結果回來、還沒落地
 		}
 		if !errors.Is(err, errclass.ErrNotConfigured) {
@@ -843,13 +917,13 @@ sources:
 				Source: id, Lang: transcript.NormalizeLang(got.Lang), State: transcript.StateRejected, Reason: reasonLanguageMismatch,
 			})
 		case err == nil:
-			if reason := qualityReason(got.Cues, qualityDuration(id, it, got)); reason != "" {
+			if reason := qualityReason(got.Cues, p.qualityDuration(id, it, got)); reason != "" {
 				// 其他品質檢查（SRC-R4）：只有音樂標記、涵蓋率太低、重複句太多時不採用，繼續下一個來源。
 				p.log.WarnContext(ctx, "字幕來源的結果沒有通過品質檢查，改用下一個來源", "source", id, "reason", reason)
 				decisions = append(decisions, transcript.Decision{
 					Source: id, Lang: transcript.NormalizeLang(got.Lang), State: transcript.StateRejected, Reason: reason,
 				})
-				if held == nil && paidSource(id) && keepPaid(reason) {
+				if held == nil && p.isPaidSource(id) && keepPaid(reason) {
 					held = &heldPaid{id: id, f: f, got: got, reason: reason, row: len(decisions) - 1}
 				}
 				continue
@@ -959,11 +1033,11 @@ func (p *Pipeline) fallbackResult(ctx context.Context, id string, f fallbackFetc
 		task: taskDone, advance: true, stage: stage, artifact: art, probes: toProbes(decisions),
 		state: store.StageState{Status: store.StatusDone},
 		// 付費來源（Supadata、ASR）的結果：寫回的交易要 durable（NFR-REL-3）。
-		durable: paidSource(id),
+		durable: p.isPaidSource(id),
 	}
 	// SRC-R11：原文語言未知、ASR 回報了語言時，寫回影音的原文語言（lang_source 為 asr）。
 	// UpdateItemMeta 會整欄覆寫 metadata_json，所以一定要帶上原本的 Metadata。
-	if isASR(id) && it.OriginalLang == "" && got.Lang != "" {
+	if p.isASRSource(id) && it.OriginalLang == "" && got.Lang != "" {
 		res.meta = &metaUpdate{item: store.ItemMeta{OriginalLang: got.Lang, LangSource: langSourceASR, Metadata: it.Metadata}}
 	}
 	res.meta = detectLang(it, res.meta, got.Cues)
@@ -1015,6 +1089,16 @@ func detectLang(it store.Item, meta *metaUpdate, cues []subtitle.Cue) *metaUpdat
 // 沒有回報時不檢查涵蓋率），其他來源用影音的片長（平台中繼資料）；都沒有時為 0，不檢查涵蓋率。
 func qualityDuration(id string, it store.Item, got *fetchResult) float64 {
 	if isASR(id) || got.DurationS > 0 {
+		return got.DurationS
+	}
+	if it.DurationS != nil {
+		return float64(*it.DurationS)
+	}
+	return 0
+}
+
+func (p *Pipeline) qualityDuration(id string, it store.Item, got *fetchResult) float64 {
+	if p.isASRSource(id) || got.DurationS > 0 {
 		return got.DurationS
 	}
 	if it.DurationS != nil {

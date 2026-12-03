@@ -211,8 +211,28 @@ func resourceClass(stage, executor string, transcriptASR bool) string {
 	return queue.ResourceDownload
 }
 
-// isASR 回報字幕來源是不是 ASR（語音轉錄）；目前只有 groq，新增 ASR 來源時加在這裡。
+// isASR 回報字幕來源是不是內建 ASR（語音轉錄）；動態設定的 ASR provider 由 Pipeline.isASRSource 判斷。
 func isASR(sourceID string) bool { return sourceID == "groq" }
+
+func (p *Pipeline) isASRSource(sourceID string) bool {
+	if isASR(sourceID) {
+		return true
+	}
+	if p == nil {
+		return false
+	}
+	return p.fetchers[sourceID].isASR
+}
+
+func (p *Pipeline) isPaidSource(sourceID string) bool {
+	if paidSource(sourceID) {
+		return true
+	}
+	if p == nil {
+		return false
+	}
+	return p.fetchers[sourceID].paid
+}
 
 // transcriptNeedsASR 回報 transcript 任務是否歸為 asr 資源類別：
 // language.fallback 的第一個來源是 ASR，而且平台字幕不符合 caption_priority（用不到平台字幕）。
@@ -220,9 +240,17 @@ func isASR(sourceID string) bool { return sourceID == "groq" }
 // 這是建立任務時的推定（PIPE 規格待決問題）：實際走哪個來源要等 transcript 執行時才知道。
 // tracks 與 originalLang 是剛取得的平台字幕軌與原文語言；從 transcript 重跑時不知道字幕軌，呼叫端不使用這個判斷。
 func transcriptNeedsASR(platform string, lang Language, tracks []transcript.Track, originalLang string) bool {
+	return needsASRWith(platform, lang, tracks, originalLang, isASR)
+}
+
+func (p *Pipeline) transcriptNeedsASR(platform string, lang Language, tracks []transcript.Track, originalLang string) bool {
+	return needsASRWith(platform, lang, tracks, originalLang, p.isASRSource)
+}
+
+func needsASRWith(platform string, lang Language, tracks []transcript.Track, originalLang string, asrFn func(string) bool) bool {
 	// 不支援這個平台的來源（例如本機影音的 Supadata）不會被執行，不算「第一個來源」。
 	first := slices.IndexFunc(lang.Fallback, func(id string) bool { return id != supadata.ID || supadataSupports(platform) })
-	if first < 0 || !isASR(lang.Fallback[first]) {
+	if first < 0 || !asrFn(lang.Fallback[first]) {
 		return false
 	}
 	chosen, _ := selectTracks(platform, tracks, originalLang, lang)

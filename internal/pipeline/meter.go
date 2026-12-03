@@ -7,6 +7,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/store"
 )
@@ -218,6 +219,9 @@ func (m *unitMeter) groqMeter() groq.Meter {
 		},
 	}
 }
+
+// mistralMeter 是 Mistral 轉錄的計費掛勾：單位是音訊小時（COST-R1）。
+func (m *unitMeter) mistralMeter() mistral.Meter { return m.groqMeter() }
 
 // supadataMeter 是 Supadata 的計費掛勾：單位是 credit，預留 credits 個（COST-R1、R5）。
 func (m *unitMeter) supadataMeter(credits float64) supadata.Meter {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/secrets"
 	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/store"
 )
@@ -177,4 +179,84 @@ func mustConfigured(t *testing.T, c interface {
 		t.Fatal(err)
 	}
 	return ok
+}
+
+func TestConfigureSourcesMistralKeyPrecedenceAndCatalog(t *testing.T) {
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC))
+	st, err := store.Open(ctx, t.TempDir(), clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	keys, err := secrets.Open(ctx, st, "mk", secrets.TestKDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := secrets.NewServices(st, keys)
+	s := &Server{store: st, keys: keys, services: svc}
+
+	cfg := &config.Config{
+		ASRProviders: map[string]config.ASRProvider{
+			"voxtral":  {ID: "voxtral", Type: config.ASRTypeMistral, Model: "voxtral-mini-transcribe-3"},
+			"whisperx": {ID: "whisperx", Type: config.ASRTypeCommand, Command: []string{"whisperx", "{audio}"}},
+		},
+	}
+
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer srv.Close()
+
+	// 1. 沒有任何 key 時，只會為 mistral 建立 client 且未設定；command 不會放進 deps.Mistral。
+	deps := pipeline.Deps{HTTP: srv.Client()}
+	if err := s.configureSources(ctx, &deps, Env{Vars: map[string]string{}}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(deps.Mistral) != 1 || deps.Mistral["voxtral"] == nil {
+		t.Fatalf("deps.Mistral = %#v", deps.Mistral)
+	}
+	if mustConfigured(t, deps.Mistral["voxtral"]) {
+		t.Fatal("未設 key 時 voxtral 應為未設定")
+	}
+
+	// 2. 存入 DB 的 mistral key 後立即生效，並可透過 newProviderCatalog 測試連線。
+	dbKey := "msk_db_1"
+	if _, err := svc.Put(ctx, secrets.ServiceSettingsUpdate{
+		Providers: map[string]secrets.ServiceProviderUpdate{"mistral": {APIKey: &dbKey}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !mustConfigured(t, deps.Mistral["voxtral"]) {
+		t.Fatal("存入 DB mistral key 後應為已設定")
+	}
+	deps.Mistral["voxtral"].(*mistral.Client).BaseURL = srv.URL
+	cat := newProviderCatalog(cfg, deps)
+	if res, err := cat.Test(ctx, "voxtral", "asr"); err != nil || !strings.Contains(res.Message, "成功") || gotAuth != "Bearer "+dbKey {
+		t.Fatalf("cat.Test(voxtral) = %+v, err=%v, auth=%q", res, err, gotAuth)
+	}
+
+	// 3. NOTESTEME_MISTRAL_API_KEY 優先於 DB key；NOTESTEME_<ID>_API_KEY 優先於 NOTESTEME_MISTRAL_API_KEY。
+	depsFallback := pipeline.Deps{HTTP: srv.Client()}
+	if err := s.configureSources(ctx, &depsFallback, Env{Vars: map[string]string{
+		config.EnvMistralAPIKey: "msk_shared_env",
+	}}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := depsFallback.Mistral["voxtral"].(*mistral.Client).APIKey; got != "msk_shared_env" {
+		t.Errorf("NOTESTEME_MISTRAL_API_KEY 未生效：got %q", got)
+	}
+
+	depsID := pipeline.Deps{HTTP: srv.Client()}
+	if err := s.configureSources(ctx, &depsID, Env{Vars: map[string]string{
+		config.EnvMistralAPIKey:     "msk_shared_env",
+		"NOTESTEME_VOXTRAL_API_KEY": "msk_id_env",
+	}}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := depsID.Mistral["voxtral"].(*mistral.Client).APIKey; got != "msk_id_env" {
+		t.Errorf("NOTESTEME_VOXTRAL_API_KEY 應優先：got %q", got)
+	}
 }
