@@ -171,13 +171,17 @@ func (p *Pipeline) trnPrepare(ctx context.Context, it store.Item, eff Effective,
 		b.sourceLang = withDetectedScript(b.sourceLang, b.tr.Cues)
 	}
 	b.meta, b.chapters = llmMetadata(it)
-	// 詞彙表（COR-R4）：與 correct 相同，全域、頻道、處理方案與頻道覆寫合併，再轉成原文字形；放在資料區塊，不是模板變數。
+	// 詞彙表（COR-R4）：與 correct 相同，全域、頻道、處理方案與頻道覆寫合併，再轉成原文字形；各目標再依目標語言篩選規則。
 	terms, err := p.glossaryTerms(ctx, it, eff)
 	if err != nil {
 		return nil, err
 	}
 	b.glossary = glossaryForSource(terms, b.sourceLang, b.tr.Cues)
-	b.meta.Glossary = b.glossary
+	if sumCtx, serr := p.loadUpstreamSummary(ctx, r, it.ID); serr != nil {
+		return nil, serr
+	} else {
+		b.meta.Summary = sumCtx
+	}
 	return b, nil
 }
 
@@ -237,9 +241,12 @@ func (p *Pipeline) trnJobFor(ctx context.Context, b *trnBase, target trnTarget) 
 	if target.Kind == TargetLocalize {
 		mode = llm.ModeLocalize
 	}
+	reflect := mode == llm.ModeTranslate && extraBool(b.extras, "reflect", false)
+	rules := llm.FilterGlossaryForTarget(b.glossary, target.Lang)
+	formattedGlossary := llm.FormatGlossaryRules(rules)
 	job.opts = llm.TranslateOptions{
-		Target: target.Lang, Mode: mode, MinRatio: b.ratio[0], MaxRatio: b.ratio[1],
-		MinSimilarity: llm.DefaultLocalizeSimilarity, Glossary: b.glossary,
+		Target: target.Lang, Mode: mode, Reflect: reflect, MinRatio: b.ratio[0], MaxRatio: b.ratio[1],
+		MinSimilarity: llm.DefaultLocalizeSimilarity, Glossary: formattedGlossary, GlossaryRules: rules,
 	}
 	job.spec = llm.TranslateSpec(job.opts)
 
@@ -284,16 +291,18 @@ func (p *Pipeline) trnJobFor(ctx context.Context, b *trnBase, target trnTarget) 
 	}
 	job.chunks = llm.PlanChunks(planCues, b.chapters, b.settings.Chunk)
 
+	meta := b.meta
+	meta.Glossary = formattedGlossary
 	job.fixed, err = llm.BuildFixed(job.spec, job.prompt.Body,
-		llm.TemplateVars{SourceLang: b.sourceLang, TargetLang: target.Lang}, b.meta)
+		llm.TemplateVars{SourceLang: b.sourceLang, TargetLang: target.Lang}, meta)
 	if err != nil {
 		return nil, errPermanent("prompt 無法渲染：" + err.Error())
 	}
 	fixedJSON, _ := json.Marshal(job.fixed)
 	job.fixedSHA = sha256Hex(fixedJSON)
 	params := map[string]any{
-		"chunk": b.settings.Chunk, "glossary": b.glossary, "stage": b.extras, "target": target.Lang, "mode": mode,
-		"ratio": b.ratio, "similarity": job.opts.MinSimilarity, "max_group": llm.MaxGroupCues,
+		"chunk": b.settings.Chunk, "glossary": formattedGlossary, "stage": b.extras, "target": target.Lang, "mode": mode,
+		"reflect": reflect, "ratio": b.ratio, "similarity": job.opts.MinSimilarity, "max_group": llm.MaxGroupCues,
 	}
 	if mode == llm.ModeLocalize {
 		params["table"], params["opencc_data"] = target.Table, zhconv.DataVersion

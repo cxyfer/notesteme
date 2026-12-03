@@ -458,3 +458,144 @@ func TestTranslateGlossaryMergesGlobalAndChannel(t *testing.T) {
 		t.Errorf("<video_metadata> 的詞彙表：%s", reqs[0].prefix)
 	}
 }
+
+func TestTranslateReflectiveBilingualGlossaryAndSummary(t *testing.T) {
+	ctx := context.Background()
+	fake := &trnLLM{}
+	r, it := newTrnRig(t, fake, nil, "We use Prompt Caching in Go.")
+	if _, err := r.p.PutGlossary(ctx, "global", "default", []string{
+		"[zh-Hant] Prompt Caching => 提示快取",
+		"[ja] Prompt Caching => プロンプトキャッシュ",
+		"Go => KEEP",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 先注入一筆確定性的 summary artifact 與 done 狀態。
+	sumDoc := Summary{Text: "這是一部講 Go 快取機制的技術影片。", KeyPoints: []string{"Prompt Caching"}, Language: "zh-Hant"}
+	sumBody, _ := json.Marshal(sumDoc)
+	sumProv, _ := r.p.provenance(map[string]any{"stage": StageSummary}, nil)
+	sumArt, err := r.p.newSummaryArtifact(it.ID, sumBody, nil, sumProv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sumRun := latestStage(t, r, it.ID, StageSummary)
+	if err := r.st.Tx(ctx, func(tx *store.Repo) error {
+		if _, err := tx.InsertArtifact(ctx, *sumArt); err != nil {
+			return err
+		}
+		run, err := tx.InsertStageRun(ctx, store.NewStageRun{
+			ItemID: it.ID, Stage: StageSummary, Status: store.StatusDone, ConfigSnapshotID: sumRun.ConfigSnapshotID,
+		})
+		if err != nil {
+			return err
+		}
+		if err := tx.SetStageResult(ctx, run.ID, store.StageResult{Executor: ExecutorAPI, ArtifactID: sumArt.ID}); err != nil {
+			return err
+		}
+		return tx.SetStageState(ctx, run.ID, store.StageState{Status: store.StatusDone})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var seenPrefixes []string
+	var seenRules []string
+	r.p.llm.NewClient = func(llm.ProviderConfig, string) llm.Client {
+		return &trnReflectiveClient{
+			onReq: func(req llm.Request) {
+				seenPrefixes = append(seenPrefixes, req.Fixed.Prefix)
+				seenRules = append(seenRules, req.Spec.OutputRules)
+			},
+		}
+	}
+
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{
+		From: StageTranslate,
+		Overrides: map[string]any{
+			"language": map[string]any{"targets": []string{"zh-Hant-TW"}},
+			"stages": map[string]any{
+				"translate": map[string]any{
+					"executor": "api", "provider": "anthropic", "model": "m", "reflect": true,
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+
+	st := latestStage(t, r, it.ID, StageTranslate)
+	if st.Status != store.StatusDone {
+		t.Fatalf("translate status = %+v", st)
+	}
+	if len(seenPrefixes) != 1 {
+		t.Fatalf("請求次數 = %d，預期 1", len(seenPrefixes))
+	}
+	if !strings.Contains(seenPrefixes[0], `"summary":{"text":"這是一部講 Go 快取機制的技術影片。"`) {
+		t.Errorf("prefix 缺少確定性 summary：%s", seenPrefixes[0])
+	}
+	if !strings.Contains(seenPrefixes[0], `"Prompt Caching =\u003e 提示快取"`) || strings.Contains(seenPrefixes[0], "プロンプト") {
+		t.Errorf("prefix 應只含 zh-Hant 規則：%s", seenPrefixes[0])
+	}
+	if !strings.Contains(seenRules[0], "initial_translation") || !strings.Contains(seenRules[0], "reflection") {
+		t.Errorf("Reflect OutputRules 應包含三段式要求：%s", seenRules[0])
+	}
+	_, tr := translated(t, r, it.ID, "zh-Hant-TW")
+	if len(tr.Cues) != 1 || tr.Cues[0].Text != "我們在 Go 中使用提示快取。" {
+		t.Errorf("譯文結果不符：%+v", tr)
+	}
+
+	// 若 summary 停用並從 summary 重跑（變成 skipped），translate 不得再讀到過期摘要。
+	seedVariant(t, r, it, subtitle.VariantNormalized, "en", "We use Prompt Caching in Go.")
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{
+		From: StageSummary,
+		Overrides: map[string]any{
+			"language": map[string]any{"targets": []string{"zh-Hant-TW"}},
+			"stages": map[string]any{
+				"summary":   map[string]any{"executor": "off"},
+				"segment":   map[string]any{"executor": "off"},
+				"correct":   map[string]any{"executor": "off"},
+				"translate": map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "reflect": true},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	if st2 := latestStage(t, r, it.ID, StageTranslate); st2.Status != store.StatusDone {
+		t.Fatalf("停用 summary 重跑後 translate = %+v", st2)
+	}
+	if len(seenPrefixes) != 2 {
+		t.Fatalf("停用 summary 重跑後請求數 = %d，預期 2", len(seenPrefixes))
+	}
+	if strings.Contains(seenPrefixes[1], `"summary"`) {
+		t.Errorf("summary 停用後不該繼續注入過期摘要：%s", seenPrefixes[1])
+	}
+}
+
+type trnReflectiveClient struct {
+	onReq func(llm.Request)
+}
+
+func (c *trnReflectiveClient) Complete(_ context.Context, req llm.Request) (llm.Response, error) {
+	if c.onReq != nil {
+		c.onReq(req)
+	}
+	var data struct {
+		Cues []llm.Cue `json:"cues"`
+	}
+	raw := req.Data[len(llm.DataOpen) : len(req.Data)-len(llm.DataClose)]
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		return llm.Response{}, err
+	}
+	out := make([]map[string]any, len(data.Cues))
+	for idx, cue := range data.Cues {
+		out[idx] = map[string]any{
+			"i":                   cue.I,
+			"initial_translation": "初譯：" + cue.Text,
+			"reflection":          "依詞彙表改為提示快取並順暢語氣。",
+			"text":                "我們在 Go 中使用提示快取。",
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"cues": out})
+	return llm.Response{Output: b}, nil
+}

@@ -114,6 +114,46 @@ func TestTranslateSpecCheck(t *testing.T) {
 	}
 }
 
+func TestTranslateSpecReflectiveAndGlossaryCheck(t *testing.T) {
+	spec := TranslateSpec(TranslateOptions{
+		Target:   "zh-Hant-TW",
+		Mode:     ModeTranslate,
+		Reflect:  true,
+		Glossary: []string{"[zh-Hant] Prompt Caching => 提示快取", "Go => KEEP"},
+	})
+	if err := spec.Ready(); err != nil {
+		t.Fatal(err)
+	}
+	if spec.OutputScale != 4 {
+		t.Errorf("Reflect OutputScale = %d，預期 4", spec.OutputScale)
+	}
+	in := ChunkInput{Cues: []Cue{{I: 1, Text: "We use Prompt Caching in Go."}}}
+	if got := OutputBudgetFor(in, spec.OutputScale); got < 2048 {
+		t.Errorf("OutputBudgetFor = %d", got)
+	}
+	good := `{"cues":[{"i":1,"initial_translation":"我們在 Go 中使用提示詞快取。","reflection":"應使用提示快取一詞並調整語序。","text":"我們在 Go 裡使用提示快取。"}]}`
+	out, verr := spec.Validate(in, []byte(good))
+	if verr != nil {
+		t.Fatalf("Reflective Validate 失敗：%v", verr)
+	}
+	cues, err := DecodeCues(out)
+	if err != nil || len(cues) != 1 || cues[0].Text != "我們在 Go 裡使用提示快取。" {
+		t.Fatalf("DecodeCues = %+v, %v", cues, err)
+	}
+
+	// 缺少 reflection 欄位時拒絕。
+	noRefl := `{"cues":[{"i":1,"initial_translation":"a","text":"我們在 Go 裡使用提示快取。"}]}`
+	if _, verr := spec.Validate(in, []byte(noRefl)); verr == nil || verr.Reason != ReasonSchema {
+		t.Errorf("缺少 reflection 應報 schema：%v", verr)
+	}
+
+	// 未依詞彙表翻譯應回報 glossary。
+	badGlos := `{"cues":[{"i":1,"initial_translation":"x","reflection":"y","text":"我們在 Go 裡使用快取功能。"}]}`
+	if _, verr := spec.Validate(in, []byte(badGlos)); verr == nil || verr.Reason != ReasonGlossary || !strings.Contains(verr.Message, "Prompt Caching") {
+		t.Errorf("違反詞彙表應報 glossary：%v", verr)
+	}
+}
+
 func TestReadingSpeed(t *testing.T) {
 	if ReadingSpeedLimit("zh-Hant-TW") != 9 || ReadingSpeedLimit("en") != 17 {
 		t.Error("ReadingSpeedLimit")
@@ -165,7 +205,7 @@ func FuzzCheckUnit(f *testing.F) {
 		}
 		reason, _ := o.CheckUnit(src, out)
 		switch reason {
-		case "", ReasonEmpty, ReasonUntranslated, ReasonWrongLanguage, ReasonLengthRatio, ReasonSimilarity:
+		case "", ReasonEmpty, ReasonUntranslated, ReasonWrongLanguage, ReasonLengthRatio, ReasonSimilarity, ReasonGlossary:
 		default:
 			t.Fatalf("CheckUnit 回傳未定義的原因 %q", reason)
 		}

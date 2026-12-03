@@ -168,6 +168,14 @@ func extraFloat(extras map[string]any, key string, def float64) float64 {
 	return def
 }
 
+// extraBool 讀取步驟專屬欄位中的布林值；沒有或型別不符時用預設值。
+func extraBool(extras map[string]any, key string, def bool) bool {
+	if v, ok := extras[key].(bool); ok {
+		return v
+	}
+	return def
+}
+
 // 動作文字（COR-R3）。
 const (
 	actionRecorrectChunk = "重新校正這段"
@@ -413,9 +421,17 @@ func (p *Pipeline) prepareLLM(ctx context.Context, it store.Item, stage string, 
 		return nil, err
 	}
 	glossary := glossaryForSource(terms, srcLang, job.tr.Cues)
+	if stage == StageCorrect {
+		glossary = glossaryForCorrect(terms, srcLang, job.tr.Cues)
+		if sumCtx, serr := p.loadUpstreamSummary(ctx, r, it.ID); serr != nil {
+			return nil, serr
+		} else {
+			meta.Summary = sumCtx
+		}
+	}
 	job.glossary = glossary
 	job.glossarySet = map[string]bool{}
-	for _, t := range slices.Concat(terms, glossary) {
+	for _, t := range slices.Concat(llm.GlossarySources(terms), glossary) {
 		job.glossarySet[strings.ToLower(t)] = true
 	}
 	meta.Glossary = glossary

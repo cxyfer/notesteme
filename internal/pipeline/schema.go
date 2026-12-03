@@ -113,6 +113,7 @@ var stageFields = map[string][]fieldSpec{
 	),
 	StageTranslate: stageSpecs(
 		fieldSpec{"length_ratio", checkLengthRatio},
+		fieldSpec{"reflect", checkBool},
 	),
 	// M3（CHAP、FRM、NOTE、GEM 的「介面」）；S0 只做型別與範圍檢查，語意由各自的切片使用。
 	StageChapters: stageSpecs(
