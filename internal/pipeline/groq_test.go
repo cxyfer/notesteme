@@ -461,3 +461,38 @@ func TestWhisper1FallbackSuccess(t *testing.T) {
 		t.Errorf("sources = %q", last)
 	}
 }
+
+// whisper-1 的快取鍵必須納入 f.params（含詞彙表 prompt）：詞彙表改變後重跑不能命中舊的轉錄快取。
+func TestWhisper1CacheKeyChangesWhenGlossaryChanges(t *testing.T) {
+	w := &fakeGroq{lang: "en", baseURL: groq.OpenAIDefaultBaseURL, model: groq.OpenAIDefaultModel}
+	_, tool := newFakeMedia(t)
+	r := newRig(t, func(d *Deps) { d.Whisper1 = w; d.Media = tool })
+	r.yt.info.Tracks = nil
+
+	over := fallbackOverride("whisper-1")
+	it := r.ingest(watch, over, StageTranscript)
+	r.run()
+	if len(w.audios) != 1 {
+		t.Fatalf("首次呼叫次數 = %d，預期 1", len(w.audios))
+	}
+
+	ctx := context.Background()
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{From: StageTranscript, Until: StageTranscript, Overrides: over}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	if len(w.audios) != 1 {
+		t.Fatalf("設定與詞彙表未變時應命中快取，呼叫次數 = %d，預期 1", len(w.audios))
+	}
+
+	if _, err := r.p.PutGlossary(ctx, "global", "default", []string{"KRaft"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{From: StageTranscript, Until: StageTranscript, Overrides: over}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	if len(w.audios) != 2 {
+		t.Errorf("詞彙表改變後重跑不應命中快取，呼叫次數 = %d，預期 2", len(w.audios))
+	}
+}

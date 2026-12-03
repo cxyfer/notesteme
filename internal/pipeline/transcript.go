@@ -203,9 +203,13 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 			// Supadata 的參數影響結果。
 			params["supadata"] = lang.Supadata
 		}
-		if f, ok := p.fetchers[groq.ID]; ok && withFallback && slices.Contains(lang.Fallback, groq.ID) {
-			// 同理，Groq 的 base_url、model 與語言提示影響結果。
-			params["groq"] = f.params(fit, lang)
+		if withFallback {
+			for id := range p.asr {
+				if f, ok := p.fetchers[id]; ok && slices.Contains(lang.Fallback, id) {
+					// 同理，ASR（Groq、whisper-1 等）的 base_url、model、語言提示與詞彙提示影響結果。
+					params[id] = f.params(fit, lang)
+				}
+			}
 		}
 		if it.Platform == source.PlatformLocal {
 			// 本機影音的內容改變（sha256 不同）時，快取不能命中。
