@@ -40,6 +40,9 @@ type ProfileVersion struct {
 // BuiltinProfileName 是內建的預設處理方案；它的 config 是空的一層，所以套用它等於 M1 的生效設定。
 const BuiltinProfileName = "default"
 
+// BuiltinSubtitleProfileName 是內建的字幕翻譯專用處理方案（關閉影片專屬步驟、開啟字幕潤飾與 sidecar 匯出）。
+const BuiltinSubtitleProfileName = "subtitle"
+
 // settingDefaultProfile 是預設處理方案在 settings 表中的 key（D4）。
 const settingDefaultProfile = "profiles.default"
 

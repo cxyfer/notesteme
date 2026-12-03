@@ -52,17 +52,27 @@ func splitTimingOf(t *testing.T, r *rig, itemID, stage string) any {
 	return timing["split_timing"]
 }
 
-// 內建的 default 在 migration 種入：版本 1、config 是空的一層，而且是預設處理方案。
+// 內建的 default 與 subtitle 在 migration 種入：default 是空的一層且為預設；subtitle 為內建字幕專用方案且不可刪除。
 func TestProfiles_BuiltinDefault(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	list, err := r.p.Profiles(ctx)
-	if err != nil || len(list) != 1 {
+	if err != nil || len(list) != 2 {
 		t.Fatalf("Profiles = %+v, %v", list, err)
 	}
 	d := list[0]
 	if d.Name != "default" || d.Version != 1 || !d.Builtin || !d.IsDefault || len(d.Config) != 0 {
 		t.Errorf("default = %+v", d)
+	}
+	sub := list[1]
+	if sub.Name != BuiltinSubtitleProfileName || sub.Version != 1 || !sub.Builtin || sub.IsDefault {
+		t.Errorf("subtitle = %+v", sub)
+	}
+	if err := r.p.validateProfileConfig(ctx, sub.Config); err != nil {
+		t.Errorf("內建 subtitle 處理方案未通過 schema 驗證：%v", err)
+	}
+	if err := r.p.DeleteProfile(ctx, BuiltinSubtitleProfileName); !errors.Is(err, ErrBuiltinProfile) {
+		t.Errorf("刪除內建 subtitle = %v，預期 ErrBuiltinProfile", err)
 	}
 	if name, err := r.p.DefaultProfileName(ctx); err != nil || name != "default" {
 		t.Errorf("DefaultProfileName = %q, %v", name, err)

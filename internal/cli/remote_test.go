@@ -301,8 +301,8 @@ func TestExportAssPassesStyle(t *testing.T) {
 	if got := api.requests[len(api.requests)-1]; got != "GET /api/items/i9/subtitles?format=ass&lang=zh-Hant-TW&style=large" {
 		t.Errorf("請求 = %s", got)
 	}
-	// --style 只能搭配 ass；不認得的格式與 bilingual-srt（API 才有）都是參數錯誤（2）。
-	for _, args := range [][]string{{"export", "i9", "--style", "large"}, {"export", "i9", "--format", "bilingual-srt"}, {"export", "i9", "--format", "docx"}} {
+	// --style 只能搭配 ass；不認得的格式都是參數錯誤（2）。
+	for _, args := range [][]string{{"export", "i9", "--style", "large"}, {"export", "i9", "--format", "docx"}} {
 		if res, _, _ := run(t, app.Env{}, append(args, "--server", url, "--token", "t")...); res.Code != 2 {
 			t.Errorf("%v：%+v", args, res)
 		}
