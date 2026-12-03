@@ -61,7 +61,7 @@ func (rt *routes) registerViews(api huma.API) {
 // 發布日是 YYYY-MM-DD，長度是分鐘，分組是 group。沒有出現的參數代表不篩選；group 省略代表預設的依頻道分組。
 type ViewQuery struct {
 	Q             string   `json:"q,omitempty" doc:"標題搜尋，最多 200 字元"`
-	Platform      string   `json:"platform,omitempty" doc:"youtube、bilibili、podcast 或 local"`
+	Platform      string   `json:"platform,omitempty" doc:"youtube、bilibili、podcast、local 或 subtitle"`
 	Channel       string   `json:"channel,omitempty" doc:"頻道 ID，最多 200 字元"`
 	Status        []string `json:"status,omitempty" doc:"<步驟>:<狀態>，同 GET /api/items 的 status；最多 96 個"`
 	ErrorClass    string   `json:"error_class,omitempty" doc:"retryable、wait、needs_action、budget_blocked 或 permanent"`

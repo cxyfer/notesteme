@@ -187,7 +187,8 @@
     "youtube": "YouTube",
     "bilibili": "Bilibili",
     "podcast": "Podcast",
-    "local": "Local file"
+    "local": "Local file",
+    "subtitle": "Subtitle file"
   },
   "stage": {
     "metadata": "Details",

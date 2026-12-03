@@ -185,7 +185,8 @@
     "youtube": "YouTube",
     "bilibili": "Bilibili",
     "podcast": "Podcast",
-    "local": "本機檔案"
+    "local": "本機檔案",
+    "subtitle": "字幕檔"
   },
   "stage": {
     "metadata": "取得資訊",

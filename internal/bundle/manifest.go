@@ -68,7 +68,7 @@ var (
 	Kinds    = []string{"transcript", "note", "chapters", "sponsor_segments", "frames"}
 	Variants = []string{"source", "normalized", "segmented", "corrected", "translated", "proofread", "edited"}
 	// Platforms 是 item.platform 允許的值。
-	Platforms = []string{"youtube", "bilibili", "podcast", "local"}
+	Platforms = []string{"youtube", "bilibili", "podcast", "local", "subtitle"}
 )
 
 const (

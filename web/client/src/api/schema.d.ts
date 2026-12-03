@@ -4470,7 +4470,7 @@ export interface components {
       group?: string;
       /** @description 原文語言，最多 200 字元 */
       lang?: string;
-      /** @description youtube、bilibili、podcast 或 local */
+      /** @description youtube、bilibili、podcast、local 或 subtitle */
       platform?: string;
       /** @description 發布日下限（含），YYYY-MM-DD */
       published_from?: string;
@@ -5859,7 +5859,7 @@ export interface operations {
   "items-list": {
     parameters: {
       query?: {
-        /** @description youtube、bilibili、podcast 或 local */
+        /** @description youtube、bilibili、podcast、local 或 subtitle */
         platform?: string;
         /** @description 頻道 ID */
         channel?: string;

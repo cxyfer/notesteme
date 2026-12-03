@@ -207,8 +207,8 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 			// 同理，Groq 的 base_url、model 與語言提示影響結果。
 			params["groq"] = f.params(fit, lang)
 		}
-		if it.Platform == source.PlatformLocal {
-			// 本機影音的內容改變（sha256 不同）時，快取不能命中。
+		if isFilePlatform(it.Platform) {
+			// 本機影音與純字幕檔的內容改變（sha256 不同）時，快取不能命中。
 			params["content_sha256"] = info.ContentSHA256
 		}
 		upstream := map[string]any{"tracks": sortedTracks(tracks), "original_lang": inputLang}
@@ -600,7 +600,7 @@ type fallbackFetcher struct {
 // supadataSupports 回報 Supadata 是否處理這個平台：它只接受公開影音網址，不處理本機檔案（不送出本機路徑），
 // 也不處理 Podcast（單集的網址是 feed 網址，不是影音頁面）。
 func supadataSupports(platform string) bool {
-	return platform != source.PlatformLocal && platform != source.PlatformPodcast
+	return platform != source.PlatformLocal && platform != source.PlatformSubtitle && platform != source.PlatformPodcast
 }
 
 // newFetchers 依 deps 建立可執行的 fallback 來源。

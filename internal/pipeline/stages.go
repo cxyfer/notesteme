@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/cxyfer/notesteme/internal/queue"
+	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/transcript"
 )
@@ -226,6 +227,9 @@ func isASR(sourceID string) bool { return sourceID == "groq" }
 // 這是建立任務時的推定（PIPE 規格待決問題）：實際走哪個來源要等 transcript 執行時才知道。
 // tracks 與 originalLang 是剛取得的平台字幕軌與原文語言；從 transcript 重跑時不知道字幕軌，呼叫端不使用這個判斷。
 func transcriptNeedsASR(platform string, lang Language, tracks []transcript.Track, originalLang string) bool {
+	if platform == source.PlatformSubtitle {
+		return false
+	}
 	// 不支援這個平台的來源（例如本機影音的 Supadata）不會被執行，不算「第一個來源」。
 	first := slices.IndexFunc(lang.Fallback, func(id string) bool { return id != supadata.ID || supadataSupports(platform) })
 	if first < 0 || !isASR(lang.Fallback[first]) {

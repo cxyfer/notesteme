@@ -227,7 +227,7 @@ var domainMessages = map[string]translation{
 	"lang：不是正確的語言標記。":                                                        {"lang：不是正确的语言标记。", "lang: not a valid language tag."},
 	"lang：影音還不知道原文語言，請指定字幕的語言。":                                              {"lang：媒体还不知道原文语言，请指定字幕的语言。", "lang: the item's original language is not known yet; specify the subtitle language."},
 	"outputs 必須是陣列。":                                                         {"outputs 必须是数组。", "outputs must be an array."},
-	"platform 必須是 youtube、bilibili、podcast 或 local。":                         {"platform 必须是 youtube、bilibili、podcast 或 local。", "platform must be youtube, bilibili, podcast or local."},
+	"platform 必須是 youtube、bilibili、podcast、local 或 subtitle。":                 {"platform 必须是 youtube、bilibili、podcast、local 或 subtitle。", "platform must be youtube, bilibili, podcast, local or subtitle."},
 	"Podcast 沒有分P 可以選擇。":                                                     {"Podcast 没有分P 可以选择。", "Podcasts have no parts to choose from."},
 	"read_state 必須是 read 或 unread。":                                          {"read_state 必须是 read 或 unread。", "read_state must be read or unread."},
 	"stages.note.map_reduce_after 必須是正的時間長度（例如 60m）。":                        {"stages.note.map_reduce_after 必须是正的时长（例如 60m）。", "stages.note.map_reduce_after must be a positive duration (for example 60m)."},

@@ -481,7 +481,8 @@ func TestChangeDuringProcessingRestartsTimer(t *testing.T) {
 	}
 }
 
-// 略過隱藏檔、下載中與暫存檔、字幕附屬檔、隱藏目錄與 symlink；子目錄的鍵是相對路徑。
+// 略過隱藏檔、下載中與暫存檔、點陣字幕檔、同目錄影音附屬字幕（sidecar）、隱藏目錄與 symlink；
+// 獨立有效純字幕檔則免 ffprobe 新增為 subtitle 平台，無效字幕檔標為 not_media。
 func TestSkippedNames(t *testing.T) {
 	r := newRig(t)
 	for _, rel := range []string{".hidden.mp4", "a.mp4.part", "b.crdownload", "c.tmp", "d.download", "e.mp4~",
@@ -492,16 +493,24 @@ func TestSkippedNames(t *testing.T) {
 		t.Skipf("無法建立 symlink：%v", err)
 	}
 	r.put("talks/keynote.mp4", video+"-keynote", time.Minute)
+	// 同目錄已有 keynote.mp4，keynote.en.srt 是 sidecar，不可獨立建檔。
+	r.put("talks/keynote.en.srt", "1\n00:00:01,000 --> 00:00:03,000\nSidecar cue.\n", time.Minute)
+	// 獨立純字幕檔：不應呼叫 ffprobe，應建立為 subtitle 平台項目。
+	r.put("standalone.en.srt", "1\n00:00:01,000 --> 00:00:03,000\nStandalone subtitle.\n", time.Minute)
 	r.run()
-	if n := r.itemCount(); n != 1 {
-		t.Fatalf("影音數 = %d，要 1（只有 talks/keynote.mp4）", n)
+	if n := r.itemCount(); n != 2 {
+		t.Fatalf("影音數 = %d，要 2（talks/keynote.mp4 與 standalone.en.srt）", n)
 	}
 	it, ok := r.item("talks/keynote.mp4")
 	if !ok || it.SourcePath != filepath.Join(r.inbox, "talks", "keynote.mp4") {
 		t.Errorf("item = %+v %v", it, ok)
 	}
+	subIt, err := r.st.Read().ItemByKey(context.Background(), "subtitle", "standalone.en.srt", 0)
+	if err != nil || subIt.SourcePath != filepath.Join(r.inbox, "standalone.en.srt") {
+		t.Errorf("standalone subtitle item = %+v %v", subIt, err)
+	}
 	if n := len(r.probe.Calls()); n != 1 {
-		t.Errorf("只該探測 1 個檔案，探測了 %v", r.probe.Calls())
+		t.Errorf("只該探測 1 個影音檔（純字幕檔不走 ffprobe），探測了 %v", r.probe.Calls())
 	}
 }
 

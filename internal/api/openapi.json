@@ -7597,7 +7597,7 @@
             "type": "string"
           },
           "platform": {
-            "description": "youtube、bilibili、podcast 或 local",
+            "description": "youtube、bilibili、podcast、local 或 subtitle",
             "type": "string"
           },
           "published_from": {
@@ -9450,12 +9450,12 @@
         "operationId": "items-list",
         "parameters": [
           {
-            "description": "youtube、bilibili、podcast 或 local",
+            "description": "youtube、bilibili、podcast、local 或 subtitle",
             "explode": false,
             "in": "query",
             "name": "platform",
             "schema": {
-              "description": "youtube、bilibili、podcast 或 local",
+              "description": "youtube、bilibili、podcast、local 或 subtitle",
               "type": "string"
             }
           },

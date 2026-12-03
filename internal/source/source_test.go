@@ -76,6 +76,7 @@ func TestRef(t *testing.T) {
 		{PlatformBilibili, "BV1xx411c7mD", 0, "bili:BV1xx411c7mD/p1"}, // 未指定分P 時短代號仍是 p1
 		{PlatformPodcast, "show/ep-42", 0, "pod:show/ep-42"},
 		{PlatformLocal, "talk.mp4", 0, "local:talk.mp4"},
+		{PlatformSubtitle, "talk.en.srt", 0, "sub:talk.en.srt"},
 	}
 	for _, tt := range tests {
 		if got := Ref(tt.platform, tt.id, tt.part); got != tt.want {

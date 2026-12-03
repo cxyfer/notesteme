@@ -147,7 +147,7 @@ func (p *Pipeline) planContext(ctx context.Context, r *store.Repo, it store.Item
 	}
 	sc.Platform = it.Platform
 	sc.PlatformChapters = platformChapterCount(it)
-	sc.AudioOnly = it.Platform == source.PlatformPodcast || (it.Platform == source.PlatformLocal && it.MediaKind == "audio")
+	sc.AudioOnly = it.Platform == source.PlatformPodcast || it.Platform == source.PlatformSubtitle || (it.Platform == source.PlatformLocal && it.MediaKind == "audio")
 	sc.ManualCaptions, err = manualCaptions(ctx, r, it.ID)
 	return sc, err
 }
@@ -779,7 +779,8 @@ type silenceFinder struct {
 
 // newSilenceFinder 依 split_timing_audio 建立：never 時永遠不下載音訊，段內切分直接插值（SEG-R9）。
 func newSilenceFinder(p *Pipeline, it store.Item, ts TimingSettings, untilMS int64) *silenceFinder {
-	return &silenceFinder{p: p, it: it, enabled: ts.SplitTimingAudio == SplitAudioAuto, untilMS: untilMS}
+	enabled := ts.SplitTimingAudio == SplitAudioAuto && it.Platform != source.PlatformSubtitle
+	return &silenceFinder{p: p, it: it, enabled: enabled, untilMS: untilMS}
 }
 
 func (f *silenceFinder) get(ctx context.Context) ([]media.Silence, error) {

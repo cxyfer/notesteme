@@ -86,7 +86,7 @@ func addIngest(s *mcp.Server, d *Deps) {
 // ---- list_items / get_item / search ----
 
 type listItemsArgs struct {
-	Platform string   `json:"platform,omitempty" jsonschema:"youtube、bilibili、podcast 或 local"`
+	Platform string   `json:"platform,omitempty" jsonschema:"youtube、bilibili、podcast、local 或 subtitle"`
 	Channel  string   `json:"channel,omitempty" jsonschema:"頻道 ID"`
 	Status   []string `json:"status,omitempty" jsonschema:"<步驟>:<狀態>，例如 normalize:done；多個條件之間是 AND（同一個步驟的多個值是 OR）"`
 	Lang     string   `json:"lang,omitempty" jsonschema:"原文語言"`

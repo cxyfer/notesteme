@@ -43,7 +43,7 @@ func (v itemView) label() string {
 }
 
 // refPrefix 找出影音代號（steps.md 第 2 節）；其他字串視為影音 ID。
-var refPrefix = regexp.MustCompile(`^(yt|bili|pod|local):`)
+var refPrefix = regexp.MustCompile(`^(yt|bili|pod|local|sub):`)
 
 // resolveItem 把 <item> 換成影音 ID：影音代號先查清單；其他字串直接當成 ID。
 func (s *session) resolveItem(ctx context.Context, arg string) (string, error) {

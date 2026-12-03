@@ -27,7 +27,9 @@ import (
 	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/pathguard"
 	"github.com/cxyfer/notesteme/internal/pipeline"
+	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/store"
+	"github.com/cxyfer/notesteme/internal/subtitle"
 )
 
 const (
@@ -132,14 +134,39 @@ func (w *Watcher) Loop(ctx context.Context) {
 	}
 }
 
-// skipName 回報檔名是否不該當成影音：隱藏檔、下載中與暫存檔、字幕附屬檔。
+// skipName 回報檔名是否不該處理：隱藏檔、下載中與暫存檔、點陣字幕附屬檔（.sub/.idx）。
+// 純文字字幕檔（.srt/.vtt/.ass/.ssa）由後續判斷：若同目錄存在同名影音檔（sidecar）或為本系統輸出檔則略過，否則視為獨立純字幕檔。
 func skipName(name string) bool {
 	if strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") {
 		return true
 	}
 	switch strings.ToLower(path.Ext(name)) {
-	case ".part", ".crdownload", ".tmp", ".download", ".srt", ".vtt", ".ass", ".ssa", ".sub", ".idx":
+	case ".part", ".crdownload", ".tmp", ".download", ".sub", ".idx":
 		return true
+	}
+	return false
+}
+
+// isCompanionSidecar 判斷 rel（純字幕檔）在 inbox 同目錄下是否有對應的影音檔（例如 lecture.en.srt 對應 lecture.mp4）。
+func isCompanionSidecar(dir, base string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	rawStem := strings.TrimSuffix(base, filepath.Ext(base))
+	cleanStem, _ := pipeline.StripSubtitleStem(base)
+	for _, e := range entries {
+		if e.IsDir() || e.Name() == base {
+			continue
+		}
+		name := e.Name()
+		if skipName(name) || pipeline.IsSubtitleExt(name) {
+			continue
+		}
+		otherStem := strings.TrimSuffix(name, filepath.Ext(name))
+		if otherStem == rawStem || (cleanStem != "" && otherStem == cleanStem) {
+			return true
+		}
 	}
 	return false
 }
@@ -343,8 +370,38 @@ func (w *Watcher) process(ctx context.Context, inbox string, f file) error {
 		return nil
 	}
 
-	// (2) ffprobe 篩選：不是影音的檔案留在原處並記錄原因（ING-R11）。
-	if _, err := w.Media.Probe(ctx, abs); err != nil {
+	// (2) 依檔名分流：純字幕檔走免 ffprobe 的解析驗證（先排除同目錄影音的 sidecar 與本系統輸出檔）；其餘走 ffprobe（ING-R11）。
+	platform := source.PlatformLocal
+	if pipeline.IsSubtitleExt(abs) {
+		if isCompanionSidecar(filepath.Dir(abs), filepath.Base(abs)) {
+			return nil
+		}
+		if isOut, err := w.Store.Read().HasOutputPath(ctx, abs); err != nil {
+			return err
+		} else if isOut {
+			return nil
+		}
+		fsub, _, err := w.Files.Open(abs)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				w.warnOnce(ctx, f, "inbox 字幕檔無法讀取，稍後重試", err)
+			}
+			return nil
+		}
+		data, rerr := io.ReadAll(io.LimitReader(fsub, pipeline.MaxImportBytes+1))
+		_ = fsub.Close()
+		if rerr != nil {
+			w.warnOnce(ctx, f, "inbox 字幕檔無法讀取，稍後重試", rerr)
+			return nil
+		}
+		if len(data) > pipeline.MaxImportBytes {
+			return w.record(ctx, f, "", store.InboxNotMedia, "字幕檔超過大小上限。", "")
+		}
+		if _, _, perr := subtitle.ParseImport(data, subtitle.ImportFormatFromName(abs)); perr != nil {
+			return w.record(ctx, f, "", store.InboxNotMedia, "不是有效的字幕檔："+perr.Error(), "")
+		}
+		platform = source.PlatformSubtitle
+	} else if _, err := w.Media.Probe(ctx, abs); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -378,7 +435,7 @@ func (w *Watcher) process(ctx context.Context, inbox string, f file) error {
 
 	// (4) 新增：inbox 遇到 tombstone 不建立影音、也不移除 tombstone（DEL-R11）。
 	out, err := w.Ingester.IngestLocal(ctx, pipeline.LocalTarget{
-		Key: f.rel, SourcePath: abs, SHA256: sum, Origin: store.OriginInbox,
+		Platform: platform, Key: f.rel, SourcePath: abs, SHA256: sum, Origin: store.OriginInbox,
 	})
 	if err != nil {
 		if ctx.Err() != nil {
