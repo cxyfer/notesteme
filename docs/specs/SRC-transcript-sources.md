@@ -95,7 +95,7 @@ SRC-10 屬於 M4（故事地圖第 5 節），規則是 SRC-R18～R23；其餘�
 
 順序是評估順序：先 `caption_priority` 的各條規則，再 `fallback` 的各個來源。只列最近一次 Probe 的結果；重跑或等待後再檢查時，舊的結果被取代。SRC-R4 的品質檢查只套用在 `fallback` 來源的結果（見待決問題）。
 
-名詞：來源紀錄（provenance）的 `timing` 是這個來源的時間粒度，值為 `word`、`segment`、`cue`、`chunk`、`model`；cue 的 `timing` 是這句時間的來源（SRC-R16）。兩者是不同的欄位，不要混用。Groq 在 M1 的來源紀錄 `timing` 是 `segment`。
+名詞：來源紀錄（provenance）的 `timing` 是這個來源的時間粒度，值為 `word`、`segment`、`cue`、`chunk`、`model`；cue 的 `timing` 是這句時間的來源（SRC-R16）。兩者是不同的欄位，不要混用。Groq 在 M1 的來源紀錄 `timing` 是 `segment`。設定檔 `asr.providers` 的 `openai-compatible` 與 `command` 已接線（2026-12-04）：`openai-compatible` 沿用 OpenAI 相容 client（預設 `https://api.openai.com/v1` 與 `whisper-1`，經 ffmpeg 前處理與切塊），參數放在快取鍵 `asr_providers` 命名空間、資源類別為 `asr`；`command` 透過 `toolexec.Runner` 直接以 argv（無 shell）執行 `command`、禁止對 `command[0]` 做模板替換、僅對 `command[1:]` 與 `output.path` 展開 `{audio}`、`{out}`、`{stem}`、`{lang}`、嚴格以 `env_allowlist` 隔離環境變數、以 `os.OpenRoot(outDir)`（`O_RDONLY|O_NONBLOCK`、限一般檔案、<= 32 MiB）讀取輸出並解析 `whisperx-json`（套用 SRC-R13 幻覺過濾與字詞時間）、`srt`、`vtt`、`notesteme-cues+json`（驗證非負且單調遞增），且估價與費用均為 `$0`。
 
 ### M4：事後出現更好的來源（SRC-10）
 

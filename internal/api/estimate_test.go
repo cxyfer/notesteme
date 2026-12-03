@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/source/youtube"
@@ -38,7 +39,7 @@ func TestEstimateShape(t *testing.T) {
 	}
 	var top map[string]json.RawMessage
 	_ = json.Unmarshal(rec.Body.Bytes(), &top)
-	for k, v := range map[string]string{"total_usd": `0`, "currency": `"USD"`, "prices_as_of": `"2026-11-21"`, "notes": `[]`} {
+	for k, v := range map[string]string{"total_usd": `0`, "currency": `"USD"`, "prices_as_of": `"` + cost.PricesAsOf + `"`, "notes": `[]`} {
 		if got := string(top[k]); got != v {
 			t.Errorf("%s = %s，預期 %s", k, got, v)
 		}

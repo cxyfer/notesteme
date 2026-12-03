@@ -76,7 +76,8 @@ type Deprecation struct {
 // Deprecations 是內建的模型停用公告，以 provider id 為 key。
 //
 // 只放能對照 provider 官方公告確認的資料，並在註解記下來源與查證日期；不要依記憶或第三方文章填入日期。
-// 2026-11-25 查證：程式內建的模型只有 Groq 的 whisper-large-v3-turbo，不在官方停用清單，所以是空的（SEC 待決問題）。
+// 2026-12-04 查證：程式內建的模型（Groq 的 whisper-large-v3-turbo 與 OpenAI 的 whisper-1）目前都沒有官方停用公告，
+// 所以維持為空陣列（SEC-config-secrets.md 第 116 行與 SEC-config-secrets.feature）。
 var Deprecations = map[string][]Deprecation{}
 
 // Info 是目錄中的一個 provider。
@@ -129,6 +130,8 @@ type Catalog struct {
 	Supadata Pinger
 	// Mistral 是設定檔 asr.providers 中 type 為 mistral 的來源（以 provider id 為 key）；nil 時測試回 needs_action。
 	Mistral map[string]Pinger
+	// OpenAICompatible 是設定檔 asr.providers 中 type 為 openai-compatible 的來源（以 provider id 為 key）；nil 時測試回 needs_action。
+	OpenAICompatible map[string]Pinger
 	// HTTP 是 netguard 的 client（ADR-0014）。nil 時 HTTP 類的測試是 permanent。
 	HTTP *http.Client
 	// Deprecations 是停用公告；nil 時用套件的 Deprecations。
@@ -184,8 +187,7 @@ func (c *Catalog) listKind(kind string) []Info {
 		}
 		for id, p := range c.ASR {
 			in := Info{ID: id, Type: p.Type, Kind: KindASR, DefinedIn: DefinedInConfigFile, Testable: true}
-			if p.Type != config.ASRTypeCommand && p.Type != config.ASRTypeMistral {
-				// 設定檔的 openai-compatible 還沒有接上處理流程，也沒有對應的 client 與 API key 來源（SEC 待決問題）。
+			if p.Type != config.ASRTypeCommand && p.Type != config.ASRTypeMistral && p.Type != config.ASRTypeOpenAICompatible {
 				in.Testable = false
 				in.UntestableReason = "這種 provider 還沒有接上處理流程，無法測試連線。"
 			}
@@ -262,6 +264,12 @@ func (c *Catalog) Test(ctx context.Context, id, kind string) (Result, error) {
 			var p Pinger
 			if c.Mistral != nil {
 				p = c.Mistral[id]
+			}
+			err = c.ping(ctx, id, timeout, p, "ASR provider "+id)
+		case config.ASRTypeOpenAICompatible:
+			var p Pinger
+			if c.OpenAICompatible != nil {
+				p = c.OpenAICompatible[id]
 			}
 			err = c.ping(ctx, id, timeout, p, "ASR provider "+id)
 		default:

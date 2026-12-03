@@ -40,6 +40,14 @@ func newProviderCatalog(cfg *config.Config, deps pipeline.Deps) *providers.Catal
 			}
 		}
 	}
+	if len(deps.OpenAICompat) > 0 {
+		c.OpenAICompatible = make(map[string]providers.Pinger, len(deps.OpenAICompat))
+		for id, gc := range deps.OpenAICompat {
+			if p, ok := gc.(providers.Pinger); ok && p != nil {
+				c.OpenAICompatible[id] = p
+			}
+		}
+	}
 	return c
 }
 

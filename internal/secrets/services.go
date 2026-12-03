@@ -60,13 +60,30 @@ type ServiceSettings struct {
 // Services 以 Keyring 加解密並管理各服務商的 API key（SEC-R4、SEC-R6）。
 // last4 每次讀取時由 secrets 表即時解密計算，永不持久化。
 type Services struct {
-	st   *store.Store
-	keys *Keyring
+	st    *store.Store
+	keys  *Keyring
+	extra map[string]bool
 }
 
 // NewServices 建立 Services。
 func NewServices(st *store.Store, keys *Keyring) *Services {
 	return &Services{st: st, keys: keys}
+}
+
+// AllowProviders 允許設定檔中定義的非 command ASR provider ID 透過 /api/settings/services 管理 API key。
+func (s *Services) AllowProviders(ids ...string) {
+	if s.extra == nil {
+		s.extra = make(map[string]bool, len(ids))
+	}
+	for _, id := range ids {
+		if id != "" {
+			s.extra[id] = true
+		}
+	}
+}
+
+func (s *Services) validProvider(id string) bool {
+	return ValidServiceProvider(id) || s.extra[id]
 }
 
 // Get 讀取所有已儲存的服務商 API key，解密後只回傳末四碼。
@@ -77,7 +94,7 @@ func (s *Services) Get(ctx context.Context) (ServiceSettings, error) {
 	}
 	out := ServiceSettings{Providers: make(map[string]ServiceProviderInfo)}
 	for _, info := range list {
-		if info.Kind != ProviderKeyKind || !ValidServiceProvider(info.Name) {
+		if info.Kind != ProviderKeyKind || !s.validProvider(info.Name) {
 			continue
 		}
 		key, ok, err := s.ProviderKey(ctx, info.Name)
@@ -103,7 +120,7 @@ func (s *Services) Put(ctx context.Context, update ServiceSettingsUpdate) (Servi
 	}
 	ops := make([]op, 0, len(update.Providers))
 	for id, u := range update.Providers {
-		if !ValidServiceProvider(id) {
+		if !s.validProvider(id) {
 			return ServiceSettings{}, fmt.Errorf("%w: %s", ErrUnknownProvider, id)
 		}
 		if u.APIKey == nil {
@@ -148,7 +165,7 @@ func (s *Services) Put(ctx context.Context, update ServiceSettingsUpdate) (Servi
 
 // ProviderKey 讀取並解密指定服務商的 API key；尚未儲存時 ok 為 false。
 func (s *Services) ProviderKey(ctx context.Context, id string) (string, bool, error) {
-	if !ValidServiceProvider(id) {
+	if !s.validProvider(id) {
 		return "", false, fmt.Errorf("%w: %s", ErrUnknownProvider, id)
 	}
 	sec, err := s.st.Read().Secret(ctx, ProviderKeyKind, id)

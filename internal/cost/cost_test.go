@@ -558,7 +558,7 @@ func TestPricesAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if list.BuiltinCheckedAt != "2026-07-01" || !list.BuiltinStale || len(list.Prices) != 3 {
+	if list.BuiltinCheckedAt != "2026-07-01" || !list.BuiltinStale || len(list.Prices) != len(builtin) {
 		t.Fatalf("Prices = %+v", list)
 	}
 	// 同一組有覆寫時只列覆寫；依 provider、model 排序。

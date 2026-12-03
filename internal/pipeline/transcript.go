@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/faultpoint"
@@ -200,8 +201,8 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 	// 所以後者要重算快取鍵，否則換 mode 或 model 重跑會命中舊結果。
 	keyFor := func(withFallback bool) string {
 		params := map[string]any{"caption_priority": lang.CaptionPriority, "allow_platform_translated": lang.AllowPlatformTranslated, "fallback": lang.Fallback}
-		if withFallback && slices.Contains(lang.Fallback, supadata.ID) && p.mistral[supadata.ID] == nil {
-			// Supadata 的參數影響結果（若被同名 Mistral provider 覆蓋則改由 asr_providers 納入）。
+		if withFallback && slices.Contains(lang.Fallback, supadata.ID) && !p.isConfiguredASR(supadata.ID) {
+			// Supadata 的參數影響結果（若被同名設定檔 ASR provider 覆蓋則改由 asr_providers 納入）。
 			params["supadata"] = lang.Supadata
 		}
 		if withFallback {
@@ -213,7 +214,7 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 				}
 				// 內建 groq 維持 params["groq"] 以相容既有快取鍵；
 				// 其他 ASR provider（whisper-1 與動態設定的 provider）放入獨立的 asr_providers 命名空間，避免與 fallback 等頂層欄位碰撞。
-				if id == groq.ID && p.mistral[id] == nil {
+				if id == groq.ID && !p.isConfiguredASR(id) {
 					params[id] = f.params(fit, lang)
 					continue
 				}
@@ -663,7 +664,16 @@ func newFetchers(d Deps) map[string]fallbackFetcher {
 			out[id] = mistralFetcher(d, id, mc)
 		}
 	}
+	for id, cc := range d.CommandASR {
+		if cc != nil {
+			out[id] = cmdFetcher(d, id, cc)
+		}
+	}
 	return out
+}
+
+func (p *Pipeline) isConfiguredASR(id string) bool {
+	return p.mistral[id] != nil || p.openAICompat[id] != nil || p.commandASR[id] != nil
 }
 
 // asrSpec 描述一個註冊進 pipeline 的語音轉錄來源：ID、顯示名稱、計價 provider、預設位址與 client。
@@ -689,23 +699,45 @@ func asrSpecs(d Deps) map[string]asrSpec {
 			defaultBaseURL: groq.OpenAIDefaultBaseURL, client: d.Whisper1,
 		}
 	}
+	for id, gc := range d.OpenAICompat {
+		if gc == nil {
+			continue
+		}
+		costProv := id
+		defaultBase := ""
+		switch id {
+		case groq.ID:
+			defaultBase = groq.DefaultBaseURL
+		case groq.OpenAIWhisperID:
+			costProv = "openai"
+			defaultBase = groq.OpenAIDefaultBaseURL
+		case "openai":
+			defaultBase = groq.OpenAIDefaultBaseURL
+		}
+		out[id] = asrSpec{
+			id: id, displayName: providerDisplayName(id), costProvider: costProv,
+			defaultBaseURL: defaultBase, client: gc,
+		}
+	}
 	return out
 }
 
-// prepareASRAudio 檢查 API key 並下載音檔到暫存目錄，回傳音檔路徑、暫存目錄、工具版本與清理函式。
+// prepareASRAudio 檢查 API key（若 configured 不為 nil）並下載音檔到暫存目錄，回傳音檔路徑、暫存目錄、工具版本與清理函式。
 func prepareASRAudio(ctx context.Context, d Deps, id string, configured func(context.Context) (bool, error), noKeyErr error, it store.Item) (path, dir string, versions map[string]string, cleanup func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return "", "", nil, nil, err
 	}
-	ok, err := configured(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			return "", "", nil, nil, ctx.Err()
+	if configured != nil {
+		ok, err := configured(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", "", nil, nil, ctx.Err()
+			}
+			return "", "", nil, nil, &errclass.Error{Class: errclass.ClassRetryable, Source: id, Detail: "讀取 API key 失敗", Err: err}
 		}
-		return "", "", nil, nil, &errclass.Error{Class: errclass.ClassRetryable, Source: id, Detail: "讀取 API key 失敗", Err: err}
-	}
-	if !ok {
-		return "", "", nil, nil, &errclass.Error{Class: errclass.ClassNeedsAction, Source: id, Err: noKeyErr}
+		if !ok {
+			return "", "", nil, nil, &errclass.Error{Class: errclass.ClassNeedsAction, Source: id, Err: noKeyErr}
+		}
 	}
 	src := audioSourceFor(d, it.Platform)
 	if src == nil {
@@ -839,6 +871,49 @@ func mistralFetcher(d Deps, id string, mc Mistral) fallbackFetcher {
 				return nil, err
 			}
 			return &fetchResult{Lang: got.Lang, Cues: got.Cues, Timing: mc.TimingGranularity(), ToolVersions: tv, ASR: asr, DurationS: got.DurationS}, nil
+		},
+	}
+}
+
+// cmdFetcher 是設定檔 asr.providers.<id>（type: command）的本機指令語音轉錄來源（ADR-0006）。
+func cmdFetcher(d Deps, id string, cc CommandASR) fallbackFetcher {
+	spec := cc.Spec()
+	return fallbackFetcher{
+		timing:           cc.TimingGranularity(),
+		isASR:            true,
+		paid:             false,
+		supportsGlossary: false,
+		params: func(it store.Item, _ Language) any {
+			return map[string]any{
+				"type":      config.ASRTypeCommand,
+				"command":   spec.Command,
+				"output":    spec.Output,
+				"timing":    spec.Timing,
+				"lang_hint": groq.LangHint(it.OriginalLang),
+			}
+		},
+		fetch: func(ctx context.Context, it store.Item, _ Language) (*fetchResult, error) {
+			path, dir, tv, cleanup, err := prepareASRAudio(ctx, d, id, nil, nil, it)
+			if err != nil {
+				return nil, err
+			}
+			defer cleanup()
+
+			got, err := cc.Transcribe(ctx, path, dir, groq.LangHint(it.OriginalLang))
+			if err != nil {
+				return nil, err
+			}
+			cues := collapseRepeats(got.Cues)
+			if len(cues) == 0 {
+				return nil, fmt.Errorf("%s：沒有轉錄結果：%w", id, errclass.ErrNoResult)
+			}
+			return &fetchResult{
+				Lang:         got.Lang,
+				Cues:         cues,
+				Timing:       got.Timing,
+				ToolVersions: tv,
+				DurationS:    got.DurationS,
+			}, nil
 		},
 	}
 }

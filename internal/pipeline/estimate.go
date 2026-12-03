@@ -534,7 +534,18 @@ func supadataPlatform(platform string) bool {
 // fallback 依 language.fallback 的順序找第一個有設定、支援這個平台的來源並估價；都沒有時 ExpectedSource 為 nil。
 func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform string) {
 	for _, id := range e.lang.Fallback {
-		// 自訂 Mistral provider 可能覆蓋內建 ID（例如 groq、supadata），必須優先於內建來源分派（同 newFetchers）。
+		// 自訂 ASR provider（command、mistral、openai-compatible）可能覆蓋內建 ID（例如 groq、whisper-1、supadata），
+		// 必須優先於內建來源分派（同 newFetchers）。
+		if e.p.commandASR[id] != nil {
+			if !asrPlatform(platform) {
+				continue
+			}
+			src := id
+			it.ExpectedSource = &src
+			it.ASRUSD = usd(0)
+			it.finish()
+			return
+		}
 		if e.p.mistral[id] != nil {
 			ready, model, customBase, note := e.mistralState(ctx, id)
 			if !ready {
@@ -550,8 +561,23 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			it.finish()
 			return
 		}
-		switch {
-		case id == supadata.ID:
+		_, hasASR := e.asr[id]
+		if e.p.openAICompat[id] != nil || (id != supadata.ID && hasASR) {
+			ready, spec, model, note, customBase := e.asrState(ctx, id)
+			if !ready {
+				it.Notes = append(it.Notes, note)
+				continue
+			}
+			if !asrPlatform(platform) {
+				continue
+			}
+			src := id
+			it.ExpectedSource = &src
+			e.asrPriceFor(ctx, it, spec.costProvider, model, customBase)
+			it.finish()
+			return
+		}
+		if id == supadata.ID {
 			// 與處理時相同：先看來源支不支援這個平台，再看 API key；
 			// 不支援的來源就算設定了 key 也用不上，不該提示使用者去設定。
 			if !supadataPlatform(platform) {
@@ -565,20 +591,6 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			it.ExpectedSource = &src
 			it.ASRUSD = usd(0)
 			e.supadataPrice(ctx, it)
-			it.finish()
-			return
-		case isASR(id):
-			ready, spec, model, note, customBase := e.asrState(ctx, id)
-			if !ready {
-				it.Notes = append(it.Notes, note)
-				continue
-			}
-			if !asrPlatform(platform) {
-				continue
-			}
-			src := id
-			it.ExpectedSource = &src
-			e.asrPriceFor(ctx, it, spec.costProvider, model, customBase)
 			it.finish()
 			return
 		}

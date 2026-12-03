@@ -16,6 +16,9 @@ func TestLookup(t *testing.T) {
 	if p, ok := Lookup("openai", "whisper-1", UnitAudioHour); !ok || p.USDPerUnit != 0.36 {
 		t.Fatalf("whisper-1 = %+v, %v", p, ok)
 	}
+	if p, ok := Lookup("mistral", "voxtral-mini-transcribe-3", UnitAudioHour); !ok || p.USDPerUnit != 0.18 {
+		t.Fatalf("voxtral-mini-transcribe-3 = %+v, %v", p, ok)
+	}
 	for _, c := range [][3]string{
 		{"groq", "unknown-model", "audio_hour"},
 		{"groq", "whisper-large-v3-turbo", "token"},

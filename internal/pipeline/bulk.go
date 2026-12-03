@@ -220,6 +220,8 @@ func (p *Pipeline) estimateTranscript(ctx context.Context, r *store.Repo, it sto
 	dur := itemDurationS(it)
 	call := cost.Call{ItemID: it.ID, Stage: StageTranscript, Provider: src}
 	switch {
+	case p.commandASR[src] != nil:
+		return RerunEstimate{}, nil
 	case p.mistral[src] != nil:
 		if dur <= 0 {
 			return RerunEstimate{Unknown: 1}, nil
@@ -227,9 +229,10 @@ func (p *Pipeline) estimateTranscript(ctx context.Context, r *store.Repo, it sto
 		base, model := p.mistral[src].Endpoint()
 		call.Model, call.Unit, call.Units = model, cost.UnitAudioHour, dur/3600
 		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(mistral.DefaultBaseURL, "/")
-	case src == supadata.ID:
-		call.Model, call.Unit, call.Units = supadata.PriceModel, cost.UnitCredit, supadata.EstimateCredits(lang.Supadata.Mode, dur)
-	case isASR(src) && dur > 0:
+	case p.openAICompat[src] != nil || (src != supadata.ID && p.asr[src].client != nil):
+		if dur <= 0 {
+			return RerunEstimate{Unknown: 1}, nil
+		}
 		asr, ok := p.asr[src]
 		if !ok {
 			return RerunEstimate{Unknown: 1}, nil
@@ -238,6 +241,8 @@ func (p *Pipeline) estimateTranscript(ctx context.Context, r *store.Repo, it sto
 		call.Provider = asr.costProvider
 		call.Model, call.Unit, call.Units = model, cost.UnitAudioHour, dur/3600
 		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(asr.defaultBaseURL, "/")
+	case src == supadata.ID:
+		call.Model, call.Unit, call.Units = supadata.PriceModel, cost.UnitCredit, supadata.EstimateCredits(lang.Supadata.Mode, dur)
 	default:
 		return RerunEstimate{Unknown: 1}, nil
 	}
