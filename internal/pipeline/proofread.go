@@ -653,15 +653,14 @@ func (p *Pipeline) prfChunk(ctx context.Context, t store.Task, run store.StageRu
 	if done {
 		return result{task: taskDone, keepState: true}, nil
 	}
-	if p.batchEligible(t, run, w.b.cfg, eff, pl) {
-		if handled, err := p.submitBatch(ctx, t, run, it, w.batchWork()); handled || err != nil {
-			return result{parked: err == nil}, err
-		}
+	if handled, err := p.trySubmitBatch(ctx, t, run, it, w.b.cfg, eff, pl, w.batchWork()); handled || err != nil {
+		return result{parked: err == nil}, err
 	}
-	client, err := p.llm.Client(ctx, w.b.cfg.Provider)
+	client, prov, release, err := p.llm.ClientWithConfig(ctx, w.b.cfg.Provider)
 	if err != nil {
 		return result{}, err
 	}
+	defer release()
 	m := p.newMeter(t, run, it, w.b.cfg.Provider, w.b.cfg.Model)
 	retry := ""
 	if pl.Batch != nil {
@@ -670,7 +669,7 @@ func (p *Pipeline) prfChunk(ctx context.Context, t store.Task, run store.StageRu
 	opts := w.runOptions(retry)
 	opts.Client = client
 	opts.Timeout = p.chunkTimeout(t)
-	opts.BeforeRequest = m.then(p.trnLimiter(w.b.cfg.Provider, false))
+	opts.BeforeRequest = m.then(p.trnLimiterFor(prov, false))
 	opts.AfterRequest = m.afterFunc()
 	res, err := llm.RunChunk(ctx, opts)
 	if err != nil {

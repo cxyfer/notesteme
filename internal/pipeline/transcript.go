@@ -206,9 +206,10 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 			params["supadata"] = lang.Supadata
 		}
 		if withFallback {
+			src := p.currentSources()
 			var asrParams map[string]any
 			for _, id := range lang.Fallback {
-				f, ok := p.fetchers[id]
+				f, ok := src.fetchers[id]
 				if !ok || !(id == groq.ID || f.isASR) || f.params == nil {
 					continue
 				}
@@ -673,7 +674,8 @@ func newFetchers(d Deps) map[string]fallbackFetcher {
 }
 
 func (p *Pipeline) isConfiguredASR(id string) bool {
-	return p.mistral[id] != nil || p.openAICompat[id] != nil || p.commandASR[id] != nil
+	src := p.currentSources()
+	return src.mistral[id] != nil || src.openAICompat[id] != nil || src.commandASR[id] != nil
 }
 
 // asrSpec 描述一個註冊進 pipeline 的語音轉錄來源：ID、顯示名稱、計價 provider、預設位址與 client。
@@ -992,9 +994,10 @@ func (p *Pipeline) runFallback(ctx context.Context, it store.Item, lang Language
 	var held *heldPaid
 	// budgetNote 非空代表後面的付費來源因為預算被擋下，改採用已付費的暫留結果（COST 待決問題 C17）。
 	budgetNote := ""
+	srcSnap := p.currentSources()
 sources:
 	for _, id := range lang.Fallback {
-		f, ok := p.fetchers[id]
+		f, ok := srcSnap.fetchers[id]
 		if !ok {
 			decisions = append(decisions, transcript.Decision{Source: id, State: transcript.StateUnavailable, Reason: transcript.ReasonNotConfigured})
 			notConfigured = true

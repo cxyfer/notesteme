@@ -56,6 +56,9 @@ type Deps struct {
 	AllowPrivate Allowlist
 	// Allowlist 是額外允許的網段，與 AllowPrivate.Prefixes 合併使用；保留給只需要網段的呼叫端。
 	Allowlist []netip.Prefix
+	// RequirePrivateForHTTP 為 true 時，明文 http:// 請求於實際撥接 IP 層強制要求
+	// 目的 IP 屬私網／loopback／link-local（非 metadata）且命中 AllowPrivate（帶憑證連線使用）。
+	RequirePrivateForHTTP bool
 }
 
 // mergedAllowlist 把 AllowPrivate 與舊的 Allowlist 網段合併成一份（複製，不共用底層陣列）。
@@ -109,10 +112,59 @@ var blockedPrefixes = []netip.Prefix{
 
 // 內嵌 IPv4 位址的 IPv6 轉換前綴；內嵌的 IPv4 要依同一套政策檢查，否則可用它們繞過 IPv4 的封鎖。
 var (
-	nat64  = netip.MustParsePrefix("64:ff9b::/96") // NAT64（RFC 6052）
-	sixto4 = netip.MustParsePrefix("2002::/16")    // 6to4（RFC 3056）：IPv4 在第 2–5 byte
-	teredo = netip.MustParsePrefix("2001::/32")    // Teredo（RFC 4380）：server 在第 4–7 byte，client 在最後 4 byte 且反相
+	nat64       = netip.MustParsePrefix("64:ff9b::/96") // NAT64（RFC 6052）
+	sixto4      = netip.MustParsePrefix("2002::/16")    // 6to4（RFC 3056）：IPv4 在第 2–5 byte
+	teredo      = netip.MustParsePrefix("2001::/32")    // Teredo（RFC 4380）：server 在第 4–7 byte，client 在最後 4 byte 且反相
+	cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
 )
+
+// isPrivateForHTTP 回報 ip 是否屬允許明文 http:// 傳送憑證的私有／本機網段（排除公網、multicast、unspecified）。
+func isPrivateForHTTP(ip netip.Addr) bool {
+	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || cgnatPrefix.Contains(ip)
+}
+
+// AllowPrivateHTTP 檢查帶憑證的明文 http:// 目的 IP 是否同時為私網／本機（非 metadata）且命中 allowlist。
+func AllowPrivateHTTP(host string, ip netip.Addr, allow Allowlist) error {
+	return checkPrivateHTTP(host, ip, allow)
+}
+
+// checkPrivateHTTP 在撥接層強制帶憑證的 http:// 連線同時滿足：
+//  1. 目的 IP 非雲端 metadata 位址，且屬私網／loopback／link-local；
+//  2. 命中設定檔 allow_private（IP 網段或主機名稱）。
+func checkPrivateHTTP(host string, ip netip.Addr, allow Allowlist) error {
+	ip = ip.Unmap().WithZone("")
+	if !ip.IsValid() {
+		return fmt.Errorf("%w: 無效的位址", ErrBlockedAddress)
+	}
+	if nat64.Contains(ip) {
+		b := ip.As16()
+		return checkPrivateHTTP(host, netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), allow)
+	}
+	if sixto4.Contains(ip) {
+		b := ip.As16()
+		return checkPrivateHTTP(host, netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), allow)
+	}
+	if teredo.Contains(ip) {
+		b := ip.As16()
+		if err := checkPrivateHTTP(host, netip.AddrFrom4([4]byte{b[4], b[5], b[6], b[7]}), allow); err != nil {
+			return err
+		}
+		return checkPrivateHTTP(host, netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]}), allow)
+	}
+	if slices.Contains(metadataAddrs, ip) {
+		return fmt.Errorf("%w: %s 是雲端 metadata 位址", ErrBlockedAddress, ip)
+	}
+	if !isPrivateForHTTP(ip) {
+		return fmt.Errorf("%w: %s 非私有或本機位址，不允許以 http 傳送憑證", ErrBlockedAddress, ip)
+	}
+	if !allow.containsIP(ip) && !allow.containsHost(host) {
+		return fmt.Errorf("%w: %s 未列於 allow_private", ErrBlockedAddress, ip)
+	}
+	return nil
+}
 
 // checkIP 依政策檢查要連線的 IP；被擋下時回傳包含 ErrBlockedAddress 的錯誤。
 // host 是網址中的主機名稱（IP 字面值時為 IP 字串）。
@@ -193,6 +245,14 @@ func SystemDeps() Deps {
 // 通過的才交給 Dialer；全部被擋下時錯誤符合 ErrBlockedAddress。
 // 每次連線嘗試有 10 秒逾時；TLS 握手 10 秒、等待回應標頭 30 秒（GRD-R5）。
 func Transport(d Deps) *http.Transport {
+	return transportWithCheck(d, checkIP)
+}
+
+func privateHTTPTransport(d Deps) *http.Transport {
+	return transportWithCheck(d, checkPrivateHTTP)
+}
+
+func transportWithCheck(d Deps, checkFn func(host string, ip netip.Addr, allow Allowlist) error) *http.Transport {
 	res, dialer := d.Resolver, d.Dialer
 	allow := d.mergedAllowlist()
 	return &http.Transport{
@@ -202,7 +262,7 @@ func Transport(d Deps) *http.Transport {
 			if res == nil || dialer == nil {
 				return nil, ErrNoDialer
 			}
-			return dial(ctx, res, dialer, allow, network, addr)
+			return dialWithCheck(ctx, res, dialer, allow, checkFn, network, addr)
 		},
 		TLSClientConfig:       &tls.Config{RootCAs: d.RootCAs, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout:   tlsHandshakeTimeout,
@@ -211,6 +271,10 @@ func Transport(d Deps) *http.Transport {
 }
 
 func dial(ctx context.Context, res Resolver, dialer Dialer, allow Allowlist, network, addr string) (net.Conn, error) {
+	return dialWithCheck(ctx, res, dialer, allow, checkIP, network, addr)
+}
+
+func dialWithCheck(ctx context.Context, res Resolver, dialer Dialer, allow Allowlist, checkFn func(string, netip.Addr, Allowlist) error, network, addr string) (net.Conn, error) {
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -235,7 +299,7 @@ func dial(ctx context.Context, res Resolver, dialer Dialer, allow Allowlist, net
 	for _, ip := range ips {
 		ip = ip.Unmap()
 		// 只連通過政策的 IP；被擋下的略過。
-		if err := checkIP(host, ip, allow); err != nil {
+		if err := checkFn(host, ip, allow); err != nil {
 			blockedErrs = append(blockedErrs, fmt.Errorf("%w（主機 %s）", err, host))
 			continue
 		}

@@ -863,14 +863,28 @@ describe("影音詳情：重新處理", () => {
     expect(await within(dialog).findByText("這部影音在垃圾桶中。還原後就能再使用。")).toBeTruthy();
   });
 
-  it("重跑對話框依選定 provider 提供模型 datalist 建議並允許自訂模型", async () => {
+  it("重跑對話框透過 effective-providers 取得 D5 生效 provider、提供模型下拉並允許切換自訂模型", async () => {
     const api = itemApi({
       routes: {
+        "GET /api/items/{id}/effective-providers": (req) => ({
+          profile: req.url.searchParams.get("profile") ?? "default",
+          stages: {
+            correct: {
+              executor: "api",
+              provider: req.url.searchParams.get("profile") === "fast" ? "anthropic" : "openai",
+              model: "gpt-4.1-mini",
+            },
+          },
+        }),
         "GET /api/providers/{id}/models": (req) => ({
           provider: req.params.id,
           kind: "llm",
-          models: [{ id: "gpt-4.1-mini" }, { id: "gpt-4.1" }],
+          models:
+            req.params.id === "anthropic"
+              ? [{ id: "claude-sonnet-4" }]
+              : [{ id: "gpt-4.1-mini" }, { id: "gpt-4.1" }],
           cached: false,
+          scoped: false,
         }),
         "POST /api/items/{id}/rerun": () => detail(item(1), DONE_ALL),
       },
@@ -879,22 +893,29 @@ describe("影音詳情：重新處理", () => {
     await userEvent.click(screen.getByRole("button", { name: "重新處理…" }));
     const dialog = await screen.findByRole("dialog", { name: "重新處理" });
     await userEvent.selectOptions(within(dialog).getByLabelText("從哪個步驟開始"), "correct");
-    fireEvent.change(within(dialog).getByLabelText("Provider"), { target: { value: "openai" } });
-    const modelInput = within(dialog).getByLabelText("模型") as HTMLInputElement;
-    const listId = modelInput.getAttribute("list");
-    expect(listId).toBeTruthy();
+    // 不呼叫 admin 的 /api/settings/stages，改由 /effective-providers 載入生效 provider（openai）的模型清單
+    const modelSelect = (await within(dialog).findByRole("combobox", {
+      name: "模型",
+    })) as HTMLSelectElement;
     await waitFor(() => {
-      const opts = [...document.getElementById(listId!)!.querySelectorAll("option")];
-      expect(opts.map((o) => o.value)).toEqual(["gpt-4.1-mini", "gpt-4.1"]);
+      expect([...modelSelect.options].map((o) => o.value)).toContain("gpt-4.1-mini");
+      expect([...modelSelect.options].map((o) => o.value)).toContain("gpt-4.1");
     });
-    fireEvent.change(modelInput, { target: { value: "custom-model-x" } });
+    expect(api.calls("GET", "/api/settings/stages")).toHaveLength(0);
+    expect(api.calls("GET", "/api/items/item-1/effective-providers")).toHaveLength(1);
+
+    // 切換為手動輸入並送出（未手填 provider 時只提交 model，不覆寫繼承的 provider）
+    await userEvent.click(within(dialog).getByRole("button", { name: "改用手動輸入模型 ID" }));
+    fireEvent.change(within(dialog).getByLabelText("模型"), {
+      target: { value: "custom-model-x" },
+    });
     await userEvent.click(within(dialog).getByRole("button", { name: "從校正重新處理" }));
     await waitFor(() => expect(api.calls("POST", "/api/items/item-1/rerun")).toHaveLength(1));
     expect(
       JSON.parse(api.calls("POST", "/api/items/item-1/rerun")[0]!.init.body as string),
     ).toEqual({
       from: "correct",
-      overrides: { stages: { correct: { provider: "openai", model: "custom-model-x" } } },
+      overrides: { stages: { correct: { model: "custom-model-x" } } },
     });
   });
 });

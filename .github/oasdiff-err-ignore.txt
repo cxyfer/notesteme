@@ -1,2 +1,10 @@
 # PR #40: 新增 proofread 階段至 GET /api/items/{id}/chunks 回應的 stage enum。
 GET /api/items/{id}/chunks added the new `proofread` enum value to the `chunks/items/stage` response property for the response status `200`
+
+# Issue #50: 支援 DB 管理的 API provider（defined_in 新增 database，POST /api/providers 由 501 stub 實作為 201 Created 與強型別請求體）。
+GET /api/providers added the new `database` enum value to the `providers/items/defined_in` response property for the response status `200`
+GET /api/providers/{id} added the new `database` enum value to the `defined_in` response property for the response status `200`
+POST /api/providers added the new required request property `id`
+POST /api/providers added the new required request property `kind`
+POST /api/providers added the new required request property `type`
+POST /api/providers removed the success response with the status `200`

@@ -206,9 +206,10 @@ func (p *Pipeline) estimateTranscript(ctx context.Context, r *store.Repo, it sto
 			break
 		}
 	}
+	srcSnap := p.currentSources()
 	if src == "" {
 		for _, id := range lang.Fallback {
-			if _, ok := p.fetchers[id]; ok && p.isPaidSource(id) {
+			if _, ok := srcSnap.fetchers[id]; ok && p.isPaidSource(id) {
 				return RerunEstimate{Unknown: 1}, nil
 			}
 		}
@@ -220,20 +221,20 @@ func (p *Pipeline) estimateTranscript(ctx context.Context, r *store.Repo, it sto
 	dur := itemDurationS(it)
 	call := cost.Call{ItemID: it.ID, Stage: StageTranscript, Provider: src}
 	switch {
-	case p.commandASR[src] != nil:
+	case srcSnap.commandASR[src] != nil:
 		return RerunEstimate{}, nil
-	case p.mistral[src] != nil:
+	case srcSnap.mistral[src] != nil:
 		if dur <= 0 {
 			return RerunEstimate{Unknown: 1}, nil
 		}
-		base, model := p.mistral[src].Endpoint()
+		base, model := srcSnap.mistral[src].Endpoint()
 		call.Model, call.Unit, call.Units = model, cost.UnitAudioHour, dur/3600
 		call.CustomBase = strings.TrimRight(base, "/") != strings.TrimRight(mistral.DefaultBaseURL, "/")
-	case p.openAICompat[src] != nil || (src != supadata.ID && p.asr[src].client != nil):
+	case srcSnap.openAICompat[src] != nil || (src != supadata.ID && srcSnap.asr[src].client != nil):
 		if dur <= 0 {
 			return RerunEstimate{Unknown: 1}, nil
 		}
-		asr, ok := p.asr[src]
+		asr, ok := srcSnap.asr[src]
 		if !ok {
 			return RerunEstimate{Unknown: 1}, nil
 		}

@@ -79,6 +79,8 @@ type Server struct {
 	services *secrets.Services
 	// providerCatalog 是設定頁的 provider 目錄與測試連線（SEC-R11）；pipeline 建立時才有 LLM 與字幕來源。
 	providerCatalog *providers.Catalog
+	// providerCoord 統籌 DB provider CRUD、模型範圍、Services 換鍵與統一快照原子發布（Issue #50）。
+	providerCoord *ProviderCoordinator
 	// hub 是 Client 的 Hub 設定（HSHR）；startPipeline 建立。
 	hub *hubsettings.Settings
 	// cookies 加密存放平台 cookie，並提供 yt-dlp 用的暫存檔（SEC-R7）；startPipeline 建立。
@@ -308,10 +310,28 @@ func (s *Server) startPipeline(ctx context.Context, env Env, cfg *config.Config,
 		},
 	})
 	s.assStyles = assstyle.New(s.store)
-	// LLM provider：內建的加上設定檔 llm.providers 的；同一個 Registry 也回答處理方案驗證的「provider 存在嗎」（PRF-R4）。
-	deps.LLM = s.llmRegistry(env, cfg, deps.HTTP)
+	// 帶憑證的 API provider（LLM、ASR、探索與測試）一律走 NewCredentialClient：禁轉址且明文 http:// 強制私網＋allow_private。
+	credHTTP := netguard.NewCredentialClient(s.netw)
+	// LLM provider：內建的加上設定檔 llm.providers 與 DB api_providers；由 ProviderCoordinator 統一原子發布。
+	deps.LLM = s.llmRegistry(env, cfg, credHTTP)
+	s.providerCoord = newProviderCoordinator(s.store, s.services, cfg, env.Vars, credHTTP, s.netw.AllowPrivate, runner, log, deps.LLM)
+	skipProviderDB := false
+	if env.Test != nil && env.Test.Migrations != nil {
+		ver, err := s.store.SchemaVersion(ctx)
+		if err != nil {
+			return err
+		}
+		skipProviderDB = ver < 40
+	}
+	if err := s.providerCoord.Init(ctx, skipProviderDB); err != nil {
+		return err
+	}
+	deps.SourcesSnapshot = s.providerCoord.SourcesSnapshot
+	if !skipProviderDB {
+		deps.TxProviders = s.providerCoord.TxProviderCatalog
+	}
 	deps.Providers, deps.Prompts = deps.LLM, promptResolver{s.prompts}
-	s.providerCatalog = newProviderCatalog(cfg, deps)
+	s.providerCatalog = s.providerCoord.Catalog()
 	// vault 與 hook 只能在設定檔定義（VAULT-R1、R10）：處理方案只能引用這些 id。
 	deps.Outputs = outputCatalog{vaults: cfg.Vaults, hooks: cfg.Hooks}
 	deps.Vaults, deps.Hooks = vaultDefs(cfg)
@@ -341,6 +361,7 @@ func (s *Server) startPipeline(ctx context.Context, env Env, cfg *config.Config,
 	s.disk = diskusage.New(cfg.Data, env.Clock)
 	pl = pipeline.New(deps)
 	s.pipeline = pl
+	s.providerCoord.AttachPipeline(pl)
 	s.worker = worker.New(s.queue, s.pipeline, env.Clock, log)
 	// 永久刪除要結束殘留的任務，所以 pipeline 需要 worker（worker 在 pipeline 之後才建立）。
 	s.pipeline.SetTaskCanceller(s.worker)

@@ -925,6 +925,55 @@ func parseTime(s string) (int64, error) {
 	return int64(f * 1000), nil
 }
 
+// EffectiveStageProvider 是單一 LLM 步驟依 D5 規則合成後的生效執行器、provider 與 model。
+type EffectiveStageProvider struct {
+	Executor string `json:"executor"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+}
+
+// ItemEffectiveProvidersResult 是 GET /api/items/{id}/effective-providers 的回應。
+type ItemEffectiveProvidersResult struct {
+	Profile string                            `json:"profile"`
+	Stages  map[string]EffectiveStageProvider `json:"stages"`
+}
+
+type itemEffectiveProvidersInput struct {
+	ID      string `path:"id" doc:"影音 ID 或短代號"`
+	Profile string `query:"profile" doc:"選填：模擬套用指定的處理方案名稱；省略時使用影音記錄的處理方案或預設處理方案"`
+}
+
+type itemEffectiveProvidersOutput struct {
+	Body ItemEffectiveProvidersResult
+}
+
+func (rt *routes) getItemEffectiveProviders(ctx context.Context, in *itemEffectiveProvidersInput) (*itemEffectiveProvidersOutput, error) {
+	if err := requireScope(ctx, auth.ScopeRead); err != nil {
+		return nil, err
+	}
+	if rt.d.Pipeline == nil {
+		return nil, rt.noPipeline(ctx)
+	}
+	res, err := rt.d.Pipeline.EffectiveStageProviders(ctx, in.ID, strings.TrimSpace(in.Profile))
+	if err != nil {
+		return nil, rt.mapErr(ctx, err)
+	}
+	stages := make(map[string]EffectiveStageProvider, len(res.Stages))
+	for k, v := range res.Stages {
+		stages[k] = EffectiveStageProvider{
+			Executor: v.Executor,
+			Provider: v.Provider,
+			Model:    v.Model,
+		}
+	}
+	return &itemEffectiveProvidersOutput{
+		Body: ItemEffectiveProvidersResult{
+			Profile: res.Profile,
+			Stages:  stages,
+		},
+	}, nil
+}
+
 // ---- 設定 ----
 
 type settingsInput struct {

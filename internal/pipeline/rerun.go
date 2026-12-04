@@ -68,6 +68,9 @@ func (p *Pipeline) Rerun(ctx context.Context, itemID string, req RerunRequest) (
 		if err != nil {
 			return err
 		}
+		if err := p.validateComposedIn(ctx, r, prep.eff); err != nil {
+			return err
+		}
 		snap, err := r.EnsureSnapshotLayers(ctx, sha, cfgJSON, layersJSON)
 		if err != nil {
 			return err

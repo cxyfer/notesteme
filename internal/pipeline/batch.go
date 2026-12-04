@@ -172,21 +172,81 @@ func stageBatch(eff Effective, stage string) string {
 	return BatchOff
 }
 
-// batchEligible 判斷 chunk 任務是否改用 Batch API（BATCH-R1）：處理方案設定 auto、優先序是 subscription 或 backfill、
-// executor 是 api、provider 是內建 base_url 的 anthropic 或 openai。已經從 batch 改走一般 API 的任務不再送進 batch。
-// LLM 引擎的步驟（segment、correct、chapters、note、summary）由 llmChunk 呼叫，translate 由 trnChunk 呼叫。
-func (p *Pipeline) batchEligible(t store.Task, run store.StageRun, cfg StageConfig, eff Effective, pl llmPayload) bool {
-	if pl.Batch != nil || p.llm == nil || t.ChunkIndex == nil || t.Executor != queue.ExecutorBuiltin {
+// batchTaskEligible 檢查單一任務本身是否符合改走 Batch API 的條件（不查 provider 註冊表）。
+func batchTaskEligible(t store.Task, run store.StageRun, eff Effective, pl llmPayload) bool {
+	if pl.Batch != nil || t.ChunkIndex == nil || t.Executor != queue.ExecutorBuiltin {
 		return false
 	}
 	if t.Priority > queue.PrioritySubscription || run.Executor != ExecutorAPI {
 		return false
 	}
-	if !slices.Contains(batchStages, run.Stage) || stageBatch(eff, run.Stage) != BatchAuto {
+	return slices.Contains(batchStages, run.Stage) && stageBatch(eff, run.Stage) == BatchAuto
+}
+
+// batchEligible 保留供內部與測試呼叫：檢查任務條件與 provider 是否支援 Batch API。
+func (p *Pipeline) batchEligible(t store.Task, run store.StageRun, cfg StageConfig, eff Effective, pl llmPayload) bool {
+	if p.llm == nil || !batchTaskEligible(t, run, eff, pl) {
 		return false
 	}
 	prov, ok := p.llm.Provider(cfg.Provider)
 	return ok && llm.BatchSupported(prov)
+}
+
+// trySubmitBatch 以單次快照讀取合併 batchEligible 檢查與 submitBatch 送出，並在 InsertBatch 交易內
+// 核對資料庫生效中的 provider／金鑰單調版本，封閉交易提交與快照發布間的競態窗口。
+func (p *Pipeline) trySubmitBatch(ctx context.Context, t store.Task, run store.StageRun, it store.Item, cfg StageConfig, eff Effective, pl llmPayload, w *batchWork) (bool, error) {
+	if p.llm == nil || !batchTaskEligible(t, run, eff, pl) {
+		return false, nil
+	}
+	var (
+		api      BatchAPI
+		ver      llm.ProviderVersion
+		checkVer bool
+	)
+	if p.batchAPIFor != nil {
+		prov, ok := p.llm.Provider(cfg.Provider)
+		if !ok || !llm.BatchSupported(prov) {
+			return false, nil
+		}
+		var err error
+		api, err = p.batchAPIFor(ctx, cfg.Provider)
+		if err != nil {
+			return false, nil
+		}
+	} else {
+		client, prov, v, release, err := p.llm.ClientWithConfigAndVersion(ctx, cfg.Provider)
+		if err != nil {
+			// 沒有 key 等問題交給一般 API 路徑回報（LLM-R12）。
+			return false, nil
+		}
+		defer release()
+		if !llm.BatchSupported(prov) {
+			return false, nil
+		}
+		bc := llm.NewBatchClient(client)
+		if bc == nil {
+			return false, nil
+		}
+		api = bc
+		ver = v
+		checkVer = p.llm.Snapshot != nil
+	}
+	return p.submitBatchWithAPI(ctx, t, run, it, w, api, ver, checkVer)
+}
+
+func verifyBatchProviderVersionTx(ctx context.Context, tx *store.Repo, provider string, ver llm.ProviderVersion) error {
+	if ver.DefinedIn == "database" {
+		row, err := tx.GetAPIProvider(ctx, provider)
+		if err != nil || row.Version != ver.Revision {
+			return errBatchSkip
+		}
+		return nil
+	}
+	rev, err := tx.ServiceKeyRevision(ctx, provider)
+	if err != nil || rev != ver.Revision {
+		return errBatchSkip
+	}
+	return nil
 }
 
 // batchWaitingState 是等待 batch 的步驟狀態（BATCH-R3）。
@@ -221,12 +281,16 @@ var errBatchSkip = errors.New("pipeline: 這次不送 batch")
 // submitBatch 把已領取的 chunk 任務 t 與同一輪其他符合的任務送成一個 batch（BATCH-R2）。
 // handled 為 false 時呼叫端照一般 API 執行；t 自己超過預算時回傳 budget_blocked（呼叫端照 COST-R8 處理）。
 func (p *Pipeline) submitBatch(ctx context.Context, t store.Task, run store.StageRun, it store.Item, w *batchWork) (bool, error) {
-	provider, model := w.provider, w.model
-	api, err := p.batchAPI(ctx, provider)
+	api, err := p.batchAPI(ctx, w.provider)
 	if err != nil {
 		// 沒有 key 等問題交給一般 API 的路徑回報（LLM-R12）。
 		return false, nil
 	}
+	return p.submitBatchWithAPI(ctx, t, run, it, w, api, llm.ProviderVersion{}, false)
+}
+
+func (p *Pipeline) submitBatchWithAPI(ctx context.Context, t store.Task, run store.StageRun, it store.Item, w *batchWork, api BatchAPI, ver llm.ProviderVersion, checkVer bool) (bool, error) {
+	provider, model := w.provider, w.model
 	own, err := llm.ChunkRequest(w.opts)
 	if err != nil {
 		return false, err
@@ -241,6 +305,11 @@ func (p *Pipeline) submitBatch(ctx context.Context, t store.Task, run store.Stag
 	var reqs []llm.BatchRequest
 	err = p.st.Tx(ctx, func(tx *store.Repo) error {
 		entries, reqs = nil, nil
+		if checkVer {
+			if err := verifyBatchProviderVersionTx(ctx, tx, provider, ver); err != nil {
+				return err
+			}
+		}
 		runs, err := tx.StageRunsByItem(ctx, it.ID)
 		if err != nil {
 			return err
@@ -380,7 +449,7 @@ func (p *Pipeline) batchCandidate(ctx context.Context, r *store.Repo, c store.Ta
 	if len(c.Payload) > 0 && json.Unmarshal(c.Payload, &pl) != nil {
 		return batchItem{}, false
 	}
-	if pl.Phase != llmPhaseChunk || !p.batchEligible(c, run, cfg, eff, pl) {
+	if pl.Phase != llmPhaseChunk || !batchTaskEligible(c, run, eff, pl) {
 		return batchItem{}, false
 	}
 	w, done, err := p.prepareBatchWork(ctx, r, c, run, it, eff)

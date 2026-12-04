@@ -63,15 +63,15 @@ func humaRequireOwner(what string) func(huma.Context, func(huma.Context)) {
 	}
 }
 
-// registerScoped 註冊需要指定 scope 的 Huma 路由，讓權限檢查在讀取／驗證請求本體之前先執行。
+// registerScoped 註冊需要指定 scope 的 Huma 路由，將權限檢查前置於所有 route middleware 與讀取／驗證請求本體之前。
 func registerScoped[I, O any](api huma.API, op huma.Operation, scope string, handler func(context.Context, *I) (*O, error)) {
-	op.Middlewares = append(op.Middlewares, humaRequireScope(scope))
+	op.Middlewares = append(huma.Middlewares{humaRequireScope(scope)}, op.Middlewares...)
 	huma.Register(api, op, handler)
 }
 
-// registerOwnerOnly 註冊只有 owner 可以呼叫的 Huma 路由，在讀取／驗證請求本體之前先拒絕 token。
+// registerOwnerOnly 註冊只有 owner 可以呼叫的 Huma 路由，將 owner 檢查前置於所有 route middleware 與讀取／驗證請求本體之前。
 func registerOwnerOnly[I, O any](api huma.API, op huma.Operation, what string, handler func(context.Context, *I) (*O, error)) {
-	op.Middlewares = append(op.Middlewares, humaRequireOwner(what))
+	op.Middlewares = append(huma.Middlewares{humaRequireOwner(what)}, op.Middlewares...)
 	huma.Register(api, op, handler)
 }
 

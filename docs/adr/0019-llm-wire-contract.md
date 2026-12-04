@@ -3,6 +3,7 @@
 - 狀態：已採納
 - 日期：2026-11-22
 - 修訂：2026-11-22，S3 審查（尚未合併）：共用連線池、chunk 的時間上限、insufficient_quota、錯誤摘要只留 error.type、額外欄位一律拒絕、語言代碼過濾、provider id 撞名
+- 修訂：2026-12-04，Issue #50：支援資料庫 API provider 與模型白名單，執行期改由統一不可變原子快照發布並依版本化 `limitKey`（`<id>@<configRev>`）隔離限流桶；明確維持一般 Rerun 兩層 LLM 快取契約（鍵值含 `provider` 與 `model`，不含端點版本，修改端點／協定後所有實際新送出請求立即套用新版本）。
 
 ## 背景
 

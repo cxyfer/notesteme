@@ -231,25 +231,26 @@ func (p *Pipeline) isASRSource(sourceID string) bool {
 	if p == nil {
 		return false
 	}
-	return p.fetchers[sourceID].isASR
+	return p.currentSources().fetchers[sourceID].isASR
 }
 
 func (p *Pipeline) isPaidSource(sourceID string) bool {
-	if p != nil && p.commandASR[sourceID] != nil {
+	if p == nil {
+		return paidSource(sourceID)
+	}
+	src := p.currentSources()
+	if src.commandASR[sourceID] != nil {
 		return false
 	}
 	if paidSource(sourceID) {
 		return true
 	}
-	if p == nil {
-		return false
-	}
-	return p.fetchers[sourceID].paid
+	return src.fetchers[sourceID].paid
 }
 
 func (p *Pipeline) sourceSupports(id, platform string) bool {
 	if p != nil {
-		if f, ok := p.fetchers[id]; ok {
+		if f, ok := p.currentSources().fetchers[id]; ok {
 			return f.supports == nil || f.supports(platform)
 		}
 	}

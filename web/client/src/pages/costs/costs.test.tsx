@@ -201,4 +201,82 @@ describe("成本頁", () => {
       unit_type: "output_mtok",
     });
   });
+
+  it("計價表新增對話框：audio_hour 選 whisper-1 提交 provider=openai 並以 whisper-1/asr 查詢模型、允許 Gemini", async () => {
+    const api = costsApi({
+      "GET /api/providers": () => ({
+        providers: [
+          {
+            id: "gemini",
+            kind: "llm",
+            type: "gemini",
+            defined_in: "builtin",
+            editable: false,
+            testable: true,
+            enabled_models: [],
+            model_scoping: false,
+            deprecations: [],
+          },
+          {
+            id: "whisper-1",
+            kind: "asr",
+            type: "openai-compatible",
+            defined_in: "builtin",
+            editable: false,
+            testable: true,
+            enabled_models: [{ id: "whisper-1" }],
+            model_scoping: true,
+            deprecations: [],
+          },
+        ],
+      }),
+      "GET /api/providers/{id}/models": (req) => ({
+        provider: req.params.id,
+        kind: req.url.searchParams.get("kind") ?? "llm",
+        models:
+          req.params.id === "whisper-1" ? [{ id: "whisper-1" }] : [{ id: "gemini-2.5-flash" }],
+        cached: false,
+        scoped: req.params.id === "whisper-1",
+      }),
+      "PUT /api/prices": () => ({}),
+    });
+    signIn();
+    const user = userEvent.setup();
+    renderRoute("/costs");
+    await screen.findByRole("table", { name: "計價表" });
+    await user.click(screen.getByRole("button", { name: "新增單價" }));
+    const dialog = await screen.findByRole("dialog", { name: "設定單價" });
+
+    // LLM 單位允許選擇 Gemini
+    await within(dialog).findByRole("option", { name: "gemini" });
+    const provSelect = within(dialog).getByLabelText("Provider") as HTMLSelectElement;
+    expect([...provSelect.options].map((o) => o.value)).toContain("gemini");
+
+    // 切換單位為 audio_hour 並選 whisper-1 → 表單 provider 映射為 openai 且模型查詢 whisper-1?kind=asr
+    await user.selectOptions(within(dialog).getByLabelText("單位"), "audio_hour");
+    await within(dialog).findByRole("option", { name: "whisper-1" });
+    await user.selectOptions(within(dialog).getByLabelText("Provider"), "whisper-1");
+    const modelSelect = (await within(dialog).findByRole("combobox", {
+      name: "模型",
+    })) as HTMLSelectElement;
+    await waitFor(() => {
+      expect([...modelSelect.options].map((o) => o.value)).toContain("whisper-1");
+    });
+    expect(
+      api
+        .calls("GET", "/api/providers/whisper-1/models")
+        .some((c) => c.url.searchParams.get("kind") === "asr"),
+    ).toBe(true);
+
+    await user.selectOptions(modelSelect, "whisper-1");
+    await user.type(within(dialog).getByLabelText("單價（美元）"), "0.36");
+    await user.click(within(dialog).getByRole("button", { name: "儲存單價" }));
+    await waitFor(() => expect(api.calls("PUT", "/api/prices")).toHaveLength(1));
+    expect(JSON.parse(String(api.calls("PUT", "/api/prices")[0]!.init.body))).toEqual({
+      provider: "openai",
+      model: "whisper-1",
+      unit_type: "audio_hour",
+      usd_per_unit: 0.36,
+    });
+  });
 });

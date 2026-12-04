@@ -176,11 +176,15 @@ func TestGetProvider(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"id": "whisperx", "type": "command", "kind": "asr", "editable": false, "defined_in": "config_file", "testable": true}
+	want := map[string]any{"id": "whisperx", "type": "command", "kind": "asr", "editable": false, "defined_in": "config_file", "testable": true, "model_scoping": false}
 	if d, ok := got["deprecations"].([]any); !ok || len(d) != 0 {
 		t.Errorf("deprecations = %v，預期空陣列（不是 null）", got["deprecations"])
 	}
 	delete(got, "deprecations")
+	if m, ok := got["enabled_models"].([]any); !ok || len(m) != 0 {
+		t.Errorf("enabled_models = %v，預期空陣列（不是 null）", got["enabled_models"])
+	}
+	delete(got, "enabled_models")
 	if len(got) != len(want) {
 		t.Fatalf("回應 = %v，預期只有 %v", got, want)
 	}

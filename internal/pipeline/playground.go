@@ -161,8 +161,7 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 	if p.llm == nil || p.prompts == nil {
 		return PlaygroundResult{}, errors.New("pipeline：沒有設定 LLM provider 或 prompt 庫")
 	}
-	prov, ok := p.llm.Provider(req.Provider)
-	if !ok {
+	if !p.llm.HasLLMProvider(req.Provider) {
 		return PlaygroundResult{}, invalidFields([]validate.FieldError{{Path: "provider", Message: fmt.Sprintf("找不到 LLM provider「%s」。", req.Provider)}})
 	}
 	rp, err := p.prompts.ResolvePrompt(ctx, req.Prompt)
@@ -236,6 +235,12 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 		return PlaygroundResult{}, err
 	}
 
+	client, prov, release, err := p.llm.ClientWithConfig(ctx, req.Provider)
+	if err != nil {
+		return PlaygroundResult{}, err
+	}
+	defer release()
+
 	pgCtx := playgroundContext{
 		req:           req,
 		targetLangIn:  targetLangInput,
@@ -268,11 +273,6 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 	default:
 		return PlaygroundResult{}, fmt.Errorf("未支援的試跑步驟：%s", stage)
 	}
-	if err != nil {
-		return PlaygroundResult{}, err
-	}
-
-	client, err := p.llm.Client(ctx, req.Provider)
 	if err != nil {
 		return PlaygroundResult{}, err
 	}

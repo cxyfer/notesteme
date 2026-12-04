@@ -3,6 +3,7 @@
 - 狀態：已採納
 - 日期：2026-11-12
 - 修訂：2026-11-23，`config export`／`import` 的範圍先限定為處理方案與預設處理方案（M2 S11a；範圍、格式與已知限制記在 SEC 規格的待決問題，待 owner 追認）
+- 修訂：2026-12-04，新增資料庫管理之一般 API provider（`api_providers`）與模型白名單（`provider_model_scopes`），其 API key 採獨立信封命名空間 `secrets.kind = db_provider_api_key`（Issue #50）；`command` 類型仍嚴格僅限設定檔。
 
 ## 背景
 

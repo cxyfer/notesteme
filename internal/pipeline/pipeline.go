@@ -132,6 +132,11 @@ type Deps struct {
 	ImplVersions map[string]int
 	// Providers 回答 LLM provider 存不存在（PRF-R4）；nil 代表不檢查 provider 是否存在。
 	Providers ProviderCatalog
+	// TxProviders 在寫入交易內建立與該交易一致的 ProviderCatalog（含 api_providers 表與 SourceCatalog）；
+	// nil 時退回使用 Providers。
+	TxProviders func(ctx context.Context, r *store.Repo) (ProviderCatalog, error)
+	// SourcesSnapshot 若非 nil，ASR 轉錄、佇列分類、估價與重跑估算均從統一不可變快照無鎖讀取來源。
+	SourcesSnapshot func() *SourcesSnapshot
 	// Outputs 回答設定檔的 vault 與 hook 存不存在（VAULT-R1、R10）；nil 代表不檢查。
 	Outputs OutputCatalog
 	// Vaults、Hooks 是設定檔定義的 vault 與 hook（VAULT-R1、R10），以 id 為鍵；nil 代表沒有定義。
@@ -207,9 +212,11 @@ type Pipeline struct {
 	previewCache *previewCache
 
 	// providers、prompts 是驗證與 Compose 查詢外部資源用的（見 Deps）；可以是 nil。
-	providers ProviderCatalog
-	outputs   OutputCatalog
-	prompts   PromptResolver
+	providers       ProviderCatalog
+	txProviders     func(ctx context.Context, r *store.Repo) (ProviderCatalog, error)
+	sourcesSnapshot func() *SourcesSnapshot
+	outputs         OutputCatalog
+	prompts         PromptResolver
 	// vaults、hooks 見 Deps.Vaults、Deps.Hooks。
 	vaults map[string]vault.Def
 	hooks  map[string]vault.Hook
@@ -284,7 +291,7 @@ func New(d Deps) *Pipeline {
 			}
 		}
 	}
-	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, openAICompat: openAICompatClients, commandASR: commandClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
+	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, openAICompat: openAICompatClients, commandASR: commandClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, txProviders: d.TxProviders, sourcesSnapshot: d.SourcesSnapshot, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
 		hub: d.Hub, hubPrecheck: d.HubPrecheck, secretValues: d.SecretValues,
 		previewSlots: make(chan struct{}, maxPreviews), previewCache: newPreviewCache()}
 }
@@ -342,23 +349,38 @@ func (p *Pipeline) GetSettings(ctx context.Context, section string) (map[string]
 	return map[string]any{}, nil
 }
 
-// SetSettings 以 body 取代全域設定的某個區段。先依 schema 驗證（錯誤依固定順序列在 errors，路徑帶區段名稱，
-// 例如 timing.split_timing），再與內建預設合併做語意檢查，通過才存入。
+// SetSettings 以 body 取代全域設定的某個區段。於交易內依交易版 ProviderCatalog 驗證 schema 與合成後設定（含雙向 GEM-R1 與 fallback 來源），通過才存入。
 func (p *Pipeline) SetSettings(ctx context.Context, section string, body map[string]any) (map[string]any, error) {
 	if !slices.Contains(globalSections, section) {
 		return nil, &NotImplementedError{What: "設定區段 " + section}
 	}
-	if fs := ValidateLayer(ctx, map[string]any{section: body}, KindGlobal, p.validateDeps()); len(fs) > 0 {
-		return nil, invalidFields(fs)
-	}
-	if _, err := BuildEffective(map[string]any{section: body}); err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(body)
+	err := p.st.Tx(ctx, func(r *store.Repo) error {
+		deps, err := p.txValidateDeps(ctx, r)
+		if err != nil {
+			return err
+		}
+		if fs := ValidateLayer(ctx, map[string]any{section: body}, KindGlobal, deps); len(fs) > 0 {
+			return invalidFields(fs)
+		}
+		global, err := globalConfigIn(ctx, r)
+		if err != nil {
+			return err
+		}
+		global[section] = body
+		eff, err := BuildEffective(global)
+		if err != nil {
+			return err
+		}
+		if cfs := ValidateComposedEffective(eff, deps); len(cfs) > 0 {
+			return invalidFields(cfs)
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		return r.SetSetting(ctx, settingKey(section), string(raw))
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := p.st.SetSetting(ctx, settingKey(section), string(raw)); err != nil {
 		return nil, err
 	}
 	return p.GetSettings(ctx, section)

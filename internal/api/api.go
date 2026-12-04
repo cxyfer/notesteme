@@ -303,6 +303,11 @@ func (rt *routes) register(api huma.API) {
 		OperationID: "items-runs", Method: http.MethodGet, Path: "/api/items/{id}/runs",
 		Summary: "步驟實際執行過的紀錄與當時生效的設定，由新到舊（PIPE-R13）",
 	}, auth.ScopeRead, rt.listRuns)
+	registerScoped(api, huma.Operation{
+		OperationID: "items-effective-providers", Method: http.MethodGet, Path: "/api/items/{id}/effective-providers",
+		Summary: "依 D5 規則即時合成並回傳該影音各 LLM 步驟生效的 executor、provider 與 model（供重跑對話框使用，read scope）",
+		Errors:  []int{http.StatusForbidden, http.StatusNotFound},
+	}, auth.ScopeRead, rt.getItemEffectiveProviders)
 	rt.registerQueue(api)
 	rt.registerCookies(api)
 	rt.registerViews(api)

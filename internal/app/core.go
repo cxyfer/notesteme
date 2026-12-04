@@ -242,7 +242,7 @@ func (s *Server) apiDeps(env Env) api.Deps {
 		Tools:     s.toolManager(env),
 		Backup:    s.backupSource(env),
 		Providers: s.providerRegistry(env),
-		Services:  s.services,
+		Services:  s.serviceSettingsStore(),
 		Notify:    s.notify,
 		Cost:      s.cost,
 		Digests:   s.digests,

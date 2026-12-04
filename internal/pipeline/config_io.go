@@ -114,6 +114,11 @@ func sortedProfileNames(m map[string]map[string]any) []string {
 // 處理方案的內容用和 `POST /api/profiles` 完全相同的檢查（schema、完整性、合併後的語意）。
 func (p *Pipeline) validateImport(ctx context.Context, r *store.Repo, doc *configio.Document) []validate.FieldError {
 	var errs []validate.FieldError
+	deps, derr := p.txValidateDeps(ctx, r)
+	if derr != nil {
+		return []validate.FieldError{{Path: configio.KeyProfiles, Message: fmt.Sprintf("讀取 provider 目錄失敗：%s", derr.Error())}}
+	}
+	global, _ := globalConfigIn(ctx, r)
 	for _, name := range sortedProfileNames(doc.Profiles) {
 		if !profileNameRE.MatchString(name) {
 			// 名稱是不可信的輸入：用 %q 印出，控制字元不會原樣進到終端機。路徑只能放 profiles。
@@ -130,12 +135,13 @@ func (p *Pipeline) validateImport(ctx context.Context, r *store.Repo, doc *confi
 			continue
 		}
 		cfg := doc.Profiles[name]
-		if fs := ValidateLayer(ctx, cfg, KindProfile, p.validateDeps()); len(fs) > 0 {
+		if fs := ValidateLayer(ctx, cfg, KindProfile, deps); len(fs) > 0 {
 			errs = append(errs, validate.Prefix(prefix, fs)...)
 			continue
 		}
-		// 通過 schema 之後再做合併設定的語意檢查，和 CreateProfile、PatchProfile 一樣。
-		if _, err := BuildEffective(cfg); err != nil {
+		// 通過 schema 之後再做合併設定的語意與 provider／fallback 檢查，和 CreateProfile、PatchProfile 一樣。
+		eff, err := BuildEffective(global, cfg)
+		if err != nil {
 			var inv *InvalidError
 			if errors.As(err, &inv) {
 				if len(inv.Fields) > 0 {
@@ -146,6 +152,10 @@ func (p *Pipeline) validateImport(ctx context.Context, r *store.Repo, doc *confi
 				continue
 			}
 			errs = append(errs, validate.FieldError{Path: prefix, Message: fmt.Sprintf("設定無法使用：%s", err.Error())})
+			continue
+		}
+		if cfs := ValidateComposedEffective(eff, deps); len(cfs) > 0 {
+			errs = append(errs, validate.Prefix(prefix, cfs)...)
 		}
 	}
 

@@ -47,9 +47,10 @@ func (e *TooLargeError) Is(target error) bool { return target == ErrTooLarge }
 // 每一跳以不含 allowlist 的預設規則檢查，外部的 feed、音檔主機不能把 notesteme 導到內網。
 // strict 有自己的連線池，不會沿用先前連到 allowlist 位址的閒置連線。allowlist 是空的時 strict 為 nil。
 type schemeTransport struct {
-	base   *http.Transport
-	strict *http.Transport
-	allow  Allowlist
+	base        *http.Transport
+	strict      *http.Transport
+	httpPrivate *http.Transport
+	allow       Allowlist
 }
 
 func (t *schemeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -60,6 +61,10 @@ func (t *schemeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 				_ = req.Body.Close()
 			}
 			return nil, fmt.Errorf("%w：%q", ErrUnsupportedScheme, s)
+		}
+		// 帶憑證連線啟用 RequirePrivateForHTTP 時，明文 http:// 必須於實際撥接 IP 層通過私網＋allow_private 雙重強制檢查。
+		if t.httpPrivate != nil && req.URL.Scheme == "http" {
+			return t.httpPrivate.RoundTrip(req)
 		}
 	}
 	// req.Response 只在 http.Client 跟隨轉址時有值：沿著它找到最初的請求。
@@ -88,7 +93,7 @@ func (t *schemeTransport) originAllowlisted(host string) bool {
 	return t.allow.containsHost(normalizeHost(host))
 }
 
-// clone 以 f 調整 base 與 strict 的複本；其他防護不變。
+// clone 以 f 調整 base、strict 與 httpPrivate 的複本；其他防護不變。
 func (t *schemeTransport) clone(f func(*http.Transport)) *schemeTransport {
 	c := *t
 	c.base = t.base.Clone()
@@ -96,6 +101,10 @@ func (t *schemeTransport) clone(f func(*http.Transport)) *schemeTransport {
 	if t.strict != nil {
 		c.strict = t.strict.Clone()
 		f(c.strict)
+	}
+	if t.httpPrivate != nil {
+		c.httpPrivate = t.httpPrivate.Clone()
+		f(c.httpPrivate)
 	}
 	return &c
 }
@@ -105,6 +114,9 @@ func (t *schemeTransport) CloseIdleConnections() {
 	t.base.CloseIdleConnections()
 	if t.strict != nil {
 		t.strict.CloseIdleConnections()
+	}
+	if t.httpPrivate != nil {
+		t.httpPrivate.CloseIdleConnections()
 	}
 }
 
@@ -123,15 +135,22 @@ func (t *schemeTransport) WithTimeouts(header, idle time.Duration) http.RoundTri
 	})
 }
 
-// NewClient 回傳對外 HTTP 的 client：連線經過 Transport（ADR-0014），
-// 起始網址與轉址的每一跳都檢查 scheme，最多跟隨 MaxRedirects 次。逾時與大小由呼叫端自己限制。
-func NewClient(d Deps) *http.Client {
+func newSchemeTransport(d Deps) *schemeTransport {
 	st := &schemeTransport{base: Transport(d), allow: d.mergedAllowlist()}
 	if len(st.allow.Prefixes) > 0 || len(st.allow.Hosts) > 0 {
 		st.strict = Transport(Deps{Resolver: d.Resolver, Dialer: d.Dialer, RootCAs: d.RootCAs})
 	}
+	if d.RequirePrivateForHTTP {
+		st.httpPrivate = privateHTTPTransport(d)
+	}
+	return st
+}
+
+// NewClient 回傳對外 HTTP 的 client：連線經過 Transport（ADR-0014），
+// 起始網址與轉址的每一跳都檢查 scheme，最多跟隨 MaxRedirects 次。逾時與大小由呼叫端自己限制。
+func NewClient(d Deps) *http.Client {
 	return &http.Client{
-		Transport: st,
+		Transport: newSchemeTransport(d),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			// via 含最初的請求，所以 len(via) 是「已經跟隨的轉址次數 + 1」。
 			if len(via) > MaxRedirects {
@@ -141,6 +160,19 @@ func NewClient(d Deps) *http.Client {
 				return fmt.Errorf("%w：%q", ErrUnsupportedScheme, s)
 			}
 			return nil
+		},
+	}
+}
+
+// NewCredentialClient 回傳帶憑證之對外 HTTP client：
+// 與 NewClient 共用 AllowPrivate 與 metadata 封鎖，且強制不跟隨轉址，
+// 並對明文 http:// 請求在實際撥接 IP 層強制「私網／loopback／link-local 且命中 allow_private」。
+func NewCredentialClient(d Deps) *http.Client {
+	d.RequirePrivateForHTTP = true
+	return &http.Client{
+		Transport: newSchemeTransport(d),
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
 	}
 }

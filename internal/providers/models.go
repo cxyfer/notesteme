@@ -43,6 +43,7 @@ type ModelsResult struct {
 	Kind         string
 	Models       []ModelInfo
 	Cached       bool
+	Scoped       bool
 }
 
 type modelsProviderKey struct {
@@ -110,6 +111,15 @@ func (c *Catalog) currentModelsGen(kind, id string) modelsGenSnapshot {
 	}
 }
 
+// InvalidateModelsFor 清除指定 (kind, id) 的記憶體模型清單快取並遞增其世代計數。
+func (c *Catalog) InvalidateModelsFor(kind, id string) {
+	if kind == "" {
+		c.InvalidateModels(id)
+		return
+	}
+	c.evictModels(kind, id)
+}
+
 func (c *Catalog) evictModels(kind, id string) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
@@ -136,14 +146,38 @@ func (c *Catalog) evictModelsIfGen(snap modelsGenSnapshot, kind, id string) {
 	}
 }
 
-// Models 取得指定 provider 的可用模型清單（帶 5 分鐘短期快取，依 kind、id 與 API key 雜湊區分）。
+// Models 取得指定 provider 的可用模型清單（有效範圍：若已設定 enabled_models 則直接回傳，零上游請求；
+// 否則走 5 分鐘短期快取向上游探索，並執行翻頁前與正規化後雙階段憑證回顯掃描）。
 // 沒有遠端模型端點的 provider（command ASR、supadata）回傳空的 models 陣列與 cached: false。
-// 錯誤分類與 Test 相同：缺 key 或 401/403 為 needs_action；429/5xx/逾時/連線/netguard 擋下為 retryable，
+// 錯誤分類與 Test 相同：缺 key 或 401/403 為 needs_action；429/5xx/逾時/連線/netguard 擋下/憑證回顯為 retryable，
 // 訊息與 log 都不含 API key、請求網址與上游回應原文。
 func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, error) {
-	in, ok := c.Get(id, kind)
-	if !ok {
-		return ModelsResult{}, ErrNotFound
+	var in Info
+	var snapEntry *CatalogEntry
+	if c.currentSnapshot() != nil {
+		e, ok := c.getSnapshotEntry(id, kind)
+		if !ok {
+			return ModelsResult{}, ErrNotFound
+		}
+		in = cloneInfo(e.Admin.Info)
+		snapEntry = &e
+	} else {
+		var ok bool
+		in, ok = c.Get(id, kind)
+		if !ok {
+			return ModelsResult{}, ErrNotFound
+		}
+	}
+	if in.ModelScoping && len(in.EnabledModels) > 0 {
+		scoped := applyDeprecations(in.EnabledModels, c.deprecationsFor(in.ID))
+		return ModelsResult{
+			Provider:     in.ID,
+			ProviderType: in.Type,
+			Kind:         in.Kind,
+			Models:       scoped,
+			Cached:       false,
+			Scoped:       true,
+		}, nil
 	}
 	now := c.Now
 	if now == nil {
@@ -152,18 +186,29 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 
 	// 在讀取金鑰前先取得世代快照，避免讀取與使快取失效交錯時把舊金鑰的結果寫回快取。
 	snap := c.currentModelsGen(in.Kind, in.ID)
-	req, format, hasRemote, err := c.modelsRequest(ctx, in)
+	var (
+		req       *http.Request
+		format    modelsFormat
+		hasRemote bool
+		err       error
+	)
+	if snapEntry != nil {
+		req, format, hasRemote, err = c.modelsRequestFromEntry(ctx, *snapEntry)
+	} else {
+		req, format, hasRemote, err = c.modelsRequest(ctx, in)
+	}
 	if err != nil {
 		c.evictModelsIfGen(snap, in.Kind, in.ID)
 		return ModelsResult{}, err
 	}
 	if !hasRemote {
-		return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: []ModelInfo{}, Cached: false}, nil
+		return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: []ModelInfo{}, Cached: false, Scoped: false}, nil
 	}
 
-	cacheKey := modelsCacheKey{kind: in.Kind, id: in.ID, keyHash: requestKeyHash(req)}
+	apiKey := requestAPIKey(req)
+	cacheKey := modelsCacheKey{kind: in.Kind, id: in.ID, keyHash: sha256.Sum256([]byte(apiKey))}
 	if cached, ok := c.cachedModels(snap, cacheKey, now()); ok {
-		return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: cached, Cached: true}, nil
+		return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: cached, Cached: true, Scoped: false}, nil
 	}
 
 	timeout := c.Timeout
@@ -173,7 +218,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	rawModels, err := c.fetchModelsPages(reqCtx, id, timeout, req, format)
+	rawModels, err := c.fetchModelsPages(reqCtx, in.ID, timeout, req, format, apiKey)
 	if err != nil {
 		var ce *errclass.Error
 		if errors.As(err, &ce) && ce.Class == errclass.ClassNeedsAction {
@@ -182,11 +227,86 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 		return ModelsResult{}, err
 	}
 	models := normalizeModels(rawModels, in, format, c.deprecationsFor(in.ID))
+	// 階段二：normalizeModels 移除控制字元與前後空白後再次掃描最終輸出，攔截被控制字元拆散重組的憑證回顯。
+	if err := checkCredentialEcho(in.ID, apiKey, models, ""); err != nil {
+		return ModelsResult{}, err
+	}
 	c.storeCachedModels(snap, cacheKey, models, now())
-	return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: models, Cached: false}, nil
+	return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: models, Cached: false, Scoped: false}, nil
 }
 
-func (c *Catalog) fetchModelsPages(ctx context.Context, id string, timeout time.Duration, req *http.Request, format modelsFormat) ([]ModelInfo, error) {
+func applyDeprecations(models []ModelInfo, deps []Deprecation) []ModelInfo {
+	deprecated := make(map[string]bool, len(deps))
+	for _, d := range deps {
+		if d.Model != "" {
+			deprecated[d.Model] = true
+		}
+	}
+	out := make([]ModelInfo, len(models))
+	for i, m := range models {
+		m.Deprecated = deprecated[m.ID]
+		out[i] = m
+	}
+	return out
+}
+
+func (c *Catalog) modelsRequestFromEntry(ctx context.Context, entry CatalogEntry) (*http.Request, modelsFormat, bool, error) {
+	in := entry.Admin.Info
+	switch {
+	case in.Kind == KindTranscript:
+		return nil, formatOpenAI, false, nil
+	case entry.ASRCommand != nil:
+		return nil, formatOpenAI, false, nil
+	case in.Kind == KindLLM:
+		if entry.ResolvedKey == "" {
+			return nil, formatOpenAI, true, &errclass.Error{
+				Class: errclass.ClassNeedsAction, Source: "llm:" + in.ID, Detail: "沒有 API key",
+				Message: fmt.Sprintf("LLM provider %s 沒有設定 API key。", in.ID), Actions: []string{ActionSetAPIKey},
+				Err: errclass.ErrNotConfigured,
+			}
+		}
+		req, err := llm.BuildModelsRequest(ctx, in.ID, in.Type, entry.EffectiveBaseURL, entry.ResolvedKey, 100)
+		if err != nil {
+			return nil, formatOpenAI, true, err
+		}
+		return req, formatForProvider(in.Kind, in.Type), true, nil
+	case in.Kind == KindASR:
+		name := "ASR provider " + in.ID
+		if in.DefinedIn == DefinedInBuiltin {
+			if in.ID == IDGroq {
+				name = "Groq"
+			} else if in.ID == IDWhisper1 {
+				name = "OpenAI Whisper"
+			}
+		}
+		if in.Type != config.ASRTypeMistral && in.Type != config.ASRTypeOpenAICompatible && in.Type != IDGroq {
+			return nil, formatOpenAI, false, nil
+		}
+		req, err := pingerModelsRequest(ctx, in.ID, entry.Pinger, name)
+		return req, formatForProvider(in.Kind, in.Type), true, err
+	default:
+		return nil, formatOpenAI, false, nil
+	}
+}
+
+func formatForProvider(kind, typ string) modelsFormat {
+	if kind == KindLLM {
+		switch typ {
+		case llm.TypeAnthropic:
+			return formatAnthropic
+		case llm.TypeGemini:
+			return formatGemini
+		default:
+			return formatOpenAI
+		}
+	}
+	if typ == config.ASRTypeMistral {
+		return formatMistral
+	}
+	return formatOpenAI
+}
+
+func (c *Catalog) fetchModelsPages(ctx context.Context, id string, timeout time.Duration, req *http.Request, format modelsFormat, apiKey string) ([]ModelInfo, error) {
 	var all []ModelInfo
 	seenCursors := make(map[string]bool)
 	cursor := ""
@@ -208,6 +328,10 @@ func (c *Catalog) fetchModelsPages(ctx context.Context, id string, timeout time.
 		}
 		items, nextCursor, err := parseModelsPage(id, format, body)
 		if err != nil {
+			return nil, err
+		}
+		// 階段一：在送出下一頁請求前掃描本頁原始欄位與 nextCursor，防止上游藉分頁游標回顯並帶出金鑰。
+		if err := checkCredentialEcho(id, apiKey, items, nextCursor); err != nil {
 			return nil, err
 		}
 		all = append(all, items...)
@@ -285,19 +409,95 @@ func pingerModelsRequest(ctx context.Context, id string, p Pinger, name string) 
 	return p.PingRequest(ctx)
 }
 
-func requestKeyHash(req *http.Request) [32]byte {
-	var key string
+func requestAPIKey(req *http.Request) string {
 	switch {
 	case req.Header.Get("x-api-key") != "":
-		key = req.Header.Get("x-api-key")
+		return req.Header.Get("x-api-key")
 	case req.Header.Get(llm.GeminiKeyHeader) != "":
-		key = req.Header.Get(llm.GeminiKeyHeader)
+		return req.Header.Get(llm.GeminiKeyHeader)
 	case strings.HasPrefix(req.Header.Get("Authorization"), "Bearer "):
-		key = strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		return strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
 	default:
-		key = req.Header.Get("Authorization")
+		return req.Header.Get("Authorization")
 	}
-	return sha256.Sum256([]byte(key))
+}
+
+func requestKeyHash(req *http.Request) [32]byte {
+	return sha256.Sum256([]byte(requestAPIKey(req)))
+}
+
+// checkCredentialEcho 檢查上游回傳的模型 ID、顯示名稱與分頁游標是否回顯 API key。
+// 命中時回傳固定 502（retryable）訊息，不寫入快取且不暴露憑證或上游原文。
+func checkCredentialEcho(id, apiKey string, models []ModelInfo, nextCursor string) error {
+	if apiKey == "" {
+		return nil
+	}
+	echoErr := func() error {
+		return &errclass.Error{
+			Class:   errclass.ClassRetryable,
+			Source:  id,
+			Detail:  "credential echo",
+			Message: fmt.Sprintf("provider %s 回傳了異常的模型清單。", id),
+		}
+	}
+	if nextCursor != "" && containsCredentialEcho(nextCursor, apiKey) {
+		return echoErr()
+	}
+	for _, m := range models {
+		if containsCredentialEcho(m.ID, apiKey) || containsCredentialEcho(m.DisplayName, apiKey) {
+			return echoErr()
+		}
+	}
+	return nil
+}
+
+// containsCredentialEcho 判定 field 是否包含憑證回顯：
+//   - len(apiKey) >= 8：大小寫敏感子字串比對，攔截一切前後綴與拼接回顯；
+//   - len(apiKey) < 8：全等或獨立 token 邊界（前後非英數字元）比對，避免誤殺正常短模型名（如 o1）同時封堵直接回吐短測試金鑰。
+func containsCredentialEcho(field, apiKey string) bool {
+	if field == "" || apiKey == "" {
+		return false
+	}
+	if len(apiKey) >= 8 {
+		return strings.Contains(field, apiKey)
+	}
+	if field == apiKey {
+		return true
+	}
+	offset := 0
+	for {
+		idx := strings.Index(field[offset:], apiKey)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(apiKey)
+		beforeOK := start == 0 || !isAlnumByteOrRune(lastRuneBefore(field, start))
+		afterOK := end == len(field) || !isAlnumByteOrRune(firstRuneAt(field, end))
+		if beforeOK && afterOK {
+			return true
+		}
+		offset = start + 1
+	}
+}
+
+func isAlnumByteOrRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func lastRuneBefore(s string, pos int) rune {
+	var last rune
+	for _, r := range s[:pos] {
+		last = r
+	}
+	return last
+}
+
+func firstRuneAt(s string, pos int) rune {
+	for _, r := range s[pos:] {
+		return r
+	}
+	return 0
 }
 
 func (c *Catalog) cachedModels(snap modelsGenSnapshot, key modelsCacheKey, now time.Time) ([]ModelInfo, bool) {

@@ -740,11 +740,19 @@ func (v *layerValidator) checkStage(path, stage string, val any) {
 	if raw, has := m["provider"]; has {
 		if id, ok := v.asString(joinPath(path, "provider"), raw); ok && v.deps.Providers != nil && !v.deps.Providers.HasLLMProvider(id) {
 			v.add(joinPath(path, "provider"), fmt.Sprintf("找不到 LLM provider「%s」。", id))
-		} else if ok && stage == StageNote && m["engine"] == NoteEngineGemini {
-			// GEM-R1：engine: gemini 需要 type 為 gemini 的 provider。目錄不提供 type 時略過。
+		} else if ok && v.deps.Providers != nil {
+			// 雙向 GEM-R1：engine: gemini 需要 type 為 gemini 的 provider；非 note 或明確非 gemini 引擎不可使用 gemini provider。
 			if pt, can := v.deps.Providers.(ProviderTypes); can {
-				if typ, found := pt.LLMProviderType(id); found && typ != NoteEngineGemini {
-					v.add(joinPath(path, "provider"), "engine: gemini 需要 type 為 gemini 的 provider。")
+				if typ, found := pt.LLMProviderType(id); found {
+					if stage == StageNote && m["engine"] == NoteEngineGemini {
+						if typ != NoteEngineGemini {
+							v.add(joinPath(path, "provider"), "engine: gemini 需要 type 為 gemini 的 provider。")
+						}
+					} else if stage != StageNote || (m["engine"] != nil && m["engine"] != NoteEngineGemini) {
+						if typ == NoteEngineGemini {
+							v.add(joinPath(path, "provider"), msgGeminiOnlyNote)
+						}
+					}
 				}
 			}
 		}

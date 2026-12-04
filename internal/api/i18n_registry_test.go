@@ -120,6 +120,18 @@ var i18nTyped = map[string]func() *Error{
 	"digest.InvalidError": func() *Error {
 		return newError(http.StatusUnprocessableEntity, CodeInvalidInput, (&digest.InvalidError{}).Error())
 	},
+	"ProviderForbiddenError": func() *Error {
+		return newError(http.StatusForbidden, CodeForbidden, (&ProviderForbiddenError{Message: "內建 provider 無法刪除。"}).Message)
+	},
+	"ProviderConflictError": func() *Error {
+		return newError(http.StatusConflict, CodeConflict, (&ProviderConflictError{Message: "此設定已在其他地方被修改，請重新載入後再試。"}).Message)
+	},
+	"ProviderInUseError": func() *Error {
+		return newError(http.StatusConflict, CodeInUse, (&ProviderInUseError{Message: "這個 provider 正被其他設定或進行中的工作使用，無法刪除。"}).Message)
+	},
+	"ProviderInvalidError": func() *Error {
+		return newError(http.StatusUnprocessableEntity, CodeInvalidInput, (&ProviderInvalidError{Message: "請求包含不支援的欄位或格式不正確。"}).Message)
+	},
 	"notify.InvalidError": func() *Error {
 		return newError(http.StatusUnprocessableEntity, CodeInvalidInput, (&notify.InvalidError{}).Error())
 	},

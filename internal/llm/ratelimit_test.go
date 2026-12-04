@@ -116,3 +116,69 @@ func TestLimiterChargeAndUnlimited(t *testing.T) {
 		}
 	}
 }
+
+// Codex #5：DeleteKey 在進行中請求（Acquire）未釋放前延後回收，期間 Charge 正常入帳且最後使用者 release 後清除舊桶。
+func TestLimiterAcquireAndDeferredDeleteKey(t *testing.T) {
+	clk := clock.NewFake(t0)
+	l := NewLimiter(clk)
+	lim := Limits{RPM: 1}
+	key := "openrouter@1"
+
+	release1 := l.Acquire(key)
+	release2 := l.Acquire(key)
+	if w := l.Reserve(key, lim, 100); w != 0 {
+		t.Fatalf("首次預扣應放行：%v", w)
+	}
+
+	// provider 熱更新或刪除呼叫 DeleteKey：仍有 2 個使用者持有，不立即刪桶
+	l.DeleteKey(key)
+
+	l.mu.Lock()
+	if _, ok := l.reqTAT[key]; !ok {
+		l.mu.Unlock()
+		t.Fatal("尚有使用者持有時不應立即刪除桶")
+	}
+	if !l.retired[key] {
+		l.mu.Unlock()
+		t.Fatal("應標記為 retired")
+	}
+	l.mu.Unlock()
+
+	// 舊請求驗證重試呼叫 Charge 仍可安全計入現有桶，不 panic 也不重建殘留桶
+	l.Charge(key, lim, 200)
+
+	// 釋放第一個使用者，仍有第二個持有
+	release1()
+	l.mu.Lock()
+	if _, ok := l.reqTAT[key]; !ok {
+		l.mu.Unlock()
+		t.Fatal("尚有 1 個使用者持有時不應刪除桶")
+	}
+	l.mu.Unlock()
+
+	// 重複 release1 必須冪等，不可把 refcount 扣成負數
+	release1()
+	l.mu.Lock()
+	if l.refs[key] != 1 {
+		l.mu.Unlock()
+		t.Fatalf("重複 release 後 refs = %d，預期 1", l.refs[key])
+	}
+	l.mu.Unlock()
+
+	// 最後使用者釋放後立即回收桶與狀態
+	release2()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.reqTAT[key]; ok {
+		t.Fatal("最後使用者釋放後舊桶 reqTAT 應已回收")
+	}
+	if _, ok := l.tokTAT[key]; ok {
+		t.Fatal("最後使用者釋放後舊桶 tokTAT 應已回收")
+	}
+	if _, ok := l.retired[key]; ok {
+		t.Fatal("retired 標記應已清除")
+	}
+	if _, ok := l.refs[key]; ok {
+		t.Fatal("refs 項目應已清除")
+	}
+}

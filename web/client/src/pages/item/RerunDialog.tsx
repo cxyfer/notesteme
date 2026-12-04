@@ -14,8 +14,9 @@ import { api, apiPath } from "../../api/client";
 import { describeError } from "../../api/describeError";
 import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
-import { useProviderModels } from "../../api/useProviderModels";
-import { Button, Dialog, ErrorCallout, ModelDatalist, TextField, useToast } from "../../components";
+import { Button, Dialog, ErrorCallout, TextField, useToast } from "../../components";
+import { ModelSelector } from "../../components/ModelSelector";
+import { ProviderSelector } from "../../components/ProviderSelector";
 import { formatUsd } from "../../i18n";
 import { STAGES } from "../library/filters";
 
@@ -125,11 +126,28 @@ function RerunForm({
   const [promptVersion, setPromptVersion] = useState("");
   const [chunksText, setChunksText] = useState(initialChunks ?? "");
   const isLlm = (LLM_STAGES as readonly string[]).includes(from);
-  const modelSuggestions = useProviderModels(isLlm ? provider : undefined);
   const chunks = isLlm ? parseChunks(chunksText) : [];
   // 預估只適用於「同一個起點、做到最後、沒有改任何設定」
   const untouched = !until && !profile && !provider && !model && !prompt && !chunksText.trim();
   const knownUsd = estimate && estimate.from === from && untouched ? estimate.usd : null;
+
+  // 以後端即時 D5 合成端點作為單一真相來源，不查 admin API、不依賴歷史 /runs 快照。
+  const effectiveProvidersQuery = useQuery({
+    queryKey: queryKeys.items.effectiveProviders(itemId, profile || undefined),
+    queryFn: ({ signal }) =>
+      api.get<"/api/items/{id}/effective-providers">(
+        apiPath("/api/items/{id}/effective-providers", { id: itemId }),
+        {
+          query: profile ? { profile } : undefined,
+          signal,
+        },
+      ),
+    staleTime: 30_000,
+    enabled: isLlm,
+    retry: false,
+  });
+  const effectiveProvider =
+    provider.trim() || effectiveProvidersQuery.data?.stages?.[from]?.provider || "";
 
   const profiles = useQuery({
     queryKey: queryKeys.profiles,
@@ -264,27 +282,27 @@ function RerunForm({
       {isLlm && (
         <fieldset className="rerun__overrides">
           <legend>{t("item.rerun.overrides", { stage: stageName(from) })}</legend>
-          <TextField
+          <ProviderSelector
             label={t("item.rerun.provider")}
             value={provider}
-            onChange={(e) => setProvider(e.target.value)}
-            list={`${id}-providers`}
+            onChange={setProvider}
+            kind="llm"
+            allowGemini={false}
+            extraProviders={providerHints}
+            emptyOptionLabel={t("item.rerun.providerProfile")}
+            allowManualFallback
             hint={t("item.rerun.providerHint")}
-            autoComplete="off"
           />
-          <datalist id={`${id}-providers`}>
-            {providerHints.map((p) => (
-              <option key={p} value={p} />
-            ))}
-          </datalist>
-          <TextField
+          <ModelSelector
             label={t("item.rerun.model")}
             value={model}
-            list={`${id}-models`}
-            onChange={(e) => setModel(e.target.value)}
-            autoComplete="off"
+            onChange={setModel}
+            provider={isLlm ? effectiveProvider : undefined}
+            kind="llm"
+            allowGemini={false}
+            emptyOptionLabel={t("item.rerun.modelProfile")}
+            allowManualFallback
           />
-          <ModelDatalist id={`${id}-models`} models={modelSuggestions} />
           <div className="field">
             <label className="field__label" htmlFor={`${id}-prompt`}>
               {t("item.rerun.prompt")}

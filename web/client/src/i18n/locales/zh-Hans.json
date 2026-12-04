@@ -734,7 +734,9 @@
       "overrides": "只有这一次：{{stage}}的设置",
       "provider": "Provider",
       "providerHint": "留空时用处理方案的设置。",
+      "providerProfile": "沿用处理方案设置",
       "model": "模型",
+      "modelProfile": "沿用处理方案设置",
       "prompt": "Prompt",
       "promptProfile": "用处理方案的设置",
       "promptVersion": "Prompt 版本",
@@ -1073,7 +1075,7 @@
       },
       "commandHint": "command 类型的 provider 会在主机上执行命令，只能在配置文件中定义，这里不能新增或修改。",
       "providersTitle": "Provider 与测试连接",
-      "providersHint": "列出内置与配置文件中定义的 provider，这里都是只读；API key 在上方设置。“测试连接”会发送一个不产生费用的请求（列出模型或账户信息）。",
+      "providersHint": "管理内置、配置文件与数据库的 API provider、测试连接并配置启用模型范围；内置服务商 API key 在上方配置。",
       "providersEmpty": "没有任何 provider。",
       "kind": {
         "llm": "LLM",
@@ -1082,7 +1084,8 @@
       },
       "definedIn": {
         "builtin": "内置",
-        "config_file": "配置文件"
+        "config_file": "配置文件",
+        "database": "数据库"
       },
       "meta": "种类：{{kind}}；类型：{{type}}；来源：{{source}}",
       "commandReadOnly": "command 类型：只能在配置文件中定义，这里只读显示。",
@@ -1094,7 +1097,69 @@
       "untestable": "这种 provider 还没有接入处理流程，无法测试连接。",
       "deprecation": "停用公告：模型 {{model}} 在 {{after}} 停止服务。",
       "deprecationReplacement": "建议改用 {{replacement}}。",
-      "testOkCommand": "找到命令且可以执行；没有实际执行。"
+      "testOkCommand": "找到命令且可以执行；没有实际执行。",
+      "addProvider": "新增 API Provider",
+      "editProvider": "编辑",
+      "deleteProvider": "删除",
+      "manageModels": "配置模型",
+      "manageModelsLabel": "配置模型：{{name}}",
+      "editProviderLabel": "编辑：{{name}}",
+      "deleteProviderLabel": "删除：{{name}}",
+      "baseUrlMeta": "地址：{{url}}",
+      "keyEnvSet": "密钥来源：环境变量",
+      "keySetMasked": "密钥已配置",
+      "modelsScoped_other": "已启用 {{count}} 个模型",
+      "modelsScopedPreview_other": "已启用 {{count}} 个模型：{{models}}",
+      "modelsUnrestricted": "模型范围：不限制（显示全部可用模型）",
+      "providerDialog": {
+        "addTitle": "新增 API Provider",
+        "editTitle": "编辑 {{id}}",
+        "description": "配置外部 API provider 的连接地址、密钥与启用模型列表。command 类型仅能在配置文件定义。",
+        "id": "Provider ID",
+        "idHint": "仅限小写英数字、连字符与下划线，例如 openrouter、deepseek。",
+        "kind": "种类",
+        "type": "协议类型",
+        "baseUrl": "Base URL",
+        "baseUrlHint": "留空则使用该类型的官方默认地址。",
+        "apiKey": "API key",
+        "apiKeyEditHint": "留空保留现有密钥；若变更协议类型或 Base URL 请重新输入或清除密钥。",
+        "clearKey": "清除已保存的 API key",
+        "rpm": "每分钟请求上限（RPM）",
+        "tpm": "每分钟 Token 上限（TPM）",
+        "limitHint": "0 代表不限制。",
+        "defaultModel": "默认转录模型",
+        "reloadLatest": "重新加载最新配置",
+        "created": "已新增 provider「{{id}}」",
+        "updated": "已更新 provider「{{id}}」"
+      },
+      "deleteDialog": {
+        "title": "删除 provider「{{id}}」？",
+        "body": "将同时移除其加密保存的 API key 与启用模型设置，且无法恢复。",
+        "inUse": "无法删除：正被以下设置使用（{{users}}）。请先修改这些设置。",
+        "deleted": "已删除 provider「{{id}}」"
+      },
+      "modelsDialog": {
+        "title": "配置 {{id}} 的启用模型",
+        "description": "获取可用模型并勾选要开放给选择器的模型；未勾选任何模型表示不限制。",
+        "saved": "已更新 {{id}} 的启用模型设置"
+      },
+      "modelsPicker": {
+        "fetch": "获取可用模型",
+        "fetching": "正在获取模型…",
+        "fetchedSummary_other": "找到 {{count}} 个可用模型（{{ms}} ms）",
+        "searchLabel": "搜索模型",
+        "searchPlaceholder": "输入模型 ID 或显示名称…",
+        "selectFiltered": "全选筛选结果",
+        "clearFiltered": "取消筛选结果",
+        "clearScope": "清除限制（全部可用）",
+        "selectedCount_other": "已启用 {{count}} 个模型",
+        "unrestrictedHint": "尚未勾选任何模型：将不限制，显示所有可用模型。",
+        "customTag": "自定义／未在远程列表",
+        "manualLabel": "手动新增模型 ID",
+        "manualPlaceholder": "例如 deepseek-chat（可用逗号分隔多条）",
+        "manualAdd": "新增",
+        "empty": "尚无模型列表。点击“获取可用模型”或直接手动新增模型 ID。"
+      }
     },
     "accounts": {
       "intro": "有些视频需要登录才能下载或获取字幕。上传的 cookie 加密存放，每个平台一份，新的会替换旧的；保存后会继续处理等待 cookie 的音视频。",
@@ -2501,5 +2566,18 @@
       "actions": "动作"
     },
     "empty": "没有符合的项目。"
+  },
+  "modelSelector": {
+    "selectPlaceholder": "请选择模型",
+    "providerPlaceholder": "请选择 Provider",
+    "switchToManual": "改用手动输入模型 ID",
+    "switchToSelect": "改从列表选择",
+    "loading": "正在加载模型列表…",
+    "scopedHint_other": "显示此 provider 已启用的 {{count}} 个模型。",
+    "fallbackHint": "无法获取模型列表，请直接输入模型 ID，或前往设置页配置 API key 与启用模型。",
+    "outOfScopeOption": "{{model}}（不在当前启用列表中）",
+    "outOfScopeHint": "此模型当前不在该 provider 的启用列表中；你可以保留原值或改选已启用模型。",
+    "customOption": "{{model}}（自定义模型）",
+    "unknownProviderOption": "{{provider}}（不在当前目录中）"
   }
 }

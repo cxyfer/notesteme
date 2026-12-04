@@ -757,18 +757,18 @@ func (p *Pipeline) currentTranslation(arts []store.Artifact, lang, key string) s
 	return ""
 }
 
-// trnLimiter 是 chunk 請求的限流（與 llmChunk 相同，LLM-R7）。always 為 true 時一律透支、不等待：
+// trnLimiterFor 使用單次快照取得之 ProviderConfig 進行 chunk 請求限流（LLM-R7）。always 為 true 時一律透支、不等待：
 // 用於逐 cue 的補送（TRN-R4）——等待會讓整個 chunk 放回佇列、第一個請求被重複送出。
-func (p *Pipeline) trnLimiter(provider string, always bool) func(context.Context, int, llm.Request) error {
-	prov, _ := p.llm.Provider(provider)
+func (p *Pipeline) trnLimiterFor(prov llm.ProviderConfig, always bool) func(context.Context, int, llm.Request) error {
 	limiter := p.llm.Limiter
+	limitKey := prov.EffectiveLimitKey()
 	return func(_ context.Context, attempt int, req llm.Request) error {
 		tokens := llm.RequestTokens(req)
 		if attempt > 0 || always {
-			limiter.Charge(prov.ID, prov.Limits, tokens)
+			limiter.Charge(limitKey, prov.Limits, tokens)
 			return nil
 		}
-		if wait := limiter.Reserve(prov.ID, prov.Limits, tokens); wait > 0 {
+		if wait := limiter.Reserve(limitKey, prov.Limits, tokens); wait > 0 {
 			return &errclass.Error{
 				Class: errclass.ClassWait, Source: "llm:" + prov.ID, Detail: "速率限制", RetryAfter: wait,
 				Message: fmt.Sprintf("等待 LLM provider %s 的速率限制，稍後會繼續。", prov.ID),
@@ -903,17 +903,16 @@ func (p *Pipeline) trnChunk(ctx context.Context, t store.Task, run store.StageRu
 	if done {
 		return result{task: taskDone, keepState: true}, nil
 	}
-	if p.batchEligible(t, run, w.b.cfg, eff, pl) {
-		if handled, err := p.submitBatch(ctx, t, run, it, w.batchWork()); handled || err != nil {
-			return result{parked: err == nil}, err
-		}
+	if handled, err := p.trySubmitBatch(ctx, t, run, it, w.b.cfg, eff, pl, w.batchWork()); handled || err != nil {
+		return result{parked: err == nil}, err
 	}
-	client, err := p.llm.Client(ctx, w.b.cfg.Provider)
+	client, prov, release, err := p.llm.ClientWithConfig(ctx, w.b.cfg.Provider)
 	if err != nil {
 		return result{}, err
 	}
+	defer release()
 	m := p.newMeter(t, run, it, w.b.cfg.Provider, w.b.cfg.Model)
-	out, usage, err := p.trnRunChunk(ctx, w, client, p.chunkTimeout(t), m, pl.Batch)
+	out, usage, err := p.trnRunChunk(ctx, w, client, prov, p.chunkTimeout(t), m, pl.Batch)
 	if err != nil {
 		return result{}, err
 	}
@@ -940,7 +939,7 @@ func (p *Pipeline) trnChunk(ctx context.Context, t store.Task, run store.StageRu
 // trnRunChunk 執行一個 chunk 的請求，回傳每個 cue 的結果與用量。m 為每次請求記帳（COST），可以是 nil。
 // fb 是從 Batch API 改走一般 API 的原因（沒有經過 batch 時是 nil）：驗證失敗的 batch 結果附上錯誤說明並計入驗證重試
 // （LLM-R5）；帶著 batch 結果（Prior）時不再送第一個請求，只補送逐 cue 的請求（TRN-R4）。
-func (p *Pipeline) trnRunChunk(ctx context.Context, w *trnChunkWork, client llm.Client, timeout time.Duration, m *meter, fb *batchFallback) (trnChunkOutput, llm.Usage, error) {
+func (p *Pipeline) trnRunChunk(ctx context.Context, w *trnChunkWork, client llm.Client, prov llm.ProviderConfig, timeout time.Duration, m *meter, fb *batchFallback) (trnChunkOutput, llm.Usage, error) {
 	job, b, c := w.job, w.b, w.plan.Chunk
 	opts := w.runOptions()
 	in := opts.Input
@@ -957,7 +956,7 @@ func (p *Pipeline) trnRunChunk(ctx context.Context, w *trnChunkWork, client llm.
 			opts.Retry, opts.MaxRetries = fb.Retry, max(opts.MaxRetries-1, 0)
 		}
 		opts.Client, opts.Timeout = client, timeout
-		opts.BeforeRequest, opts.AfterRequest = m.then(p.trnLimiter(b.cfg.Provider, false)), m.afterFunc()
+		opts.BeforeRequest, opts.AfterRequest = m.then(p.trnLimiterFor(prov, false)), m.afterFunc()
 		var err error
 		if res, err = llm.RunChunk(ctx, opts); err != nil {
 			return trnChunkOutput{}, usage, err
@@ -985,10 +984,10 @@ func (p *Pipeline) trnRunChunk(ctx context.Context, w *trnChunkWork, client llm.
 			}
 		}
 		in2 := llm.ChunkInput{Chunk: c, Chunks: in.Chunks, Context: in.Context, Cues: cues}
-		// 一般情況下補送一律透支、不等待（見 trnLimiter）；沿用 batch 結果時補送是這個任務的第一個請求，可以等待。
+		// 一般情況下補送一律透支、不等待（見 trnLimiterFor）；沿用 batch 結果時補送是這個任務的第一個請求，可以等待。
 		res2, err := llm.RunChunk(ctx, llm.RunOptions{
 			Client: client, Spec: job.spec, Model: b.cfg.Model, Fixed: job.fixed, Input: in2,
-			MaxRetries: b.settings.MaxValidationRetries, Timeout: left, BeforeRequest: m.then(p.trnLimiter(b.cfg.Provider, !prior)), AfterRequest: m.afterFunc(),
+			MaxRetries: b.settings.MaxValidationRetries, Timeout: left, BeforeRequest: m.then(p.trnLimiterFor(prov, !prior)), AfterRequest: m.afterFunc(),
 		})
 		if err != nil {
 			return trnChunkOutput{}, usage, err

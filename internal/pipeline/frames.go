@@ -770,12 +770,13 @@ func (p *Pipeline) framesVision(ctx context.Context, t store.Task, it store.Item
 	if err != nil {
 		return nil, nil, usage, false, err
 	}
-	client, err := p.llm.Client(ctx, cfg.Provider)
+	client, prov, release, err := p.llm.ClientWithConfig(ctx, cfg.Provider)
 	if err != nil {
 		return nil, nil, usage, false, err
 	}
-	prov, _ := p.llm.Provider(cfg.Provider)
+	defer release()
 	limiter := p.llm.Limiter
+	limitKey := prov.EffectiveLimitKey()
 	m := p.newMeter(t, store.StageRun{ID: t.StageRunID, Stage: StageFrames}, it, cfg.Provider, cfg.Model)
 	out, err := llm.RunChunk(ctx, llm.RunOptions{
 		Client: client, Spec: spec, Model: cfg.Model, Fixed: fixed, Images: sheets,
@@ -784,10 +785,10 @@ func (p *Pipeline) framesVision(ctx context.Context, t store.Task, it store.Item
 		BeforeRequest: m.then(func(_ context.Context, attempt int, req llm.Request) error {
 			tokens := llm.RequestTokens(req)
 			if attempt > 0 {
-				limiter.Charge(prov.ID, prov.Limits, tokens)
+				limiter.Charge(limitKey, prov.Limits, tokens)
 				return nil
 			}
-			if wait := limiter.Reserve(prov.ID, prov.Limits, tokens); wait > 0 {
+			if wait := limiter.Reserve(limitKey, prov.Limits, tokens); wait > 0 {
 				return &errclass.Error{
 					Class: errclass.ClassWait, Source: "llm:" + prov.ID, Detail: "速率限制", RetryAfter: wait,
 					Message: fmt.Sprintf("等待 LLM provider %s 的速率限制，稍後會繼續。", prov.ID),

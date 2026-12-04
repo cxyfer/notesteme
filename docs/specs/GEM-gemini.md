@@ -19,7 +19,7 @@
 
 | ID | 規則 |
 |---|---|
-| GEM-R1 | `stages.note.engine` 是 `pipeline`（預設）或 `gemini`。`gemini` 時 `stages.note.provider` 必須是 `type: gemini` 的 provider（內建 id `gemini`），否則處理方案與覆寫回 422，`errors[].path` 是 `stages.note.provider`，訊息「engine: gemini 需要 type 為 gemini 的 provider。」。 |
+| GEM-R1 | `stages.note.engine` 是 `pipeline`（預設）或 `gemini`。雙向限制：`engine: gemini` 時 `stages.note.provider` 必須是 `type: gemini` 的 provider（內建 id `gemini` 或自訂 `type: gemini` provider），否則回 422，`errors[].path` 是 `stages.note.provider`，訊息「engine: gemini 需要 type 為 gemini 的 provider。」；反之 `type: gemini` 的 provider 也只能用於 `stages.note.engine: gemini`，用於 `stages.note`（`engine: pipeline`）或其他任何 LLM 步驟皆於設定驗證與交易內合成檢查回 422（`type 為 gemini 的 provider 只能用於 stages.note.engine: gemini。`）。 |
 | GEM-R2 | `engine: gemini` 時，`transcript`、`normalize`、`segment`、`correct`、`translate`、`chapters`、`frames` 都是 `skipped`（`gemini`），不下載字幕與媒體（假 yt-dlp 只被呼叫取得資訊）；`metadata`、`sponsorblock`、`note`、`publish` 照常執行。筆記沒有字幕檔，影片資訊表不列字幕。 |
 | GEM-R3 | 呼叫前先檢查，不符合時 `note` 為 `blocked`（`needs_action`），動作為「改用一般流程重新處理」（以 `engine: pipeline` 的單次覆寫從 `transcript` 重跑）：不是 YouTube 影片時訊息為「Gemini 直接生成只支援 YouTube 影片。」；`availability` 不是 `public` 時為「Gemini 只能讀取公開的 YouTube 影片，這部影片的狀態是 <availability>。」；片長超過 `stages.note.gemini.max_duration`（預設 `1h`）時為「影片長度 1:30:00 超過 Gemini 直接生成的上限 1:00:00。」。 |
 | GEM-R4 | 請求：`POST <base_url>/v1beta/models/<model>:generateContent`（標頭 `x-goog-api-key`，預設 `base_url` 為 `https://generativelanguage.googleapis.com`），`contents` 的第一個 part 是 `file_data: {file_uri: "https://www.youtube.com/watch?v=<id>"}`，接著是指示與 `<video_metadata>`（標題、頻道、平台章節、SponsorBlock 片段以「略過這些時間範圍」列出）；`generationConfig.responseMimeType` 為 `application/json` 並帶 `responseSchema`。連線走 netguard 的 client，回應上限 16 MiB，逾時 10 分鐘。 |

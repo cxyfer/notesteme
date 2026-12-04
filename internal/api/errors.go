@@ -68,6 +68,10 @@ const (
 
 	// 外部工具失敗（例如 yt-dlp 展開播放清單，ING-R4）；稍後重試或處理環境後可能成功。
 	CodeUpstream = "upstream_failed"
+
+	// API provider 與一般資源衝突／使用中（Issue #50）。
+	CodeConflict = "conflict"
+	CodeInUse    = "in_use"
 )
 
 func newError(status int, code, message string) *Error {

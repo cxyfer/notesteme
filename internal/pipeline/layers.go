@@ -232,6 +232,10 @@ func (p *Pipeline) rebindSnapshotChannel(ctx context.Context, r *store.Repo, it 
 		p.log.WarnContext(ctx, "加入頻道層後的設定不正確，保留原本的快照", "item", it.ID, "channel", ch.ID, "error", err)
 		return nil
 	}
+	if err := p.validateComposedIn(ctx, r, eff); err != nil {
+		p.log.WarnContext(ctx, "加入頻道層後的 provider 設定不相容，保留原本的快照", "item", it.ID, "channel", ch.ID, "error", err)
+		return nil
+	}
 	sha, cfgJSON, layersJSON, err := SnapshotOf(eff, l)
 	if err != nil {
 		return err

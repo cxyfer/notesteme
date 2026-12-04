@@ -115,11 +115,57 @@ var messages = map[string]translation{
 	"cookie 內容超過 64 KiB。":                              {"cookie 内容超过 64 KiB。", "The cookie content exceeds 64 KiB."},
 
 	// 功能狀態與外部服務
-	"佇列尚未啟用。":                    {"队列尚未启用。", "The queue is not enabled yet."},
-	"訂閱尚未啟用。":                    {"订阅尚未启用。", "Subscriptions are not enabled yet."},
-	"這個 provider 不提供測試連線。":       {"这个 provider 不提供连接测试。", "This provider does not offer a connection test."},
-	"測試連線失敗。":                    {"连接测试失败。", "The connection test failed."},
-	"取得模型清單失敗。":                  {"获取模型列表失败。", "Failed to fetch the model list."},
+	"佇列尚未啟用。":              {"队列尚未启用。", "The queue is not enabled yet."},
+	"訂閱尚未啟用。":              {"订阅尚未启用。", "Subscriptions are not enabled yet."},
+	"這個 provider 不提供測試連線。": {"这个 provider 不提供连接测试。", "This provider does not offer a connection test."},
+	"測試連線失敗。":              {"连接测试失败。", "The connection test failed."},
+	"取得模型清單失敗。":            {"获取模型列表失败。", "Failed to fetch the model list."},
+	"新增 provider 失敗。":      {"新增 provider 失败。", "Failed to add the provider."},
+	"更新 provider 失敗。":      {"更新 provider 失败。", "Failed to update the provider."},
+	"刪除 provider 失敗。":      {"删除 provider 失败。", "Failed to delete the provider."},
+	"更新啟用模型失敗。":            {"更新启用模型失败。", "Failed to update enabled models."},
+	"請求內容不是有效的 JSON 格式。":   {"请求内容不是有效的 JSON 格式。", "The request body is not valid JSON."},
+	"請求包含不支援的欄位或格式不正確。":    {"请求包含不支持的字段或格式不正确。", "The request contains unsupported fields or invalid formatting."},
+	"內建或設定檔定義的 provider 無法修改設定；若要調整啟用模型，請使用模型設定。": {
+		"内置或配置文件定义的 provider 无法修改设置；若要调整启用模型，请使用模型设置。",
+		"Built-in and config-file providers cannot be edited; use model settings to configure enabled models.",
+	},
+	"內建 provider 無法刪除。":      {"内置 provider 无法删除。", "Built-in providers cannot be deleted."},
+	"這個 provider 不支援模型清單設定。": {"这个 provider 不支持模型列表设置。", "This provider does not support configuring an enabled model list."},
+	"provider 的種類建立後無法變更。":   {"provider 的种类创建后无法变更。", "A provider's kind cannot be changed after creation."},
+	"請提供 enabled_models 陣列。": {"请提供 enabled_models 数组。", "Provide an enabled_models array."},
+	"只有設定檔允許的私有位址可以使用 http，其餘請使用 https。": {
+		"只有配置文件允许的私有地址可以使用 http，其余请使用 https。",
+		"Only private addresses allowed in the config file can use http; use https for all others.",
+	},
+	"provider ID 已被使用或與既有環境變數名稱衝突。": {
+		"provider ID 已被使用或与既有环境变量名称冲突。",
+		"This provider ID is already in use or conflicts with an existing environment variable name.",
+	},
+	"此 provider 正由環境變數提供 API key，無法透過 API 變更協定類型或連線位址。": {
+		"此 provider 正由环境变量提供 API key，无法通过 API 变更协议类型或连接地址。",
+		"This provider gets its API key from an environment variable; its protocol type and base URL cannot be changed via API.",
+	},
+	"環境變數已設定此 provider ID 的 API key，無法透過 API 建立自訂連線位址。": {
+		"环境变量已设置此 provider ID 的 API key，无法通过 API 创建自定义连接地址。",
+		"An environment variable API key is already set for this provider ID; a custom base URL cannot be created via API.",
+	},
+	"此設定已在其他地方被修改，請重新載入後再試。": {
+		"此设置已在其他地方被修改，请重新加载后再试。",
+		"These settings were modified elsewhere. Reload and try again.",
+	},
+	"這個 provider 正被其他設定或進行中的工作使用，無法刪除。": {
+		"这个 provider 正被其他设置或进行中的任务使用，无法删除。",
+		"This provider is currently used by other settings or active jobs and cannot be deleted.",
+	},
+	"這個 provider 有進行中的批次工作，暫時無法變更連線或金鑰設定。": {
+		"这个 provider 有进行中的批处理任务，暂时无法变更连接或密钥设置。",
+		"This provider has open batch jobs; its endpoint or API key cannot be changed right now.",
+	},
+	"目前同時探索模型的請求過多，請稍後再試。": {
+		"目前同时获取模型的请求过多，请稍后再试。",
+		"Too many model discovery requests are in progress. Try again later.",
+	},
 	"更新被中斷，沒有做任何變更。":             {"更新被中断，没有做任何更改。", "The update was interrupted; nothing was changed."},
 	"yt-dlp 安裝失敗，詳見 server log。": {"yt-dlp 安装失败，详见 server log。", "Installing yt-dlp failed; see the server log."},
 	"這個術語候選已經決定過了。":              {"这个术语候选已经决定过了。", "This term candidate has already been decided."},

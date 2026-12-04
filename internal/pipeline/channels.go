@@ -98,11 +98,23 @@ func (p *Pipeline) PatchChannelOverrides(ctx context.Context, key string, patch 
 			return err
 		}
 		merged := MergePatch(base, patch)
-		if err := p.validateOverrides(ctx, merged); err != nil {
+		deps, err := p.txValidateDeps(ctx, r)
+		if err != nil {
 			return err
 		}
-		if _, err := BuildEffective(merged); err != nil {
+		if fs := ValidateLayer(ctx, merged, KindOverride, deps); len(fs) > 0 {
+			return invalidFields(fs)
+		}
+		global, err := globalConfigIn(ctx, r)
+		if err != nil {
 			return err
+		}
+		eff, err := BuildEffective(global, merged)
+		if err != nil {
+			return err
+		}
+		if cfs := ValidateComposedEffective(eff, deps); len(cfs) > 0 {
+			return invalidFields(cfs)
 		}
 		raw, err := json.Marshal(merged)
 		if err != nil {

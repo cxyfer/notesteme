@@ -713,10 +713,12 @@ func (p *Pipeline) rejectSubmission(ctx context.Context, agent string, t store.T
 			return err
 		}
 		if as.OnValidationFailure == OnValidationFallbackAPI && stageHasAPI(eff, run.Stage) {
-			if _, err := r.SwitchAgentTaskToBuiltin(ctx, t.ID); err != nil {
-				return err
+			if err := p.validateStageAPIIn(ctx, r, eff, run.Stage); err == nil {
+				if _, err := r.SwitchAgentTaskToBuiltin(ctx, t.ID); err != nil {
+					return err
+				}
+				return nil
 			}
-			return nil
 		}
 		return p.requeueAgent(ctx, r, t, releaseValidationFailed, true)
 	})
@@ -852,11 +854,13 @@ func (p *Pipeline) agentTimeout(ctx context.Context, r *store.Repo, runID string
 		return false, err
 	}
 	if as.OnTimeout == OnTimeoutFallbackAPI && stageHasAPI(eff, run.Stage) {
-		if _, err := r.SwitchAgentTasksToBuiltin(ctx, run.ID); err != nil {
-			return false, err
+		if err := p.validateStageAPIIn(ctx, r, eff, run.Stage); err == nil {
+			if _, err := r.SwitchAgentTasksToBuiltin(ctx, run.ID); err != nil {
+				return false, err
+			}
+			p.log.InfoContext(ctx, "Agent 任務逾時沒有被領取，改用 API 執行", "item", run.ItemID, "stage", run.Stage)
+			return true, nil
 		}
-		p.log.InfoContext(ctx, "Agent 任務逾時沒有被領取，改用 API 執行", "item", run.ItemID, "stage", run.Stage)
-		return true, nil
 	}
 	// notify，或 fallback_api 但沒有設定 provider 與 model：步驟 blocked，請使用者處理；只通知一次。
 	if err := r.ClearAgentDeadlines(ctx, run.ID); err != nil {
@@ -972,6 +976,9 @@ func (p *Pipeline) SwitchTaskExecutor(ctx context.Context, taskID, executor stri
 		if !stageHasAPI(eff, run.Stage) {
 			return ErrNoAPIConfigured
 		}
+		if err := p.validateStageAPIIn(ctx, r, eff, run.Stage); err != nil {
+			return err
+		}
 		if _, err := r.SwitchAgentTaskToBuiltin(ctx, t.ID); err != nil {
 			return err
 		}
@@ -1001,6 +1008,9 @@ func (p *Pipeline) switchRun(ctx context.Context, r *store.Repo, run store.Stage
 	}
 	if !stageHasAPI(eff, run.Stage) {
 		return nil, ErrNoAPIConfigured
+	}
+	if err := p.validateStageAPIIn(ctx, r, eff, run.Stage); err != nil {
+		return nil, err
 	}
 	ids, err := r.SwitchAgentTasksToBuiltin(ctx, run.ID)
 	if err != nil {

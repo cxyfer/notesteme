@@ -1,7 +1,9 @@
-// 服務與金鑰（pages.md §12、SEC-R4、SEC-R6、SEC-R11）：API key 儲存後只顯示末四碼，只能更換或清除；
-// provider 目錄（GET /api/providers）唯讀列出內建與設定檔中的 provider、測試連線與模型的停用公告。
+// 服務與金鑰（pages.md §12、SEC-R4、SEC-R6、SEC-R11、Issue #50）：
+// API key 儲存後只顯示末四碼，只能更換或清除；
+// provider 目錄（GET /api/settings/providers）列出內建、設定檔與資料庫的 API provider，
+// 支援新增／編輯／刪除資料庫 API provider、設定啟用模型範圍與測試連線；command 與 supadata 維持唯讀。
 //
-// 安全：key 只存在這個元件的 state，送出後立即清空；不用 useMutation（它的 variables 會留在 MutationCache），
+// 安全：key 只存在元件局部 state，送出前立即清空；不用 useMutation（它的 variables 會留在 MutationCache），
 // 也不寫進 URL、localStorage、log 或 toast。PUT services 是部分更新：每次只送正在改的那一個 provider。
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
@@ -13,10 +15,12 @@ import { describeError } from "../../api/describeError";
 import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
+import { useAdminProviders, type AdminProviderConfig } from "../../api/useProviders";
 import { Button, Dialog, ErrorCallout, TextField, useToast } from "../../components";
+import { ProviderEditorDrawer } from "./ProviderEditorDrawer";
+import { ProviderModelScopeDrawer } from "./ProviderModelScopeDrawer";
 import { Loading, Panel, SaveError, useSettingsSection } from "./shared";
 
-type ProviderInfo = components["schemas"]["ProviderInfo"];
 type ProviderTestResult = components["schemas"]["ProviderTestResult"];
 
 // 可以設定 API key 的服務商是後端的白名單（internal/secrets/services.go 的 allowedServiceProviders），
@@ -68,19 +72,27 @@ export function ServicesSection() {
   );
 }
 
-// provider 目錄（SEC-R11）：全部唯讀；command 只能在設定檔中定義。id 來自設定檔時是任意字串，直接顯示原文。
+// provider 目錄（SEC-R11、Issue #50）：內建與設定檔可設定模型範圍，資料庫 API provider 可完整編輯／刪除；
+// command 只能在設定檔中定義且維持唯讀。
 function ProvidersPanel() {
   const { t } = useTranslation();
-  const query = useQuery({
-    queryKey: queryKeys.providers,
-    queryFn: () => api.get<"/api/providers">("/api/providers"),
-  });
+  const query = useAdminProviders();
   const providers = query.data?.providers ?? [];
+  const [editorState, setEditorState] = useState<
+    { mode: "create" } | { mode: "edit"; provider: AdminProviderConfig } | null
+  >(null);
+  const [scopeTarget, setScopeTarget] = useState<AdminProviderConfig | null>(null);
+
   return (
     <Panel
       title={t("settings.services.providersTitle")}
       description={t("settings.services.providersHint")}
     >
+      <div className="settings-actions">
+        <Button variant="outline" onClick={() => setEditorState({ mode: "create" })}>
+          {t("settings.services.addProvider")}
+        </Button>
+      </div>
       {query.isPending ? (
         <Loading />
       ) : query.isError ? (
@@ -93,23 +105,52 @@ function ProvidersPanel() {
       ) : (
         <ul className="settings-rows">
           {providers.map((p) => (
-            <ProviderCatalogRow key={`${p.kind}/${p.id}`} provider={p} />
+            <ProviderCatalogRow
+              key={`${p.defined_in}/${p.kind}/${p.id}`}
+              provider={p}
+              onEdit={() => setEditorState({ mode: "edit", provider: p })}
+              onManageModels={() => setScopeTarget(p)}
+            />
           ))}
         </ul>
       )}
       <p className="settings-panel__description">{t("settings.services.commandHint")}</p>
+      {editorState && (
+        <ProviderEditorDrawer
+          provider={editorState.mode === "edit" ? editorState.provider : null}
+          onClose={() => setEditorState(null)}
+        />
+      )}
+      {scopeTarget && (
+        <ProviderModelScopeDrawer provider={scopeTarget} onClose={() => setScopeTarget(null)} />
+      )}
     </Panel>
   );
 }
 
-function ProviderCatalogRow({ provider: p }: { provider: ProviderInfo }) {
+function ProviderCatalogRow({
+  provider: p,
+  onEdit,
+  onManageModels,
+}: {
+  provider: AdminProviderConfig;
+  onEdit: () => void;
+  onManageModels: () => void;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const toast = useToast();
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<ProviderTestResult | null>(null);
   const [error, setError] = useState<unknown>();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<unknown>();
+
   const isCommand = p.type === "command";
+  const supportsModelScope = !isCommand && p.kind !== "transcript";
   const deprecations = p.deprecations ?? [];
+  const enabledModels = p.enabled_models ?? [];
 
   async function runTest() {
     setPending(true);
@@ -132,6 +173,59 @@ function ProviderCatalogRow({ provider: p }: { provider: ProviderInfo }) {
     }
   }
 
+  async function runDelete() {
+    setDeleting(true);
+    setDeleteError(undefined);
+    try {
+      await api.delete<"/api/providers/{id}">(apiPath("/api/providers/{id}", { id: p.id }), {
+        query: { kind: p.kind },
+      });
+      setConfirmDelete(false);
+      void qc.resetQueries({ queryKey: queryKeys.providerModelsAll });
+      void qc.invalidateQueries({ queryKey: queryKeys.providers });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminProviders });
+      toast.show({ title: t("settings.services.deleteDialog.deleted", { id: p.id }) });
+    } catch (err) {
+      setDeleteError(err);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const keyMeta = (() => {
+    if (p.defined_in !== "database") return undefined;
+    if (p.api_key_last4) return t("settings.services.keySet", { last4: p.api_key_last4 });
+    if (p.has_api_key) return t("settings.services.keySetMasked");
+    if (p.has_env_key) return t("settings.services.keyEnvSet");
+    return t("settings.services.keyNotSet");
+  })();
+
+  const scopeMeta = (() => {
+    if (!supportsModelScope) return undefined;
+    if (p.model_scoping && enabledModels.length > 0) {
+      const previewList = enabledModels.slice(0, 3).map((m) => m.id);
+      const suffix = enabledModels.length > 3 ? "…" : "";
+      return t("settings.services.modelsScopedPreview", {
+        count: enabledModels.length,
+        models: `${previewList.join(t("common.listSeparator"))}${suffix}`,
+      });
+    }
+    return t("settings.services.modelsUnrestricted");
+  })();
+
+  const deleteErrorMessage = (() => {
+    if (deleteError === undefined) return undefined;
+    if (isApiError(deleteError) && deleteError.code === "in_use") {
+      const usedBy = deleteError.body.used_by ?? [];
+      if (usedBy.length > 0) {
+        return t("settings.services.deleteDialog.inUse", {
+          users: usedBy.join(t("common.listSeparator")),
+        });
+      }
+    }
+    return undefined;
+  })();
+
   const errorMessage = error === undefined ? undefined : testErrorMessage(t, error);
   return (
     <li className="settings-row">
@@ -144,6 +238,13 @@ function ProviderCatalogRow({ provider: p }: { provider: ProviderInfo }) {
             source: t(`settings.services.definedIn.${p.defined_in}`),
           })}
         </span>
+        {p.base_url && (
+          <span className="settings-row__meta">
+            {t("settings.services.baseUrlMeta", { url: p.base_url })}
+          </span>
+        )}
+        {keyMeta && <span className="settings-row__meta">{keyMeta}</span>}
+        {scopeMeta && <span className="settings-row__meta">{scopeMeta}</span>}
         {isCommand && (
           <span className="settings-row__meta">{t("settings.services.commandReadOnly")}</span>
         )}
@@ -175,7 +276,61 @@ function ProviderCatalogRow({ provider: p }: { provider: ProviderInfo }) {
         >
           {pending ? t("settings.services.testing") : t("settings.services.test")}
         </Button>
+        {!p.editable && supportsModelScope && (
+          <Button
+            variant="outline"
+            onClick={onManageModels}
+            aria-label={t("settings.services.manageModelsLabel", { name: p.id })}
+          >
+            {t("settings.services.manageModels")}
+          </Button>
+        )}
+        {p.editable && (
+          <>
+            <Button
+              variant="outline"
+              onClick={onEdit}
+              aria-label={t("settings.services.editProviderLabel", { name: p.id })}
+            >
+              {t("settings.services.editProvider")}
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setDeleteError(undefined);
+                setConfirmDelete(true);
+              }}
+              aria-label={t("settings.services.deleteProviderLabel", { name: p.id })}
+            >
+              {t("settings.services.deleteProvider")}
+            </Button>
+          </>
+        )}
       </div>
+      <Dialog
+        open={confirmDelete}
+        onOpenChange={(open) => {
+          setConfirmDelete(open);
+          if (!open) setDeleteError(undefined);
+        }}
+        title={t("settings.services.deleteDialog.title", { id: p.id })}
+        description={t("settings.services.deleteDialog.body")}
+        closable={false}
+        footer={
+          <>
+            <Button variant="text" onClick={() => setConfirmDelete(false)} disabled={deleting}>
+              {t("settings.common.cancel")}
+            </Button>
+            <Button variant="danger" onClick={() => void runDelete()} disabled={deleting}>
+              {t("settings.services.deleteProvider")}
+            </Button>
+          </>
+        }
+      >
+        {deleteError !== undefined && (
+          <ErrorCallout error={deleteError} message={deleteErrorMessage} />
+        )}
+      </Dialog>
     </li>
   );
 }
@@ -200,6 +355,8 @@ function ProviderRow({ id, last4 }: { id: ProviderId; last4?: string }) {
       })) as ServiceSettings;
       qc.setQueryData(queryKeys.settings("services"), out);
       void qc.resetQueries({ queryKey: queryKeys.providerModelsAll });
+      void qc.invalidateQueries({ queryKey: queryKeys.providers });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminProviders });
       return true;
     } catch (err) {
       setError(err);

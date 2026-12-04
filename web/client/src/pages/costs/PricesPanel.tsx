@@ -1,7 +1,7 @@
 // 計價表（COST-R12、R13）：內建與覆寫的單價、確認日期與是否過期；確認內建計價表、新增或覆寫單價
 // （已有單價時先確認「舊價 → 新價」）、移除覆寫（先確認）。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "../../api/client";
@@ -9,6 +9,7 @@ import { describeError } from "../../api/describeError";
 import { fieldErrorsOf } from "../../api/fieldErrors";
 import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
+import type { ProviderKind } from "../../api/useProviderModels";
 import {
   Button,
   Dialog,
@@ -19,6 +20,8 @@ import {
   TextField,
   useToast,
 } from "../../components";
+import { ModelSelector } from "../../components/ModelSelector";
+import { ProviderSelector } from "../../components/ProviderSelector";
 import { formatUnitPrice } from "./money";
 
 type Price = components["schemas"]["PriceEntry"];
@@ -193,17 +196,43 @@ function PriceDialog({
   onSaved: () => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [provider, setProvider] = useState(initial.provider ?? "");
-  const [model, setModel] = useState(initial.model ?? "");
   const [unit, setUnit] = useState<string>(initial.unit_type ?? "input_mtok");
+  const [provider, setProvider] = useState(
+    (initial.unit_type ?? "input_mtok") === "audio_hour" && initial.provider?.trim() === "whisper-1"
+      ? "openai"
+      : (initial.provider ?? ""),
+  );
+  const [model, setModel] = useState(initial.model ?? "");
   const [usd, setUsd] = useState(initial.usd_per_unit != null ? String(initial.usd_per_unit) : "");
   // 已有單價時先確認「舊價 → 新價」再送出
   const [confirming, setConfirming] = useState(false);
+
+  const inferredKind: ProviderKind =
+    unit === "audio_hour" ? "asr" : unit === "credit" ? "transcript" : "llm";
+  const historicalProviders = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const p of prices) {
+      if (p.unit_type === unit && p.provider && !seen.has(p.provider)) {
+        seen.add(p.provider);
+        out.push(p.provider);
+      }
+    }
+    return out;
+  }, [prices, unit]);
+
+  // 計價鍵分離（Issue #50）：ASR whisper-1 實際以 provider="openai" 記帳；
+  // 查詢模型清單時，audio_hour + openai 對應至 (provider="whisper-1", kind="asr")。
+  const billingProvider =
+    unit === "audio_hour" && provider.trim() === "whisper-1" ? "openai" : provider.trim();
+  const modelQueryProvider =
+    unit === "audio_hour" && billingProvider === "openai" ? "whisper-1" : billingProvider;
+
   const save = useMutation({
     mutationFn: () =>
       api.put("/api/prices", {
         body: {
-          provider: provider.trim(),
+          provider: billingProvider,
           model: model.trim(),
           unit_type: unit,
           usd_per_unit: Number(usd),
@@ -216,9 +245,9 @@ function PriceDialog({
   const n = Number(usd);
   const usdBad = usd.trim() === "" || !Number.isFinite(n) || n < 0 || n > 10000;
   const existing = prices.find(
-    (p) => p.provider === provider.trim() && p.model === model.trim() && p.unit_type === unit,
+    (p) => p.provider === billingProvider && p.model === model.trim() && p.unit_type === unit,
   );
-  const ready = provider.trim() !== "" && model.trim() !== "" && !usdBad;
+  const ready = billingProvider !== "" && model.trim() !== "" && !usdBad;
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!ready) return;
@@ -246,35 +275,47 @@ function PriceDialog({
       }
     >
       <form id="price-form" className="form-stack" onSubmit={submit} noValidate>
-        <TextField
-          label={t("costs.prices.provider")}
-          value={provider}
-          maxLength={200}
-          onChange={(e) => {
-            setProvider(e.target.value);
-            setConfirming(false);
-          }}
-          error={fe.provider}
-        />
-        <TextField
-          label={t("costs.prices.model")}
-          value={model}
-          maxLength={200}
-          onChange={(e) => {
-            setModel(e.target.value);
-            setConfirming(false);
-          }}
-          error={fe.model}
-        />
         <SelectField
           label={t("costs.prices.unit")}
           value={unit}
           options={UNIT_TYPES.map((u) => ({ value: u, label: t(`costs.unitType.${u}`) }))}
           onChange={(e) => {
-            setUnit(e.target.value);
+            const nextUnit = e.target.value;
+            setUnit(nextUnit);
+            if (nextUnit === "audio_hour" && provider.trim() === "whisper-1") {
+              setProvider("openai");
+            }
             setConfirming(false);
           }}
           error={fe.unit_type}
+        />
+        <ProviderSelector
+          label={t("costs.prices.provider")}
+          value={provider}
+          kind={inferredKind}
+          allowGemini
+          allowManualFallback
+          extraProviders={historicalProviders}
+          maxLength={200}
+          onChange={(v) => {
+            setProvider(unit === "audio_hour" && v.trim() === "whisper-1" ? "openai" : v);
+            setConfirming(false);
+          }}
+          error={fe.provider}
+        />
+        <ModelSelector
+          label={t("costs.prices.model")}
+          value={model}
+          provider={modelQueryProvider || undefined}
+          kind={inferredKind}
+          allowGemini
+          allowManualFallback
+          maxLength={200}
+          onChange={(v) => {
+            setModel(v);
+            setConfirming(false);
+          }}
+          error={fe.model}
         />
         <TextField
           label={t("costs.prices.priceUsd")}

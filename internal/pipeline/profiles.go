@@ -125,45 +125,78 @@ func (p *Pipeline) profileOf(ctx context.Context, r *store.Repo, name, defaultNa
 	return profileFrom(pr, pv, defaultName)
 }
 
-// validateProfileConfig 以處理方案文件的規則檢查 config（含完整性，D8）；
-// 內建處理方案（builtin）允許省略 provider／model 以繼承全域設定，改以 KindOverride 驗證欄位結構與型別。
+// validateProfileConfig 以唯讀連線檢查處理方案設定（測試與相容使用）；寫入交易請使用 validateProfileConfigIn。
 func (p *Pipeline) validateProfileConfig(ctx context.Context, cfg map[string]any, builtin bool) error {
+	return p.validateProfileConfigIn(ctx, p.st.Read(), cfg, builtin)
+}
+
+// validateProfileConfigIn 在交易內以交易版 ProviderCatalog 檢查處理方案設定與合成後（Global + Profile）設定。
+func (p *Pipeline) validateProfileConfigIn(ctx context.Context, r *store.Repo, cfg map[string]any, builtin bool) error {
+	deps, err := p.txValidateDeps(ctx, r)
+	if err != nil {
+		return err
+	}
 	kind := KindProfile
 	if builtin {
 		kind = KindOverride
 	}
-	if fs := ValidateLayer(ctx, cfg, kind, p.validateDeps()); len(fs) > 0 {
+	if fs := ValidateLayer(ctx, cfg, kind, deps); len(fs) > 0 {
 		return invalidFields(fs)
 	}
-	// 通過 schema 之後再做合併設定的語意檢查，確保這一層疊上內建預設是可用的設定。
-	if _, err := BuildEffective(cfg); err != nil {
+	global, err := globalConfigIn(ctx, r)
+	if err != nil {
 		return err
+	}
+	eff, err := BuildEffective(global, cfg)
+	if err != nil {
+		return err
+	}
+	if fs := ValidateComposedEffective(eff, deps); len(fs) > 0 {
+		return invalidFields(fs)
 	}
 	return nil
 }
 
 // CreateProfile 建立處理方案（版本 1）。錯誤：*InvalidError（name 的錯誤排在 config 的錯誤之前）、ErrProfileExists。
 func (p *Pipeline) CreateProfile(ctx context.Context, name string, cfg map[string]any) (Profile, error) {
-	var fs []validate.FieldError
-	if !profileNameRE.MatchString(name) {
-		fs = append(fs, validate.FieldError{Path: "name", Message: "名稱只能用小寫英文、數字、底線與連字號，開頭必須是英文或數字，最長 64 個字元。"})
-	}
 	cfg = orEmpty(cfg)
-	fs = append(fs, ValidateLayer(ctx, cfg, KindProfile, p.validateDeps())...)
-	if len(fs) > 0 {
-		return Profile{}, invalidFields(fs)
-	}
-	if _, err := BuildEffective(cfg); err != nil {
-		return Profile{}, err
-	}
-	cfgJSON, sha, err := profileConfigJSON(cfg)
-	if err != nil {
-		return Profile{}, err
-	}
-	if _, err := p.st.Write().CreateProfile(ctx, name, cfgJSON, sha); err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			return Profile{}, ErrProfileExists
+	err := p.st.Tx(ctx, func(r *store.Repo) error {
+		deps, err := p.txValidateDeps(ctx, r)
+		if err != nil {
+			return err
 		}
+		var fs []validate.FieldError
+		if !profileNameRE.MatchString(name) {
+			fs = append(fs, validate.FieldError{Path: "name", Message: "名稱只能用小寫英文、數字、底線與連字號，開頭必須是英文或數字，最長 64 個字元。"})
+		}
+		fs = append(fs, ValidateLayer(ctx, cfg, KindProfile, deps)...)
+		if len(fs) > 0 {
+			return invalidFields(fs)
+		}
+		global, err := globalConfigIn(ctx, r)
+		if err != nil {
+			return err
+		}
+		eff, err := BuildEffective(global, cfg)
+		if err != nil {
+			return err
+		}
+		if cfs := ValidateComposedEffective(eff, deps); len(cfs) > 0 {
+			return invalidFields(cfs)
+		}
+		cfgJSON, sha, err := profileConfigJSON(cfg)
+		if err != nil {
+			return err
+		}
+		if _, err := r.CreateProfile(ctx, name, cfgJSON, sha); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				return ErrProfileExists
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
 		return Profile{}, err
 	}
 	return p.Profile(ctx, name)
@@ -185,7 +218,7 @@ func (p *Pipeline) PatchProfile(ctx context.Context, name string, patch map[stri
 			return err
 		}
 		merged := MergePatch(base, patch)
-		if err := p.validateProfileConfig(ctx, merged, pr.Builtin); err != nil {
+		if err := p.validateProfileConfigIn(ctx, r, merged, pr.Builtin); err != nil {
 			return err
 		}
 		cfgJSON, sha, err := profileConfigJSON(merged)

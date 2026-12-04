@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/secrets"
 )
 
@@ -43,7 +44,17 @@ func (rt *routes) putServicesSettings(ctx context.Context, body *map[string]any)
 		return nil, err
 	}
 	ss, err := rt.d.Services.Put(ctx, update)
+	var inUse *ProviderInUseError
+	var pipeInUse *pipeline.InUseError
 	switch {
+	case errors.As(err, &inUse):
+		e := newError(http.StatusConflict, CodeInUse, inUse.Message)
+		e.UsedBy = inUse.UsedBy
+		return nil, e
+	case errors.As(err, &pipeInUse):
+		e := newError(http.StatusConflict, CodeInUse, pipeInUse.Error())
+		e.UsedBy = pipeInUse.UsedBy
+		return nil, e
 	case errors.Is(err, secrets.ErrUnknownProvider):
 		return nil, newError(http.StatusUnprocessableEntity, CodeInvalidInput, err.Error())
 	case errors.Is(err, secrets.ErrInvalidAPIKey):
