@@ -161,8 +161,7 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 	if p.llm == nil || p.prompts == nil {
 		return PlaygroundResult{}, errors.New("pipeline：沒有設定 LLM provider 或 prompt 庫")
 	}
-	prov, ok := p.llm.Provider(req.Provider)
-	if !ok {
+	if !p.llm.HasLLMProvider(req.Provider) {
 		return PlaygroundResult{}, invalidFields([]validate.FieldError{{Path: "provider", Message: fmt.Sprintf("找不到 LLM provider「%s」。", req.Provider)}})
 	}
 	rp, err := p.prompts.ResolvePrompt(ctx, req.Prompt)
@@ -236,6 +235,12 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 		return PlaygroundResult{}, err
 	}
 
+	client, prov, release, err := p.llm.ClientWithConfig(ctx, req.Provider)
+	if err != nil {
+		return PlaygroundResult{}, err
+	}
+	defer release()
+
 	pgCtx := playgroundContext{
 		req:           req,
 		targetLangIn:  targetLangInput,
@@ -272,11 +277,6 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 		return PlaygroundResult{}, err
 	}
 
-	client, err := p.llm.Client(ctx, req.Provider)
-	if err != nil {
-		return PlaygroundResult{}, err
-	}
-
 	// 同時進行的試跑有上限；等不到名額就請 client 稍後再試。
 	select {
 	case playgroundSlots <- struct{}{}:
@@ -293,7 +293,7 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 	res := PlaygroundResult{Stage: stage, Prompt: rp, Inputs: len(picked), Passed: true, Errors: []string{}}
 	// COST-R1：試跑也是付費的呼叫，每個請求記帳並受預算限制（COST-R5～R8），記在這部影音名下；
 	// 不屬於任何任務與步驟，所以沒有 stage_run_id、task_id，attempt 一律是 1（COST 待決問題 C17）。
-	pm := p.newMeter(store.Task{}, store.StageRun{Stage: stage}, it, prov.ID, req.Model)
+	pm := p.newMeter(store.Task{}, store.StageRun{Stage: stage}, it, prov, req.Model)
 	var estIn int
 	if err := runStage(runCtx, client, pm, &estIn, &res); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
@@ -370,6 +370,7 @@ func playgroundRenderFixed(spec *llm.Spec, body string, vars llm.TemplateVars, m
 }
 
 func (p *Pipeline) runPlaygroundChunk(ctx context.Context, client llm.Client, prov llm.ProviderConfig, pm *meter, spec *llm.Spec, model string, fixed llm.Fixed, in llm.ChunkInput, maxRetries int, alwaysCharge bool, estIn *int, totalUsage *llm.Usage) (llm.ChunkResult, error) {
+	limitKey := prov.EffectiveLimitKey()
 	out, err := llm.RunChunk(ctx, llm.RunOptions{
 		Client: client, Spec: spec, Model: model, Fixed: fixed, Input: in, MaxRetries: maxRetries,
 		AfterRequest: pm.afterFunc(),
@@ -378,10 +379,10 @@ func (p *Pipeline) runPlaygroundChunk(ctx context.Context, client llm.Client, pr
 			*estIn += tokens
 			if attempt > 0 || alwaysCharge {
 				// 驗證重試或逐句補送立刻送出（LLM-R5），額度可以透支。
-				p.llm.Limiter.Charge(prov.ID, prov.Limits, tokens)
+				p.llm.Limiter.Charge(limitKey, prov.Limits, tokens)
 				return nil
 			}
-			if wait := p.llm.Limiter.Reserve(prov.ID, prov.Limits, tokens); wait > 0 {
+			if wait := p.llm.Limiter.Reserve(limitKey, prov.Limits, tokens); wait > 0 {
 				// 同步請求不替 client 等：回報要等多久（LLM-R7）。
 				return &errclass.Error{
 					Class: errclass.ClassWait, Source: "llm:" + prov.ID, Detail: "速率限制", RetryAfter: wait,

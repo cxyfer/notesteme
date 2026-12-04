@@ -110,6 +110,125 @@
         ],
         "type": "object"
       },
+      "AdminProviderConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key_last4": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "default_model": {
+            "type": "string"
+          },
+          "defined_in": {
+            "enum": [
+              "builtin",
+              "config_file",
+              "database"
+            ],
+            "type": "string"
+          },
+          "deprecations": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderDeprecation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "enabled_models": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderModel"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "has_api_key": {
+            "type": "boolean"
+          },
+          "has_env_key": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "llm",
+              "asr",
+              "transcript"
+            ],
+            "type": "string"
+          },
+          "model_scoping": {
+            "type": "boolean"
+          },
+          "rpm": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "scope_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "testable": {
+            "type": "boolean"
+          },
+          "tpm": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "untestable_reason": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope_version",
+          "id",
+          "type",
+          "kind",
+          "editable",
+          "defined_in",
+          "testable",
+          "deprecations",
+          "enabled_models",
+          "model_scoping"
+        ],
+        "type": "object"
+      },
+      "AdminProviderListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/AdminProviderConfig"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "providers"
+        ],
+        "type": "object"
+      },
       "AlertView": {
         "additionalProperties": false,
         "properties": {
@@ -1867,6 +1986,24 @@
         ],
         "type": "object"
       },
+      "EffectiveStageProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "executor": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "executor"
+        ],
+        "type": "object"
+      },
       "Entries": {
         "additionalProperties": false,
         "properties": {
@@ -3511,6 +3648,25 @@
           "created_at",
           "subscription_id",
           "read_state"
+        ],
+        "type": "object"
+      },
+      "ItemEffectiveProvidersResult": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "type": "string"
+          },
+          "stages": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EffectiveStageProvider"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "profile",
+          "stages"
         ],
         "type": "object"
       },
@@ -5701,6 +5857,56 @@
         ],
         "type": "object"
       },
+      "ProviderCreateBody": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "default_model": {
+            "type": "string"
+          },
+          "enabled_models": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderModel"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "llm",
+              "asr"
+            ],
+            "type": "string"
+          },
+          "rpm": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tpm": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "type"
+        ],
+        "type": "object"
+      },
       "ProviderDeprecation": {
         "additionalProperties": false,
         "properties": {
@@ -5724,13 +5930,76 @@
         ],
         "type": "object"
       },
+      "ProviderDiscoverBody": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "llm",
+              "asr"
+            ],
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ProviderDiscoverResult": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "llm",
+              "asr"
+            ],
+            "type": "string"
+          },
+          "latency_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderModel"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "models",
+          "latency_ms"
+        ],
+        "type": "object"
+      },
       "ProviderInfo": {
         "additionalProperties": false,
         "properties": {
           "defined_in": {
             "enum": [
               "builtin",
-              "config_file"
+              "config_file",
+              "database"
             ],
             "type": "string"
           },
@@ -5746,6 +6015,15 @@
           "editable": {
             "type": "boolean"
           },
+          "enabled_models": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderModel"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -5756,6 +6034,9 @@
               "transcript"
             ],
             "type": "string"
+          },
+          "model_scoping": {
+            "type": "boolean"
           },
           "testable": {
             "type": "boolean"
@@ -5774,7 +6055,9 @@
           "editable",
           "defined_in",
           "testable",
-          "deprecations"
+          "deprecations",
+          "enabled_models",
+          "model_scoping"
         ],
         "type": "object"
       },
@@ -5814,6 +6097,28 @@
         ],
         "type": "object"
       },
+      "ProviderModelsPutBody": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled_models": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderModel"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "expected_scope_version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled_models"
+        ],
+        "type": "object"
+      },
       "ProviderModelsResult": {
         "additionalProperties": false,
         "properties": {
@@ -5842,13 +6147,17 @@
           },
           "provider_type": {
             "type": "string"
+          },
+          "scoped": {
+            "type": "boolean"
           }
         },
         "required": [
           "provider",
           "kind",
           "models",
-          "cached"
+          "cached",
+          "scoped"
         ],
         "type": "object"
       },
@@ -5871,6 +6180,46 @@
           "latency_ms",
           "message"
         ],
+        "type": "object"
+      },
+      "ProviderUpdateBody": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "default_model": {
+            "type": "string"
+          },
+          "enabled_models": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderModel"
+            },
+            "type": "array"
+          },
+          "expected_scope_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "expected_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rpm": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tpm": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "PurgedItemOutputBody": {
@@ -10537,6 +10886,86 @@
         "summary": "刪除的影響範圍：產出數、可釋放的位元組、已花費的金額與輸出檔；唯讀（DEL-R3）"
       }
     },
+    "/api/items/{id}/effective-providers": {
+      "get": {
+        "operationId": "items-effective-providers",
+        "parameters": [
+          {
+            "description": "影音 ID 或短代號",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "影音 ID 或短代號",
+              "type": "string"
+            }
+          },
+          {
+            "description": "選填：模擬套用指定的處理方案名稱；省略時使用影音記錄的處理方案或預設處理方案",
+            "explode": false,
+            "in": "query",
+            "name": "profile",
+            "schema": {
+              "description": "選填：模擬套用指定的處理方案名稱；省略時使用影音記錄的處理方案或預設處理方案",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemEffectiveProvidersResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "依 D5 規則即時合成並回傳該影音各 LLM 步驟生效的 executor、provider 與 model（供重跑對話框使用，read scope）"
+      }
+    },
     "/api/items/{id}/frames": {
       "get": {
         "operationId": "items-frames",
@@ -12371,7 +12800,7 @@
             "description": "Error"
           }
         },
-        "summary": "列出內建與設定檔中定義的 provider（唯讀，含模型的停用公告，SEC-R11）"
+        "summary": "列出所有 provider 唯讀目錄資訊（含停用公告與啟用模型範圍，SEC-R11）"
       },
       "post": {
         "operationId": "providers-create",
@@ -12379,8 +12808,44 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": {},
-                "type": "object"
+                "$ref": "#/components/schemas/ProviderCreateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProviderConfig"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "新增 DB 管理的 API provider；command 類型只能在設定檔中定義，回 403（SEC-R3）"
+      }
+    },
+    "/api/providers/discover-models": {
+      "post": {
+        "operationId": "providers-models-discover",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderDiscoverBody"
               }
             }
           }
@@ -12390,7 +12855,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProviderInfo"
+                  "$ref": "#/components/schemas/ProviderDiscoverResult"
                 }
               }
             },
@@ -12407,10 +12872,68 @@
             "description": "Error"
           }
         },
-        "summary": "新增 provider：command 類型只能在設定檔中定義，回 403（SEC-R3）"
+        "summary": "管理用即時上游模型探索（繞過快取、支援未存檔表單、憑證回顯防禦）"
       }
     },
     "/api/providers/{id}": {
+      "delete": {
+        "operationId": "providers-delete",
+        "parameters": [
+          {
+            "description": "provider 的 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "provider 的 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "provider 種類（llm 或 asr）",
+            "explode": false,
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "description": "provider 種類（llm 或 asr）",
+              "enum": [
+                "llm",
+                "asr"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "指定 database 時可直接清理被設定檔遮蔽的舊 DB provider",
+            "explode": false,
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "description": "指定 database 時可直接清理被設定檔遮蔽的舊 DB provider",
+              "enum": [
+                "database"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "刪除 DB 管理的 API provider（含四層設定、開放中 Batch 與活躍／可重試快照引用檢查）"
+      },
       "get": {
         "operationId": "providers-get",
         "parameters": [
@@ -12462,7 +12985,68 @@
             "description": "Error"
           }
         },
-        "summary": "讀取內建或設定檔中定義的 provider（唯讀）"
+        "summary": "讀取 provider 唯讀目錄資訊（不含位址與憑證）"
+      },
+      "patch": {
+        "operationId": "providers-update",
+        "parameters": [
+          {
+            "description": "provider 的 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "provider 的 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "provider 種類（llm 或 asr）",
+            "explode": false,
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "description": "provider 種類（llm 或 asr）",
+              "enum": [
+                "llm",
+                "asr"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderUpdateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProviderConfig"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "更新 DB 管理的 API provider（樂觀鎖、憑證目標綁定與批次保護）"
       }
     },
     "/api/providers/{id}/models": {
@@ -12517,7 +13101,69 @@
             "description": "Error"
           }
         },
-        "summary": "取得 provider 可用的模型清單（唯讀，短期快取，SEC-R11）"
+        "summary": "取得 provider 生效可用模型清單（有範圍設定時回傳已啟用清單，否則短期快取探索，SEC-R11）"
+      },
+      "put": {
+        "operationId": "providers-models-put",
+        "parameters": [
+          {
+            "description": "provider 的 id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "provider 的 id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "provider 種類（llm、asr 或 transcript）",
+            "explode": false,
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "description": "provider 種類（llm、asr 或 transcript）",
+              "enum": [
+                "llm",
+                "asr",
+                "transcript"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderModelsPutBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProviderConfig"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "設定或清空 provider 的啟用模型清單（enabled_models）"
       }
     },
     "/api/providers/{id}/test": {
@@ -12928,6 +13574,34 @@
           }
         },
         "summary": "測試 Hub 連線：以設定的 token 呼叫 Hub 的 GET /api/v1/me（HSHR 待決問題 S9）"
+      }
+    },
+    "/api/settings/providers": {
+      "get": {
+        "operationId": "settings-providers-list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProviderListOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "列出管理端 provider 明細（含端點、限流、金鑰狀態與版本，admin scope）"
       }
     },
     "/api/settings/{section}": {

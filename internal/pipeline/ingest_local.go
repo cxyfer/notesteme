@@ -160,6 +160,9 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 			out = LocalOutcome{State: store.InboxAlready, Item: it}
 			return nil
 		}
+		if err := p.validateComposedIn(ctx, r, plan.eff); err != nil {
+			return err
+		}
 		snap, err := r.EnsureSnapshotLayers(ctx, plan.sha, plan.cfgJSON, plan.layersJSON)
 		if err != nil {
 			return err

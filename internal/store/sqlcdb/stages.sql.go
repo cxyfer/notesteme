@@ -9,6 +9,93 @@ import (
 	"context"
 )
 
+const activeOrRetryableStageRunSnapshots = `-- name: ActiveOrRetryableStageRunSnapshots :many
+SELECT sr.id AS stage_run_id, sr.item_id, sr.stage, sr.status, it.until_stage, it.platform, it.external_id, it.part,
+       cs.config_json,
+       CAST(EXISTS (
+         SELECT 1 FROM tasks AS ta
+         WHERE ta.stage_run_id = sr.id AND ta.state IN ('pending', 'leased', 'waiting')
+       ) AS INTEGER) AS has_active_task
+FROM stage_runs AS sr
+JOIN config_snapshots AS cs ON cs.id = sr.config_snapshot_id
+JOIN items AS it ON it.id = sr.item_id
+WHERE it.deleted_at IS NULL
+  AND (
+    sr.status IN ('running', 'waiting', 'awaiting_agent', 'blocked')
+    OR EXISTS (
+      SELECT 1 FROM tasks AS t
+      WHERE t.stage_run_id = sr.id AND t.state IN ('pending', 'leased', 'waiting')
+    )
+    OR sr.status = 'pending'
+    OR (
+      (sr.status = 'failed' OR (sr.status = 'skipped' AND sr.block_reason = 'cancelled'))
+      AND sr.id = (
+        SELECT sr2.id FROM stage_runs AS sr2
+        WHERE sr2.item_id = sr.item_id AND sr2.stage = sr.stage
+        ORDER BY sr2.created_at DESC, sr2.rowid DESC LIMIT 1
+      )
+      AND EXISTS (
+        SELECT 1 FROM tasks AS t1
+        WHERE t1.stage_run_id = sr.id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM tasks AS t2
+        WHERE t2.stage_run_id = sr.id AND t2.state IN ('pending', 'leased', 'waiting')
+      )
+    )
+  )
+ORDER BY sr.id
+`
+
+type ActiveOrRetryableStageRunSnapshotsRow struct {
+	StageRunID    string
+	ItemID        string
+	Stage         string
+	Status        string
+	UntilStage    string
+	Platform      string
+	ExternalID    string
+	Part          int64
+	ConfigJson    string
+	HasActiveTask int64
+}
+
+// Active, pending, or retryable latest stage runs of live items with their config snapshots.
+// Callers filter pending runs without active tasks beyond items.until_stage and inspect only sr.stage.
+func (q *Queries) ActiveOrRetryableStageRunSnapshots(ctx context.Context) ([]ActiveOrRetryableStageRunSnapshotsRow, error) {
+	rows, err := q.db.QueryContext(ctx, activeOrRetryableStageRunSnapshots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ActiveOrRetryableStageRunSnapshotsRow
+	for rows.Next() {
+		var i ActiveOrRetryableStageRunSnapshotsRow
+		if err := rows.Scan(
+			&i.StageRunID,
+			&i.ItemID,
+			&i.Stage,
+			&i.Status,
+			&i.UntilStage,
+			&i.Platform,
+			&i.ExternalID,
+			&i.Part,
+			&i.ConfigJson,
+			&i.HasActiveTask,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const blockedRunsByResume = `-- name: BlockedRunsByResume :many
 SELECT sr.id, sr.item_id, sr.stage, sr.lang, sr.variant, sr.status, sr.block_reason, sr.error_class, sr.error_message, sr.actions_json, sr.executor, sr.cache_key, sr.impl_version, sr.config_snapshot_id, sr.artifact_id, sr.not_before, sr.started_at, sr.finished_at, sr.created_at, sr.resume_on, sr.log_excerpt FROM stage_runs sr
 JOIN items i ON i.id = sr.item_id

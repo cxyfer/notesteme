@@ -510,14 +510,14 @@ func TestClientSendsWithTokenFromOriginPendsOnNotImplemented(t *testing.T) {
 	if err := s.aTokenWithScopes("agent", "read,agent,admin"); err != nil {
 		t.Fatal(err)
 	}
-	// 所有 m2／m3／m4 的 stub 與單一任務的重試／取消都已實作；目前仍回 501 的是「非 command 類型的 provider 建立」
-	// （SEC-R3，規格沒有定義 DB 管理的建立方式）。這個步驟不能帶本體，所以直接送出請求，並帶上 Origin。
+	// 所有 m2／m3／m4 與 provider CRUD 路由皆已實作；改用未實作的設定區段（PUT /api/settings/not_yet_section，
+	// Pipeline.SetSettings 回 501 not_implemented）驗證帶 token + Origin 的 501 pending 行為。
 	headers, err := s.bearerHeader("agent")
 	if err != nil {
 		t.Fatal(err)
 	}
 	headers["Origin"] = "https://evil.example.com"
-	if err := s.send("POST /api/providers", requestOpts{who: asClient, body: []byte(`{"id":"p1","type":"openai"}`), headers: headers}); err != nil {
+	if err := s.send("PUT /api/settings/not_yet_section", requestOpts{who: asClient, body: []byte(`{}`), headers: headers}); err != nil {
 		t.Fatalf("send：%v", err)
 	}
 	if s.last == nil || s.last.status != http.StatusNotImplemented || s.last.preRoute403 {

@@ -33,6 +33,9 @@ export const queryKeys = {
     // LLM chunk 的時間範圍（LIB-R29）：stage.status 與重新連上時失效；有 LLM 步驟 running 時另外定期重新讀取
     allChunks: () => [...queryKeys.items.all, "chunks"] as const,
     chunks: (id: string) => [...queryKeys.items.allChunks(), id] as const,
+    // RerunDialog 依 D5 規則即時合成各 LLM 步驟的生效 provider（read scope）
+    effectiveProviders: (id: string, profile = "") =>
+      [...queryKeys.items.all, "effective-providers", id, profile] as const,
   },
   /** 產出一個版本的內容（LIB-R25）：版本不會變，不放在 items 底下，不跟著失效 */
   artifactContent: (id: string) => ["artifact-content", id] as const,
@@ -78,8 +81,9 @@ export const queryKeys = {
   prices: ["prices"] as const,
   noteTemplates: ["note-templates"] as const,
   notifiers: ["notifiers"] as const,
-  // 設定頁「服務與金鑰」的 provider 目錄（SEC-R11）
+  // 設定頁「服務與金鑰」的 provider 目錄（SEC-R11）與管理明細（Issue #50）
   providers: ["providers"] as const,
+  adminProviders: ["settings", "providers"] as const,
   providerModelsAll: ["provider-models"] as const,
   providerModels: (id: string, kind: "llm" | "asr" | "transcript" = "llm") =>
     [...queryKeys.providerModelsAll, id, kind] as const,

@@ -72,3 +72,9 @@ WHERE kind = 'batch.poll' AND next_run_at > CAST(sqlc.arg(now) AS INTEGER)
 -- name: SetLLMChunkBatch :exec
 UPDATE llm_chunks SET batch_json = sqlc.arg(batch_json)
 WHERE stage_run_id = sqlc.arg(stage_run_id) AND chunk = sqlc.arg(chunk);
+
+-- name: OpenBatchesByProvider :many
+-- Open batches (submitted or cancelling) for a provider, matching store.Batch.Open() and batches_open partial index.
+SELECT id FROM batches
+WHERE provider = sqlc.arg(provider) AND state IN ('submitted', 'cancelling')
+ORDER BY id;

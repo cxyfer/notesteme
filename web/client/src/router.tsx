@@ -41,7 +41,7 @@ import { NotFoundPage } from "./pages/NotFoundPage";
 import { PromptsPage } from "./pages/prompts/PromptsPage";
 import { validateQueueSearch } from "./pages/queue/filters";
 import { validateSearchParams } from "./pages/search/model";
-import { SETTINGS_SECTIONS, SettingsPage } from "./pages/SettingsPage";
+import { SETTINGS_SECTIONS } from "./pages/settings/sections";
 import { AppShell } from "./shell/AppShell";
 
 export interface RouterContext {
@@ -131,7 +131,8 @@ const settingsIndexRoute = createRoute({
 export const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings/$section",
-  component: SettingsPage,
+  // 設定頁含 14 個分區與 Provider 抽屜，lazy 載入避免超出初始 bundle 預算（NFR-PERF-10）
+  component: lazyRouteComponent(() => import("./pages/SettingsPage"), "SettingsPage"),
 });
 
 // ---- UI-3a：Prompt 庫、處理方案、字幕樣式 ----

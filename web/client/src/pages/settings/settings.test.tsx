@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
+import { queryKeys } from "../../api/queryKeys";
 import { expectNoA11yViolations } from "../../test/axe";
 import { notifier } from "../../test/m4Fixtures";
 import { apiError, mockApi, type MockHandler } from "../../test/mockApi";
@@ -116,6 +117,9 @@ const PROVIDERS = [
     editable: false,
     defined_in: "builtin",
     testable: true,
+    enabled_models: [],
+    model_scoping: false,
+    scope_version: 0,
     deprecations: [
       // 測試用的假公告：只驗證機制，不是真實的停用日期
       { model: "fake-model-1", after: "2099-01-31", replacement: "fake-model-2" },
@@ -129,6 +133,9 @@ const PROVIDERS = [
     defined_in: "config_file",
     testable: false,
     untestable_reason: "這種 provider 還沒有接上處理流程，無法測試連線。",
+    enabled_models: [],
+    model_scoping: false,
+    scope_version: 0,
     deprecations: [],
   },
   {
@@ -138,6 +145,9 @@ const PROVIDERS = [
     editable: false,
     defined_in: "config_file",
     testable: true,
+    enabled_models: [],
+    model_scoping: false,
+    scope_version: 0,
     deprecations: [],
   },
 ] as const;
@@ -147,6 +157,7 @@ function settingsApi(routes: Record<string, MockHandler> = {}) {
     "GET /api/settings/services": () => ({ providers: { groq: { api_key_last4: "9z9z" } } }),
     "GET /api/settings/supadata": () => ({ mode: "auto" }),
     "GET /api/providers": () => ({ providers: PROVIDERS }),
+    "GET /api/settings/providers": () => ({ providers: PROVIDERS }),
     "GET /api/settings/language": () => LANGUAGE,
     "GET /api/settings/agent": () => ({}),
     "GET /api/tokens": () => TOKENS,
@@ -241,6 +252,10 @@ describe("服務與金鑰", () => {
     expect(input.type).toBe("password");
     expect(input.autocomplete).toBe("new-password");
     await userEvent.type(input, SECRET_KEY);
+    // 送出前輸入當下也絕不將明文 key 寫入 DOM value/defaultValue 屬性
+    expect(input.getAttribute("value")).toBeNull();
+    expect(input.outerHTML).not.toContain(SECRET_KEY);
+    expect(document.body.innerHTML).not.toContain(SECRET_KEY);
     await userEvent.click(within(openai).getByRole("button", { name: "儲存 API key" }));
 
     await screen.findByText("已設定（末四碼 1234）");
@@ -266,8 +281,26 @@ describe("服務與金鑰", () => {
     await waitFor(() => expect(body).toEqual({ providers: { groq: { api_key: "" } } }));
   });
 
-  it("provider 目錄：唯讀列出、command 說明只能在設定檔定義、停用公告（axe 無違規）", async () => {
-    settingsApi();
+  it("provider 目錄：列出各來源、command 與 supadata 唯讀、停用公告（axe 無違規）", async () => {
+    settingsApi({
+      "GET /api/settings/providers": () => ({
+        providers: [
+          ...PROVIDERS,
+          {
+            id: "supadata",
+            type: "supadata",
+            kind: "transcript",
+            editable: false,
+            defined_in: "builtin",
+            testable: true,
+            enabled_models: [],
+            model_scoping: false,
+            scope_version: 0,
+            deprecations: [],
+          },
+        ],
+      }),
+    });
     await openSection("services");
     const panel = (await screen.findByRole("heading", { name: "Provider 與測試連線" })).closest(
       ".settings-panel",
@@ -277,6 +310,7 @@ describe("服務與金鑰", () => {
       "anthropic",
       "voxtral",
       "whisperx",
+      "supadata",
     ]);
     // design-language.md §8：中繼資料是有名稱的欄位，不用「A · B · C」串接
     expect(within(rows[0]!).getByText("種類：LLM；類型：anthropic；來源：內建")).toBeTruthy();
@@ -297,9 +331,276 @@ describe("服務與金鑰", () => {
     expect(
       within(rows[1]!).getByText("這種 provider 還沒有接上處理流程，無法測試連線。"),
     ).toBeTruthy();
-    // 目錄是唯讀的：沒有新增、修改或刪除 provider 的按鈕
-    expect(within(panel).queryByRole("button", { name: /新增|修改|刪除/ })).toBeNull();
+    // command 與 supadata 皆維持唯讀：不可編輯、不可刪除、不可設定模型
+    expect(within(rows[2]!).queryByRole("button", { name: /設定模型|編輯|刪除/ })).toBeNull();
+    expect(within(rows[3]!).queryByRole("button", { name: /設定模型|編輯|刪除/ })).toBeNull();
+    // builtin non-command 提供設定模型但不提供編輯／刪除
+    expect(within(rows[0]!).getByRole("button", { name: "設定模型：anthropic" })).toBeTruthy();
+    expect(within(rows[0]!).queryByRole("button", { name: /編輯|刪除/ })).toBeNull();
     await expectNoA11yViolations();
+  });
+
+  it("新增 DB provider：探索模型、改參數自動 abort、手動補增、零明文 key 洩漏", async () => {
+    const signals: AbortSignal[] = [];
+    let discoverCount = 0;
+    let createdBody: unknown;
+    const api = settingsApi({
+      "POST /api/providers/discover-models": (req) => {
+        discoverCount += 1;
+        if (req.init.signal) signals.push(req.init.signal);
+        if (discoverCount === 1) {
+          return new Promise(() => {
+            // 第一筆刻意 pending，驗證改 base_url 時自動 abort
+          });
+        }
+        return {
+          kind: "llm",
+          provider_type: "openai",
+          models: [
+            { id: "deepseek-chat", display_name: "DeepSeek Chat" },
+            { id: "deepseek-reasoner" },
+          ],
+          latency_ms: 42,
+        };
+      },
+      "POST /api/providers": (req) => {
+        createdBody = req.body;
+        return {
+          id: "deepseek",
+          kind: "llm",
+          type: "openai",
+          defined_in: "database",
+          editable: true,
+          testable: true,
+          base_url: "https://api.deepseek.com/v1",
+          has_api_key: true,
+          api_key_last4: "1234",
+          enabled_models: [
+            { id: "deepseek-chat", display_name: "DeepSeek Chat" },
+            { id: "my-extra" },
+          ],
+          model_scoping: true,
+          version: 1,
+          scope_version: 1,
+          deprecations: [],
+        };
+      },
+    });
+    const { queryClient } = await openSection("services");
+    await userEvent.click(await screen.findByRole("button", { name: "新增 API Provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "新增 API Provider" });
+    await userEvent.type(within(drawer).getByLabelText("Provider ID"), "deepseek");
+    await userEvent.type(within(drawer).getByLabelText("Base URL"), "https://old.example.com/v1");
+    const drawerKeyInput = within(drawer).getByLabelText("API key") as HTMLInputElement;
+    await userEvent.type(drawerKeyInput, SECRET_KEY);
+    // 送出前輸入當下也絕不將明文 key 寫入 DOM value/defaultValue 屬性
+    expect(drawerKeyInput.getAttribute("value")).toBeNull();
+    expect(drawerKeyInput.outerHTML).not.toContain(SECRET_KEY);
+    expect(document.body.innerHTML).not.toContain(SECRET_KEY);
+
+    // 第一次探索 pending → 改 Base URL 應中止第一筆
+    await userEvent.click(within(drawer).getByRole("button", { name: "抓取可用模型" }));
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]!.aborted).toBe(false);
+    const urlInput = within(drawer).getByLabelText("Base URL");
+    await userEvent.clear(urlInput);
+    await userEvent.type(urlInput, "https://api.deepseek.com/v1");
+    expect(signals[0]!.aborted).toBe(true);
+
+    // 第二次探索成功並勾選 + 手動補增
+    await userEvent.click(within(drawer).getByRole("button", { name: "抓取可用模型" }));
+    expect(await within(drawer).findByText("找到 2 個可用模型（42 ms）")).toBeTruthy();
+    await userEvent.click(within(drawer).getByLabelText(/DeepSeek Chat/));
+    await userEvent.type(within(drawer).getByLabelText("手動新增模型 ID"), "my-extra");
+    await userEvent.click(within(drawer).getByRole("button", { name: "新增" }));
+
+    await userEvent.click(within(drawer).getByRole("button", { name: "儲存變更" }));
+    await waitFor(() => expect(api.calls("POST", "/api/providers")).toHaveLength(1));
+    expect(createdBody).toMatchObject({
+      id: "deepseek",
+      kind: "llm",
+      type: "openai",
+      base_url: "https://api.deepseek.com/v1",
+      api_key: SECRET_KEY,
+      enabled_models: [{ id: "deepseek-chat", display_name: "DeepSeek Chat" }, { id: "my-extra" }],
+    });
+    // 明文 key 不存在於 DOM、QueryCache、MutationCache、URL、localStorage
+    expect(document.body.innerHTML).not.toContain(SECRET_KEY);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state.data),
+      ),
+    ).not.toContain(SECRET_KEY);
+    expect(
+      JSON.stringify(
+        queryClient
+          .getMutationCache()
+          .getAll()
+          .map((m) => m.state.variables),
+      ),
+    ).not.toContain(SECRET_KEY);
+    expect(window.location.href).not.toContain(SECRET_KEY);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("編輯 DB provider 409 conflict 保留未存編輯、builtin scope 儲存 resetQueries、刪除 409 in_use 顯示 used_by", async () => {
+    const dbProvider = {
+      id: "openrouter",
+      kind: "llm",
+      type: "openai",
+      defined_in: "database",
+      editable: true,
+      testable: true,
+      base_url: "https://openrouter.ai/api/v1",
+      has_api_key: true,
+      api_key_last4: "9876",
+      enabled_models: [{ id: "m1" }],
+      model_scoping: true,
+      version: 2,
+      scope_version: 3,
+      deprecations: [],
+    };
+    let putModelsBody: unknown;
+    let adminGetCount = 0;
+    const api = settingsApi({
+      "GET /api/settings/providers": () => {
+        adminGetCount += 1;
+        const currentDb =
+          adminGetCount >= 2
+            ? { ...dbProvider, base_url: "https://server-latest.example.com/v1", version: 5 }
+            : dbProvider;
+        return { providers: [...PROVIDERS, currentDb] };
+      },
+      "PATCH /api/providers/{id}": () =>
+        apiError(409, "conflict", "此設定已在其他地方被修改，請重新載入後再試。"),
+      "PUT /api/providers/{id}/models": (req) => {
+        putModelsBody = req.body;
+        return {
+          ...PROVIDERS[0],
+          enabled_models: [{ id: "claude-sonnet-4" }],
+          model_scoping: true,
+          scope_version: 1,
+        };
+      },
+      "DELETE /api/providers/{id}": () =>
+        apiError(409, "in_use", "這個 provider 正被其他設定或進行中的工作使用，無法刪除。", {
+          used_by: ["profile:standard"],
+        }),
+    });
+    const { queryClient } = await openSection("services");
+    // 預先塞入模型快取，驗證儲存 scope 後呼叫 resetQueries 清除
+    queryClient.setQueryData(queryKeys.providerModels("anthropic", "llm"), {
+      models: [{ id: "old" }],
+    });
+
+    // 1) 編輯 DB provider 遇 409 conflict 應保留使用者未存修改
+    await userEvent.click(await screen.findByRole("button", { name: "編輯：openrouter" }));
+    const editDrawer = await screen.findByRole("dialog", { name: "編輯 openrouter" });
+    const urlInput = within(editDrawer).getByLabelText("Base URL") as HTMLInputElement;
+    await userEvent.clear(urlInput);
+    await userEvent.type(urlInput, "https://changed.example.com/v1");
+    await userEvent.click(within(editDrawer).getByRole("button", { name: "儲存變更" }));
+    const reloadBtn = await within(editDrawer).findByRole("button", { name: "重新載入最新設定" });
+    expect(urlInput.value).toBe("https://changed.example.com/v1");
+    // 點擊「重新載入最新設定」必須強制略過 staleTime 重新抓取最新設定
+    await userEvent.click(reloadBtn);
+    await waitFor(() => expect(urlInput.value).toBe("https://server-latest.example.com/v1"));
+    expect(adminGetCount).toBeGreaterThanOrEqual(2);
+    await userEvent.click(within(editDrawer).getByRole("button", { name: "關閉" }));
+
+    // 2) builtin 設定模型範圍 + resetQueries
+    await userEvent.click(screen.getByRole("button", { name: "設定模型：anthropic" }));
+    const scopeDrawer = await screen.findByRole("dialog", { name: "設定 anthropic 的啟用模型" });
+    await userEvent.type(within(scopeDrawer).getByLabelText("手動新增模型 ID"), "claude-sonnet-4");
+    await userEvent.click(within(scopeDrawer).getByRole("button", { name: "新增" }));
+    await userEvent.click(within(scopeDrawer).getByRole("button", { name: "儲存變更" }));
+    await waitFor(() =>
+      expect(api.calls("PUT", "/api/providers/anthropic/models")).toHaveLength(1),
+    );
+    expect(putModelsBody).toEqual({
+      enabled_models: [{ id: "claude-sonnet-4" }],
+      expected_scope_version: 0,
+    });
+    expect(queryClient.getQueryData(queryKeys.providerModels("anthropic", "llm"))).toBeUndefined();
+
+    // 3) 刪除 DB provider 遇 409 in_use 顯示 used_by
+    await userEvent.click(screen.getByRole("button", { name: "刪除：openrouter" }));
+    const delDialog = await screen.findByRole("dialog", { name: "刪除 provider「openrouter」？" });
+    await userEvent.click(within(delDialog).getByRole("button", { name: "刪除" }));
+    expect(await within(delDialog).findByText(/profile:standard/)).toBeTruthy();
+  });
+
+  it("ASR provider 抽屜：default_model datalist 合併 enabled_models 與探索清單，變更 Base URL 清除過期探索建議", async () => {
+    const dbAsr = {
+      id: "my-asr",
+      kind: "asr",
+      type: "openai-compatible",
+      defined_in: "database",
+      editable: true,
+      testable: true,
+      base_url: "https://asr1.example.com/v1",
+      default_model: "whisper-saved",
+      has_api_key: true,
+      api_key_last4: "4444",
+      enabled_models: [{ id: "whisper-saved" }],
+      model_scoping: true,
+      version: 1,
+      scope_version: 1,
+      deprecations: [],
+    };
+    settingsApi({
+      "GET /api/settings/providers": () => ({ providers: [...PROVIDERS, dbAsr] }),
+      "POST /api/providers/discover-models": () => ({
+        kind: "asr",
+        provider_type: "openai-compatible",
+        models: [{ id: "whisper-remote-1" }],
+        latency_ms: 15,
+      }),
+    });
+    await openSection("services");
+    await userEvent.click(await screen.findByRole("button", { name: "編輯：my-asr" }));
+    const drawer = await screen.findByRole("dialog", { name: "編輯 my-asr" });
+    const defaultModelInput = within(drawer).getByLabelText("預設轉錄模型") as HTMLInputElement;
+    const readDatalist = () =>
+      [
+        ...document
+          .getElementById(defaultModelInput.getAttribute("list")!)!
+          .querySelectorAll("option"),
+      ].map((o) => o.value);
+
+    // 初始應已含既有的 enabled_models
+    expect(readDatalist()).toEqual(["whisper-saved"]);
+
+    // 探索後合併遠端模型
+    await userEvent.click(within(drawer).getByRole("button", { name: "抓取可用模型" }));
+    expect(await within(drawer).findByText("找到 1 個可用模型（15 ms）")).toBeTruthy();
+    expect(readDatalist()).toEqual(["whisper-saved", "whisper-remote-1"]);
+
+    // 手動新增模型也會納入建議
+    await userEvent.type(within(drawer).getByLabelText("手動新增模型 ID"), "whisper-manual");
+    await userEvent.click(within(drawer).getByRole("button", { name: "新增" }));
+    expect(readDatalist()).toEqual(["whisper-saved", "whisper-manual", "whisper-remote-1"]);
+
+    // 變更 Base URL 應清除過期的遠端探索結果，僅保留 enabled_models
+    const urlInput = within(drawer).getByLabelText("Base URL");
+    await userEvent.clear(urlInput);
+    await userEvent.type(urlInput, "https://asr2.example.com/v1");
+    await waitFor(() => expect(readDatalist()).toEqual(["whisper-saved", "whisper-manual"]));
+  });
+
+  it("GET /api/settings/providers 回 403/500 不被靜默吞掉", async () => {
+    settingsApi({
+      "GET /api/settings/providers": () => apiError(403, "forbidden", "缺少 admin 權限。"),
+    });
+    await openSection("services");
+    const panel = (await screen.findByRole("heading", { name: "Provider 與測試連線" })).closest(
+      ".settings-panel",
+    ) as HTMLElement;
+    expect(await within(panel).findByRole("alert")).toBeTruthy();
+    expect(within(panel).getByText(/缺少 admin 權限/)).toBeTruthy();
   });
 
   it("測試連線：成功顯示延遲，帶 kind；command 只檢查不執行", async () => {

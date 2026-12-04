@@ -492,7 +492,7 @@ describe("處理方案：編輯", () => {
     });
   });
 
-  it("各步驟模型欄位依選定 provider 提供 datalist 建議並保留自由輸入", async () => {
+  it("各步驟模型欄位依選定 provider 提供下拉選單並支援一鍵切換自由輸入", async () => {
     const api = profilesApi({
       "GET /api/providers/{id}/models": (req) => ({
         provider: req.params.id,
@@ -505,33 +505,37 @@ describe("處理方案：編輯", () => {
               ]
             : [{ id: "gpt-4.1" }],
         cached: false,
+        scoped: false,
       }),
       "PATCH /api/profiles/{id}": () => ({ ...standard, version: 6 }),
     });
     await openStandard();
     const correct = within(screen.getByRole("heading", { name: /校正/ }).closest("li")!);
-    const modelInput = correct.getByLabelText("模型") as HTMLInputElement;
-    const listId = modelInput.getAttribute("list");
-    expect(listId).toBeTruthy();
+    const modelSelect = (await correct.findByRole("combobox", {
+      name: "模型",
+    })) as HTMLSelectElement;
     await waitFor(() => {
-      const datalist = document.getElementById(listId!)!;
-      const opts = [...datalist.querySelectorAll("option")];
-      expect(opts.map((o) => o.value)).toEqual(["claude-sonnet-4-20250514", "claude-old"]);
-      expect(opts[0]?.getAttribute("label")).toBe("Claude Sonnet 4");
-      expect(opts[1]?.getAttribute("label")).toContain("已停用");
+      const opts = [...modelSelect.options];
+      expect(opts.map((o) => o.value)).toContain("claude-sonnet-4-20250514");
+      expect(opts.map((o) => o.value)).toContain("claude-old");
+      expect(opts.find((o) => o.value === "claude-sonnet-4-20250514")?.textContent).toContain(
+        "Claude Sonnet 4",
+      );
+      expect(opts.find((o) => o.value === "claude-old")?.textContent).toContain("已停用");
     });
 
-    // 切換步驟的執行方式為 api 與 provider（例如潤飾校對），一樣取得對應模型的建議並支援自訂輸入。
+    // 切換步驟的執行方式為 api 與 provider（例如潤飾校對），取得對應模型清單並可切換手動輸入自訂模型。
     const proofread = within(screen.getByRole("heading", { name: /潤飾校對/ }).closest("li")!);
     await userEvent.selectOptions(proofread.getByLabelText("執行方式"), "api");
     fireEvent.change(proofread.getByLabelText("Provider"), { target: { value: "openai" } });
-    const prModel = proofread.getByLabelText("模型") as HTMLInputElement;
-    const prList = prModel.getAttribute("list");
+    const prSelect = (await proofread.findByRole("combobox", {
+      name: "模型",
+    })) as HTMLSelectElement;
     await waitFor(() => {
-      const opts = [...document.getElementById(prList!)!.querySelectorAll("option")];
-      expect(opts.map((o) => o.value)).toEqual(["gpt-4.1"]);
+      expect([...prSelect.options].map((o) => o.value)).toContain("gpt-4.1");
     });
-    fireEvent.change(prModel, { target: { value: "custom-local-model" } });
+    await userEvent.click(proofread.getByRole("button", { name: "改用手動輸入模型 ID" }));
+    fireEvent.change(proofread.getByLabelText("模型"), { target: { value: "custom-local-model" } });
     await userEvent.click(screen.getByRole("button", { name: "儲存變更" }));
     expect(await screen.findByText("已儲存（v6）")).toBeTruthy();
     const body = JSON.parse(String(api.calls("PATCH", "/api/profiles/standard")[0]!.init.body));
@@ -547,6 +551,7 @@ describe("處理方案：編輯", () => {
         kind: "llm",
         models: [{ id: "gemini-2.5-flash" }],
         cached: false,
+        scoped: false,
       }),
     });
     await openStandard();
@@ -559,11 +564,9 @@ describe("處理方案：編輯", () => {
 
     // 改選筆記的寫法為 gemini 時才取得 Gemini 模型清單。
     await userEvent.selectOptions(note.getByLabelText("筆記的寫法"), "gemini");
-    const noteModel = note.getByLabelText("模型") as HTMLInputElement;
-    const noteList = noteModel.getAttribute("list");
+    const noteSelect = (await note.findByRole("combobox", { name: "模型" })) as HTMLSelectElement;
     await waitFor(() => {
-      const opts = [...document.getElementById(noteList!)!.querySelectorAll("option")];
-      expect(opts.map((o) => o.value)).toEqual(["gemini-2.5-flash"]);
+      expect([...noteSelect.options].map((o) => o.value)).toContain("gemini-2.5-flash");
     });
   });
 

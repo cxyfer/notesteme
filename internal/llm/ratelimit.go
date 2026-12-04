@@ -19,9 +19,13 @@ type Limits struct {
 type Limiter struct {
 	clk clock.Clock
 	mu  sync.Mutex
-	// tat 是各 provider 的「理論到達時間」：bucket 在這個時間點會剛好補滿。
+	// tat 是各 provider（或版本化 limitKey）的「理論到達時間」：bucket 在這個時間點會剛好補滿。
 	reqTAT map[string]time.Time
 	tokTAT map[string]time.Time
+	// refs 記錄目前正在使用該 limitKey 的請求數；retired 標記已安排回收的舊版本 key。
+	// 當 refs 歸零且已 retired 時才實際刪除桶，避免進行中的驗證重試（Charge）失去既有帳目或重建舊桶。
+	refs    map[string]int
+	retired map[string]bool
 }
 
 // NewLimiter 建立 Limiter。
@@ -29,7 +33,65 @@ func NewLimiter(clk clock.Clock) *Limiter {
 	if clk == nil {
 		clk = clock.Real{}
 	}
-	return &Limiter{clk: clk, reqTAT: map[string]time.Time{}, tokTAT: map[string]time.Time{}}
+	return &Limiter{
+		clk:     clk,
+		reqTAT:  map[string]time.Time{},
+		tokTAT:  map[string]time.Time{},
+		refs:    map[string]int{},
+		retired: map[string]bool{},
+	}
+}
+
+// Acquire 宣告一個請求開始使用指定的 limitKey，並回傳冪等的 release 函式。
+// 呼叫端必須在請求（含所有驗證重試）結束後呼叫 release，讓已退場的舊版本 bucket 得以安全回收。
+func (l *Limiter) Acquire(key string) func() {
+	if l == nil || key == "" {
+		return func() {}
+	}
+	l.mu.Lock()
+	if l.refs == nil {
+		l.refs = map[string]int{}
+	}
+	l.refs[key]++
+	l.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			n := l.refs[key] - 1
+			if n > 0 {
+				l.refs[key] = n
+				return
+			}
+			delete(l.refs, key)
+			if l.retired[key] {
+				delete(l.retired, key)
+				delete(l.reqTAT, key)
+				delete(l.tokTAT, key)
+			}
+		})
+	}
+}
+
+// DeleteKey 回收已退場的 limitKey 桶：若仍有進行中的請求持有租約（Acquire），標記為 retired
+// 並延後至最後一個使用者呼叫 release 時刪除，確保晚到的驗證重試 Charge 不會失去原帳目或重建孤兒桶。
+func (l *Limiter) DeleteKey(key string) {
+	if l == nil || key == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.refs[key] > 0 {
+		if l.retired == nil {
+			l.retired = map[string]bool{}
+		}
+		l.retired[key] = true
+		return
+	}
+	delete(l.retired, key)
+	delete(l.reqTAT, key)
+	delete(l.tokTAT, key)
 }
 
 // cost 是用掉 n 個單位所需的補充時間（每分鐘補 perMinute 個）。

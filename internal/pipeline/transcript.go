@@ -196,25 +196,28 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 		reject(transcript.ReasonUnreadable)
 	}
 
+	// 單次取得不可變來源快照，貫穿快取鍵計算與 fallback 執行，避免併發熱更新時新結果存進舊快取鍵。
+	srcSnap := p.currentSources()
+
 	// 快取鍵只含會影響結果的輸入。用平台字幕時 fallback 來源的參數不影響結果，不進快取鍵；
 	// 會用到 fallback 來源時（沒選到字幕軌，或字幕軌下載後是空的）它們的參數要進快取鍵，
 	// 所以後者要重算快取鍵，否則換 mode 或 model 重跑會命中舊結果。
 	keyFor := func(withFallback bool) string {
 		params := map[string]any{"caption_priority": lang.CaptionPriority, "allow_platform_translated": lang.AllowPlatformTranslated, "fallback": lang.Fallback}
-		if withFallback && slices.Contains(lang.Fallback, supadata.ID) && !p.isConfiguredASR(supadata.ID) {
+		if withFallback && slices.Contains(lang.Fallback, supadata.ID) && !isConfiguredASRIn(srcSnap, supadata.ID) {
 			// Supadata 的參數影響結果（若被同名設定檔 ASR provider 覆蓋則改由 asr_providers 納入）。
 			params["supadata"] = lang.Supadata
 		}
 		if withFallback {
 			var asrParams map[string]any
 			for _, id := range lang.Fallback {
-				f, ok := p.fetchers[id]
+				f, ok := srcSnap.fetchers[id]
 				if !ok || !(id == groq.ID || f.isASR) || f.params == nil {
 					continue
 				}
 				// 內建 groq 維持 params["groq"] 以相容既有快取鍵；
 				// 其他 ASR provider（whisper-1 與動態設定的 provider）放入獨立的 asr_providers 命名空間，避免與 fallback 等頂層欄位碰撞。
-				if id == groq.ID && !p.isConfiguredASR(id) {
+				if id == groq.ID && !isConfiguredASRIn(srcSnap, id) {
 					params[id] = f.params(fit, lang)
 					continue
 				}
@@ -340,7 +343,7 @@ func (p *Pipeline) runTranscript(ctx context.Context, it store.Item, lang Langua
 		if res, ok := p.waitForAutoCaptions(it, lang, info, decisions); ok && !skipAutoWait(ctx) {
 			return res, nil
 		}
-		res, err := p.runFallback(ctx, fit, lang, stage, decisions)
+		res, err := p.runFallback(ctx, fit, lang, stage, decisions, srcSnap)
 		if err == nil {
 			if meta != nil {
 				res.meta = meta
@@ -672,8 +675,15 @@ func newFetchers(d Deps) map[string]fallbackFetcher {
 	return out
 }
 
+func isConfiguredASRIn(src *SourcesSnapshot, id string) bool {
+	if src == nil {
+		return false
+	}
+	return src.mistral[id] != nil || src.openAICompat[id] != nil || src.commandASR[id] != nil
+}
+
 func (p *Pipeline) isConfiguredASR(id string) bool {
-	return p.mistral[id] != nil || p.openAICompat[id] != nil || p.commandASR[id] != nil
+	return isConfiguredASRIn(p.currentSources(), id)
 }
 
 // asrSpec 描述一個註冊進 pipeline 的語音轉錄來源：ID、顯示名稱、計價 provider、預設位址與 client。
@@ -984,7 +994,7 @@ func supadataUserError(err error) error {
 // 沒有設定（缺 API key、尚未實作）的來源記為 not_configured 並略過。所有來源都因此無法執行時，
 // 步驟是 blocked（needs_action，動作「設定 API key」），而不是 permanent 失敗；
 // 只要有來源真的執行了並回報沒有結果，就照 SRC-R5 失敗。
-func (p *Pipeline) runFallback(ctx context.Context, it store.Item, lang Language, stage *store.StageResult, decisions []transcript.Decision) (result, error) {
+func (p *Pipeline) runFallback(ctx context.Context, it store.Item, lang Language, stage *store.StageResult, decisions []transcript.Decision, srcSnap *SourcesSnapshot) (result, error) {
 	executed, notConfigured := false, false
 	// HSHR-R13～R15：即將呼叫第一個付費來源時查詢 Hub 一次；失敗時照常繼續，完成後附上提醒。
 	prechecked, hubNote := false, ""
@@ -992,9 +1002,12 @@ func (p *Pipeline) runFallback(ctx context.Context, it store.Item, lang Language
 	var held *heldPaid
 	// budgetNote 非空代表後面的付費來源因為預算被擋下，改採用已付費的暫留結果（COST 待決問題 C17）。
 	budgetNote := ""
+	if srcSnap == nil {
+		srcSnap = p.currentSources()
+	}
 sources:
 	for _, id := range lang.Fallback {
-		f, ok := p.fetchers[id]
+		f, ok := srcSnap.fetchers[id]
 		if !ok {
 			decisions = append(decisions, transcript.Decision{Source: id, State: transcript.StateUnavailable, Reason: transcript.ReasonNotConfigured})
 			notConfigured = true
@@ -1005,7 +1018,8 @@ sources:
 			decisions = append(decisions, transcript.Decision{Source: id, State: transcript.StateUnavailable, Reason: transcript.ReasonUnsupported})
 			continue
 		}
-		if !prechecked && p.isPaidSource(id) && (f.configured == nil || configuredOK(ctx, f)) {
+		isPaid := isPaidSourceIn(srcSnap, id)
+		if !prechecked && isPaid && (f.configured == nil || configuredOK(ctx, f)) {
 			prechecked = true
 			out, err := p.precheckHub(ctx, it, decisions)
 			if err != nil {
@@ -1021,7 +1035,7 @@ sources:
 			srcLang.Glossary = nil // 不支援詞彙提示的來源不會收到詞彙表（COR-R7）
 		}
 		got, err := f.fetch(ctx, it, srcLang)
-		if err == nil && p.isPaidSource(id) {
+		if err == nil && isPaid {
 			faultpoint.Hit(faultpoint.PaidReturned, id) // NFR-REL-3：付費來源的結果回來、還沒落地
 		}
 		if !errors.Is(err, errclass.ErrNotConfigured) {
@@ -1040,12 +1054,12 @@ sources:
 				decisions = append(decisions, transcript.Decision{
 					Source: id, Lang: transcript.NormalizeLang(got.Lang), State: transcript.StateRejected, Reason: reason,
 				})
-				if held == nil && p.isPaidSource(id) && keepPaid(reason) {
+				if held == nil && isPaid && keepPaid(reason) {
 					held = &heldPaid{id: id, f: f, got: got, reason: reason, row: len(decisions) - 1}
 				}
 				continue
 			}
-			res, err := p.fallbackResult(ctx, id, f, it, lang, stage, decisions, got, "")
+			res, err := p.fallbackResult(ctx, id, f, it, lang, stage, decisions, got, "", srcSnap)
 			addNote(&res, hubNote)
 			return res, err
 		case errors.Is(err, errclass.ErrNoResult):
@@ -1090,7 +1104,7 @@ sources:
 		// 採用它並附上提醒，不讓已付的費用變成失敗；手動重跑只會再付一次、多半又被拒絕。
 		// 只留一列 probe：把這個來源的 rejected 換成 used（保留原因）。
 		decisions = slices.Delete(slices.Clone(decisions), held.row, held.row+1)
-		res, err := p.fallbackResult(ctx, held.id, held.f, it, lang, stage, decisions, held.got, held.reason)
+		res, err := p.fallbackResult(ctx, held.id, held.f, it, lang, stage, decisions, held.got, held.reason, srcSnap)
 		addNote(&res, hubNote)
 		addNote(&res, heldNote(held.reason))
 		addNote(&res, budgetNote)
@@ -1118,7 +1132,7 @@ func blockedFor(stage *store.StageResult, decisions []transcript.Decision, resum
 
 // fallbackResult 把 fallback 來源回傳的字幕寫成原始字幕的產出。usedReason 非空代表這個結果沒有通過品質檢查、
 // 但因為是已付費的結果而仍被採用（heldPaid），它會記在 used 那一列的 reason。
-func (p *Pipeline) fallbackResult(ctx context.Context, id string, f fallbackFetcher, it store.Item, lang Language, stage *store.StageResult, decisions []transcript.Decision, got *fetchResult, usedReason string) (result, error) {
+func (p *Pipeline) fallbackResult(ctx context.Context, id string, f fallbackFetcher, it store.Item, lang Language, stage *store.StageResult, decisions []transcript.Decision, got *fetchResult, usedReason string, srcSnap *SourcesSnapshot) (result, error) {
 	artLang := transcript.NormalizeLang(got.Lang)
 	if artLang == "" {
 		// 來源沒回報語言時，用影音的原文語言；都不知道就標為 und。
@@ -1150,11 +1164,11 @@ func (p *Pipeline) fallbackResult(ctx context.Context, id string, f fallbackFetc
 		task: taskDone, advance: true, stage: stage, artifact: art, probes: toProbes(decisions),
 		state: store.StageState{Status: store.StatusDone},
 		// 付費來源（Supadata、ASR）的結果：寫回的交易要 durable（NFR-REL-3）。
-		durable: p.isPaidSource(id),
+		durable: isPaidSourceIn(srcSnap, id),
 	}
 	// SRC-R11：原文語言未知、ASR 回報了語言時，寫回影音的原文語言（lang_source 為 asr）。
 	// UpdateItemMeta 會整欄覆寫 metadata_json，所以一定要帶上原本的 Metadata。
-	if p.isASRSource(id) && it.OriginalLang == "" && got.Lang != "" {
+	if isASRSourceIn(srcSnap, id) && it.OriginalLang == "" && got.Lang != "" {
 		res.meta = &metaUpdate{item: store.ItemMeta{OriginalLang: got.Lang, LangSource: langSourceASR, Metadata: it.Metadata}}
 	}
 	res.meta = detectLang(it, res.meta, got.Cues)

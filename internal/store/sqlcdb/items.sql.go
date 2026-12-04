@@ -390,6 +390,122 @@ func (q *Queries) ItemsOverridingPrompt(ctx context.Context, promptID string) ([
 	return items, nil
 }
 
+const itemsOverridingProvider = `-- name: ItemsOverridingProvider :many
+SELECT id, platform, external_id, part, channel_id, profile_id, overrides_json, until_stage, title, url, published_at, duration_s, original_lang, lang_source, lang_mixed, availability, media_kind, metadata_json, created_at, deleted_at, title_fold, source_path, content_sha256, origin, profile_version, subscription_id, read_state FROM items
+WHERE deleted_at IS NULL AND overrides_json <> '{}' AND instr(overrides_json, CAST(?1 AS TEXT)) > 0
+ORDER BY created_at, id
+`
+
+// Live items whose overrides_json may reference the provider id (prefilter via instr to avoid LIKE wildcards on '_').
+func (q *Queries) ItemsOverridingProvider(ctx context.Context, id string) ([]Item, error) {
+	rows, err := q.db.QueryContext(ctx, itemsOverridingProvider, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Item
+	for rows.Next() {
+		var i Item
+		if err := rows.Scan(
+			&i.ID,
+			&i.Platform,
+			&i.ExternalID,
+			&i.Part,
+			&i.ChannelID,
+			&i.ProfileID,
+			&i.OverridesJson,
+			&i.UntilStage,
+			&i.Title,
+			&i.Url,
+			&i.PublishedAt,
+			&i.DurationS,
+			&i.OriginalLang,
+			&i.LangSource,
+			&i.LangMixed,
+			&i.Availability,
+			&i.MediaKind,
+			&i.MetadataJson,
+			&i.CreatedAt,
+			&i.DeletedAt,
+			&i.TitleFold,
+			&i.SourcePath,
+			&i.ContentSha256,
+			&i.Origin,
+			&i.ProfileVersion,
+			&i.SubscriptionID,
+			&i.ReadState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const itemsWithOverrides = `-- name: ItemsWithOverrides :many
+SELECT id, platform, external_id, part, channel_id, profile_id, overrides_json, until_stage, title, url, published_at, duration_s, original_lang, lang_source, lang_mixed, availability, media_kind, metadata_json, created_at, deleted_at, title_fold, source_path, content_sha256, origin, profile_version, subscription_id, read_state FROM items
+WHERE deleted_at IS NULL AND overrides_json <> '{}'
+ORDER BY created_at, id
+`
+
+// Live items with any non-empty overrides_json (for D5 composition checks on provider type changes).
+func (q *Queries) ItemsWithOverrides(ctx context.Context) ([]Item, error) {
+	rows, err := q.db.QueryContext(ctx, itemsWithOverrides)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Item
+	for rows.Next() {
+		var i Item
+		if err := rows.Scan(
+			&i.ID,
+			&i.Platform,
+			&i.ExternalID,
+			&i.Part,
+			&i.ChannelID,
+			&i.ProfileID,
+			&i.OverridesJson,
+			&i.UntilStage,
+			&i.Title,
+			&i.Url,
+			&i.PublishedAt,
+			&i.DurationS,
+			&i.OriginalLang,
+			&i.LangSource,
+			&i.LangMixed,
+			&i.Availability,
+			&i.MediaKind,
+			&i.MetadataJson,
+			&i.CreatedAt,
+			&i.DeletedAt,
+			&i.TitleFold,
+			&i.SourcePath,
+			&i.ContentSha256,
+			&i.Origin,
+			&i.ProfileVersion,
+			&i.SubscriptionID,
+			&i.ReadState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listItemKeysGrouped = `-- name: ListItemKeysGrouped :many
 WITH sf AS (
   SELECT json_extract(j.value, '$.stage') AS stage, json_extract(j.value, '$.statuses') AS statuses

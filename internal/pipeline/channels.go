@@ -98,11 +98,59 @@ func (p *Pipeline) PatchChannelOverrides(ctx context.Context, key string, patch 
 			return err
 		}
 		merged := MergePatch(base, patch)
-		if err := p.validateOverrides(ctx, merged); err != nil {
+		deps, err := p.txValidateDeps(ctx, r)
+		if err != nil {
 			return err
 		}
-		if _, err := BuildEffective(merged); err != nil {
+		if fs := ValidateLayer(ctx, merged, KindOverride, deps); len(fs) > 0 {
+			return invalidFields(fs)
+		}
+		global, err := globalConfigIn(ctx, r)
+		if err != nil {
 			return err
+		}
+		// 依 PRF-R2 / D5，頻道覆寫會套在處理方案（Profile）之上；不可跳過 Profile 層直接僅用 Global + Channel
+		// 驗證（否則繼承 Profile engine: gemini 或 pipeline 而省略 engine 的合法頻道覆寫會遭誤殺）。
+		// 先檢查 fallback 來源有效性，再檢查是否存在至少一個既有處理方案（或無方案時以 Global）能合法合成。
+		effGlobal, err := BuildEffective(global, merged)
+		if err != nil {
+			return err
+		}
+		if ffs := validateFallbackSources(effGlobal, deps); len(ffs) > 0 {
+			return invalidFields(ffs)
+		}
+		configs, err := r.CurrentProfileConfigs(ctx)
+		if err != nil {
+			return err
+		}
+		if len(configs) == 0 {
+			if cfs := ValidateComposedEffective(effGlobal, deps); len(cfs) > 0 {
+				return invalidFields(cfs)
+			}
+		} else {
+			var firstErr []validate.FieldError
+			anyOK := false
+			for _, rawProf := range configs {
+				profMap, perr := decodeOverrides(json.RawMessage(rawProf))
+				if perr != nil {
+					return perr
+				}
+				eff, berr := BuildEffective(global, profMap, merged)
+				if berr != nil {
+					continue
+				}
+				cfs := ValidateComposedEffective(eff, deps)
+				if len(cfs) == 0 {
+					anyOK = true
+					break
+				}
+				if firstErr == nil {
+					firstErr = cfs
+				}
+			}
+			if !anyOK && len(firstErr) > 0 {
+				return invalidFields(firstErr)
+			}
 		}
 		raw, err := json.Marshal(merged)
 		if err != nil {

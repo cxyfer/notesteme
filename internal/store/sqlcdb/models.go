@@ -13,6 +13,19 @@ type AlertState struct {
 	ResolvedAt  *int64
 }
 
+type ApiProvider struct {
+	ID           string
+	Kind         string
+	Type         string
+	BaseUrl      string
+	Rpm          int64
+	Tpm          int64
+	DefaultModel string
+	Version      int64
+	CreatedAt    int64
+	UpdatedAt    int64
+}
+
 type ApiToken struct {
 	ID         string
 	Name       string
@@ -356,6 +369,15 @@ type PromptVersion struct {
 	Sha256        string
 	VariablesJson string
 	CreatedAt     int64
+}
+
+type ProviderModelScope struct {
+	Source            string
+	Kind              string
+	ProviderID        string
+	EnabledModelsJson *string
+	Version           int64
+	UpdatedAt         int64
 }
 
 type SavedView struct {

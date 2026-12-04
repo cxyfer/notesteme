@@ -925,6 +925,55 @@ func parseTime(s string) (int64, error) {
 	return int64(f * 1000), nil
 }
 
+// EffectiveStageProvider 是單一 LLM 步驟依 D5 規則合成後的生效執行器、provider 與 model。
+type EffectiveStageProvider struct {
+	Executor string `json:"executor"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+}
+
+// ItemEffectiveProvidersResult 是 GET /api/items/{id}/effective-providers 的回應。
+type ItemEffectiveProvidersResult struct {
+	Profile string                            `json:"profile"`
+	Stages  map[string]EffectiveStageProvider `json:"stages"`
+}
+
+type itemEffectiveProvidersInput struct {
+	ID      string `path:"id" doc:"影音 ID 或短代號"`
+	Profile string `query:"profile" doc:"選填：模擬套用指定的處理方案名稱；省略時使用影音記錄的處理方案或預設處理方案"`
+}
+
+type itemEffectiveProvidersOutput struct {
+	Body ItemEffectiveProvidersResult
+}
+
+func (rt *routes) getItemEffectiveProviders(ctx context.Context, in *itemEffectiveProvidersInput) (*itemEffectiveProvidersOutput, error) {
+	if err := requireScope(ctx, auth.ScopeRead); err != nil {
+		return nil, err
+	}
+	if rt.d.Pipeline == nil {
+		return nil, rt.noPipeline(ctx)
+	}
+	res, err := rt.d.Pipeline.EffectiveStageProviders(ctx, in.ID, strings.TrimSpace(in.Profile))
+	if err != nil {
+		return nil, rt.mapErr(ctx, err)
+	}
+	stages := make(map[string]EffectiveStageProvider, len(res.Stages))
+	for k, v := range res.Stages {
+		stages[k] = EffectiveStageProvider{
+			Executor: v.Executor,
+			Provider: v.Provider,
+			Model:    v.Model,
+		}
+	}
+	return &itemEffectiveProvidersOutput{
+		Body: ItemEffectiveProvidersResult{
+			Profile: res.Profile,
+			Stages:  stages,
+		},
+	}, nil
+}
+
 // ---- 設定 ----
 
 type settingsInput struct {
@@ -933,8 +982,8 @@ type settingsInput struct {
 
 type putSettingsInput struct {
 	Section string `path:"section" doc:"設定區段：language、timing、llm、agent、subtitle_rules、stages、supadata 或 services"`
-	// Body 用指標：沒有內容時不被 Huma 擋下，由 handler 回 422（services 區段自己處理）。
-	Body *map[string]any
+	// RawBody 繞過 Huma 驗證回顯（NFR-SEC-3），避免 PUT /api/settings/services 於 400/422 錯誤將明文 API key 寫入 details[]。
+	RawBody []byte
 }
 
 type settingsOutput struct{ Body map[string]any }
@@ -963,15 +1012,40 @@ func (rt *routes) putSettings(ctx context.Context, in *putSettingsInput) (*setti
 	if err := requireScope(ctx, auth.ScopeAdmin); err != nil {
 		return nil, err
 	}
+	limit := 1 << 20
 	if in.Section == "services" {
-		return rt.putServicesSettings(ctx, in.Body)
+		limit = maxProviderBodyBytes
+	}
+	if len(in.RawBody) > limit {
+		return nil, newError(http.StatusRequestEntityTooLarge, CodeInvalidInput, "內容超過大小上限。")
+	}
+	var parsed *map[string]any
+	trimmed := bytes.TrimSpace(in.RawBody)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			// 永遠不回顯請求本體（保護 services 區段之明文 API key）。
+			return nil, newError(http.StatusBadRequest, CodeInvalidInput, "請求內容不是有效的 JSON 格式。")
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return nil, newError(http.StatusBadRequest, CodeInvalidInput, "請求內容不是有效的 JSON 格式。")
+		}
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, newError(http.StatusUnprocessableEntity, CodeInvalidInput, "請提供 JSON 物件格式的設定內容。")
+		}
+		parsed = &m
+	}
+	if in.Section == "services" {
+		return rt.putServicesSettings(ctx, parsed)
 	}
 	if rt.d.Pipeline == nil {
 		return nil, rt.noPipeline(ctx)
 	}
 	var body map[string]any
-	if in.Body != nil {
-		body = *in.Body
+	if parsed != nil {
+		body = *parsed
 	}
 	// 除了 services（上面已處理），所有區段的 body 都是物件；沒有內容或是 null 都回 422。
 	if body == nil {

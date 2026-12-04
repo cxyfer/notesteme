@@ -766,7 +766,9 @@
       "overrides": "This run only: {{stage}} settings",
       "provider": "Provider",
       "providerHint": "Leave empty to use the profile's setting.",
+      "providerProfile": "Use profile setting",
       "model": "Model",
+      "modelProfile": "Use profile setting",
       "prompt": "Prompt",
       "promptProfile": "Use the profile's setting",
       "promptVersion": "Prompt version",
@@ -1122,7 +1124,7 @@
       },
       "commandHint": "Command providers run commands on the host, so they can only be defined in the config file. They can't be added or changed here.",
       "providersTitle": "Providers and connection tests",
-      "providersHint": "Built-in providers and those defined in the config file. They're read-only here; set API keys above. Test connection sends one request that costs nothing (listing models or account info).",
+      "providersHint": "Manage built-in, config-file, and database API providers, test connections, and configure enabled models. Built-in service API keys are managed above.",
       "providersEmpty": "No providers.",
       "kind": {
         "llm": "LLM",
@@ -1131,7 +1133,8 @@
       },
       "definedIn": {
         "builtin": "Built-in",
-        "config_file": "Config file"
+        "config_file": "Config file",
+        "database": "Database"
       },
       "meta": "Kind: {{kind}}; Type: {{type}}; Source: {{source}}",
       "commandReadOnly": "Command provider: can only be defined in the config file and is shown read-only here.",
@@ -1143,7 +1146,73 @@
       "untestable": "This kind of provider isn't wired into processing yet, so it can't be tested.",
       "deprecation": "Deprecation notice: model {{model}} stops working on {{after}}.",
       "deprecationReplacement": "Use {{replacement}} instead.",
-      "testOkCommand": "The command exists and is executable; it was not run."
+      "testOkCommand": "The command exists and is executable; it was not run.",
+      "addProvider": "Add API provider",
+      "editProvider": "Edit",
+      "deleteProvider": "Delete",
+      "manageModels": "Configure models",
+      "manageModelsLabel": "Configure models: {{name}}",
+      "editProviderLabel": "Edit: {{name}}",
+      "deleteProviderLabel": "Delete: {{name}}",
+      "baseUrlMeta": "Endpoint: {{url}}",
+      "keyEnvSet": "API key: environment variable",
+      "keySetMasked": "API key configured",
+      "modelsScoped_one": "{{count}} enabled model",
+      "modelsScoped_other": "{{count}} enabled models",
+      "modelsScopedPreview_one": "{{count}} enabled model: {{models}}",
+      "modelsScopedPreview_other": "{{count}} enabled models: {{models}}",
+      "modelsUnrestricted": "Model scope: unrestricted (all available models)",
+      "providerDialog": {
+        "addTitle": "Add API provider",
+        "editTitle": "Edit {{id}}",
+        "description": "Configure endpoint, API key, and enabled models. Command providers can only be defined in the config file.",
+        "id": "Provider ID",
+        "idHint": "Lowercase letters, digits, hyphens, and underscores (e.g., openrouter, deepseek).",
+        "kind": "Kind",
+        "type": "Protocol type",
+        "baseUrl": "Base URL",
+        "baseUrlHint": "Leave blank to use the default endpoint for this type.",
+        "apiKey": "API key",
+        "apiKeyEditHint": "Leave blank to keep the existing key. Re-enter or clear the key if you change the type or base URL.",
+        "clearKey": "Clear stored API key",
+        "rpm": "Requests per minute (RPM)",
+        "tpm": "Tokens per minute (TPM)",
+        "limitHint": "0 means unlimited.",
+        "defaultModel": "Default transcription model",
+        "reloadLatest": "Reload latest settings",
+        "created": "Added provider \"{{id}}\"",
+        "updated": "Updated provider \"{{id}}\""
+      },
+      "deleteDialog": {
+        "title": "Delete provider \"{{id}}\"?",
+        "body": "This permanently removes its encrypted API key and model scope settings.",
+        "inUse": "Cannot delete: currently used by {{users}}. Update those settings first.",
+        "deleted": "Deleted provider \"{{id}}\""
+      },
+      "modelsDialog": {
+        "title": "Configure enabled models for {{id}}",
+        "description": "Fetch available models and select which ones appear in model pickers. Selecting none leaves all models available.",
+        "saved": "Updated enabled models for {{id}}"
+      },
+      "modelsPicker": {
+        "fetch": "Fetch models",
+        "fetching": "Fetching models…",
+        "fetchedSummary_one": "Found {{count}} model ({{ms}} ms)",
+        "fetchedSummary_other": "Found {{count}} models ({{ms}} ms)",
+        "searchLabel": "Filter models",
+        "searchPlaceholder": "Filter by model ID or name…",
+        "selectFiltered": "Select filtered",
+        "clearFiltered": "Deselect filtered",
+        "clearScope": "Clear restriction (allow all)",
+        "selectedCount_one": "{{count}} model enabled",
+        "selectedCount_other": "{{count}} models enabled",
+        "unrestrictedHint": "No models selected: all available models will be shown.",
+        "customTag": "Custom / not in remote list",
+        "manualLabel": "Add model ID manually",
+        "manualPlaceholder": "e.g. deepseek-chat (comma-separated for multiple)",
+        "manualAdd": "Add",
+        "empty": "No models loaded yet. Fetch models or add a model ID manually."
+      }
     },
     "accounts": {
       "intro": "Some videos require sign-in to download or to get captions. Uploaded cookies are stored encrypted, one per platform; a new upload replaces the old one. Media waiting for a cookie continues after saving.",
@@ -2578,5 +2647,20 @@
       "actions": "Actions"
     },
     "empty": "Nothing matches."
+  },
+  "modelSelector": {
+    "selectPlaceholder": "Select a model",
+    "providerPlaceholder": "Select a provider",
+    "switchToManual": "Enter custom model ID",
+    "switchToManualProvider": "Enter custom provider",
+    "switchToSelect": "Choose from list",
+    "loading": "Loading models…",
+    "scopedHint_one": "Showing {{count}} enabled model for this provider.",
+    "scopedHint_other": "Showing {{count}} enabled models for this provider.",
+    "fallbackHint": "No model list available. Type a model ID manually, or configure the provider in Settings.",
+    "outOfScopeOption": "{{model}} (not in enabled list)",
+    "outOfScopeHint": "This model is not in the provider's enabled list. You can keep it or pick an enabled model.",
+    "customOption": "{{model}} (custom)",
+    "unknownProviderOption": "{{provider}} (not in catalog)"
   }
 }

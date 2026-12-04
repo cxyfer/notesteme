@@ -27,15 +27,23 @@ type meter struct {
 	res  *cost.Reservation
 }
 
-// newMeter 為任務 t 的 LLM 請求建立 meter；沒有成本服務（測試的最小組裝）時回傳 nil。
-func (p *Pipeline) newMeter(t store.Task, run store.StageRun, it store.Item, providerID, model string) *meter {
+// newMeter 為任務 t 的 LLM 請求建立 meter；直接使用與 Client 同一次快照取得的 prov 計算 CustomBase，
+// 避免二次查詢 Registry；沒有成本服務（測試的最小組裝）時回傳 nil。
+func (p *Pipeline) newMeter(t store.Task, run store.StageRun, it store.Item, prov llm.ProviderConfig, model string) *meter {
 	if p.cost == nil {
 		return nil
 	}
 	return &meter{svc: p.cost, st: p.st, call: cost.Call{
 		ItemID: it.ID, ItemTitle: it.Title, StageRunID: run.ID, TaskID: t.ID, Stage: run.Stage,
-		Provider: providerID, Model: model, CustomBase: p.customBase(providerID),
+		Provider: prov.ID, Model: model, CustomBase: customBaseForConfig(prov),
 	}}
+}
+
+func customBaseForConfig(prov llm.ProviderConfig) bool {
+	if b, isBuiltin := llm.Builtin()[prov.ID]; isBuiltin && prov.BaseURL == b.BaseURL {
+		return false
+	}
+	return true
 }
 
 // requestTokens 依 COST-R5 估算一個請求的 token 數：輸入是整個請求（LLM 規格 L2 的方法）；輸出是字幕資料區塊的

@@ -182,6 +182,36 @@ func (q *Queries) KickBatchPollsOfRun(ctx context.Context, arg KickBatchPollsOfR
 	return err
 }
 
+const openBatchesByProvider = `-- name: OpenBatchesByProvider :many
+SELECT id FROM batches
+WHERE provider = ?1 AND state IN ('submitted', 'cancelling')
+ORDER BY id
+`
+
+// Open batches (submitted or cancelling) for a provider, matching store.Batch.Open() and batches_open partial index.
+func (q *Queries) OpenBatchesByProvider(ctx context.Context, provider string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, openBatchesByProvider, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const parkLeasedTask = `-- name: ParkLeasedTask :execrows
 UPDATE tasks SET state = 'waiting', batch_id = ?1, lease_token = NULL, lease_owner = NULL, lease_until = NULL
 WHERE id = ?2 AND state = 'leased' AND lease_token = CAST(?3 AS TEXT)

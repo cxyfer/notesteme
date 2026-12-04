@@ -160,7 +160,61 @@
 }
 .settings-row__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* Provider 模型探索與勾選器（Issue #50，適配 320px 窄螢幕） */
+.models-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--rule);
+}
+.models-picker__toolbar,
+.models-picker__batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.models-picker__filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.models-picker__list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface-app);
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.models-picker__item {
+  min-width: 0;
+}
+.models-picker__id {
+  overflow-wrap: anywhere;
+}
+.models-picker__tag {
+  font-size: var(--font-12);
+  color: var(--text-secondary);
+}
+.models-picker__manual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.models-picker__manual .field {
+  flex: 1 1 200px;
 }
 
 .settings-rules {

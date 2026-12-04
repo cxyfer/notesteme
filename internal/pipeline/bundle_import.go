@@ -218,6 +218,9 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 			// 檢查之後有人新增了同一部影音：依現在的狀態回報，請使用者重新匯入。
 			return existsConflict(cur)
 		}
+		if err := p.validateComposedIn(ctx, r, plan.eff); err != nil {
+			return err
+		}
 		snap, err := r.EnsureSnapshotLayers(ctx, plan.sha, plan.cfgJSON, plan.layersJSON)
 		if err != nil {
 			return err

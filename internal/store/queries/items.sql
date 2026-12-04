@@ -63,6 +63,18 @@ SELECT * FROM items
 WHERE overrides_json LIKE '%"prompt"%' AND instr(overrides_json, CAST(sqlc.arg(prompt_id) AS TEXT)) > 0
 ORDER BY created_at, id;
 
+-- name: ItemsOverridingProvider :many
+-- Live items whose overrides_json may reference the provider id (prefilter via instr to avoid LIKE wildcards on '_').
+SELECT * FROM items
+WHERE deleted_at IS NULL AND overrides_json <> '{}' AND instr(overrides_json, CAST(sqlc.arg(id) AS TEXT)) > 0
+ORDER BY created_at, id;
+
+-- name: ItemsWithOverrides :many
+-- Live items with any non-empty overrides_json (for D5 composition checks on provider type changes).
+SELECT * FROM items
+WHERE deleted_at IS NULL AND overrides_json <> '{}'
+ORDER BY created_at, id;
+
 -- name: SetItemUntil :execrows
 UPDATE items SET until_stage = sqlc.arg(until_stage) WHERE id = sqlc.arg(id);
 

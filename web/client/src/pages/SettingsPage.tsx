@@ -20,6 +20,9 @@ import { OutputsSection } from "./settings/OutputsSection";
 import { ServicesSection } from "./settings/ServicesSection";
 import { SystemSection } from "./settings/SystemSection";
 import { Loading } from "./settings/shared";
+import { SETTINGS_SECTIONS, type SettingsSection } from "./settings/sections";
+
+export { SETTINGS_SECTIONS, type SettingsSection };
 
 // M5-S9：Hub 分區（HSHR）lazy 載入，不算進初始 bundle
 const HubSectionLazy = lazy(() =>
@@ -32,25 +35,6 @@ function HubSection() {
     </Suspense>
   );
 }
-
-// 分區的順序依 pages.md §12；「匯出與匯入」是 UI-3b 加的獨立分區（SEC-R10），「書籤小工具」是 ENTRY-R1 的區塊。
-export const SETTINGS_SECTIONS = [
-  "services",
-  "accounts",
-  "language",
-  "outputs",
-  "agent",
-  "notifications",
-  "budget",
-  "glossary",
-  "system",
-  "hub",
-  "config",
-  "appearance",
-  "bookmarklet",
-  "login",
-] as const;
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const SECTION_COMPONENTS: Record<SettingsSection, ComponentType> = {
   services: ServicesSection,

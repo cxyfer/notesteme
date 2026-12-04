@@ -19,19 +19,19 @@ import { isApiError } from "../../api/errors";
 import { useHooks, useVaults } from "../../api/outputCatalog";
 import { fieldErrorsOf, type FieldErrors } from "../../api/fieldErrors";
 import { queryKeys } from "../../api/queryKeys";
-import { useProviderModels } from "../../api/useProviderModels";
 import {
   AssStylePreviewModal,
   Button,
   Dialog,
   ErrorCallout,
-  ModelDatalist,
   SelectField,
   Spinner,
   TextField,
   useToast,
   type PreviewOptionsState,
 } from "../../components";
+import { ModelSelector } from "../../components/ModelSelector";
+import { ProviderSelector } from "../../components/ProviderSelector";
 import { usePageTitle } from "../../shell/usePageTitle";
 import { NotFoundContent } from "../NotFoundPage";
 import type { Style } from "../styles/styleModel";
@@ -41,7 +41,6 @@ import {
   clone,
   getPath,
   isObject,
-  knownProviders,
   LLM_STAGES,
   NOTE_ENGINES,
   mergePatch,
@@ -587,8 +586,6 @@ function Step({
 
 function LlmStageFields({ stage, draft, update, errors, prompts }: StepCtx & { stage: LlmStage }) {
   const { t } = useTranslation();
-  const listId = useId();
-  const modelListId = useId();
   const base = `stages.${stage}`;
   const written = isObject(getPath(draft, base));
   const exec = stageExecutor(draft, stage);
@@ -608,9 +605,6 @@ function LlmStageFields({ stage, draft, update, errors, prompts }: StepCtx & { s
     typeof globalStages.data?.note?.engine === "string" ? globalStages.data.note.engine : "";
   const effectiveNoteEngine = localEngine || globalEngine || "pipeline";
   const allowGemini = stage === "note" && effectiveNoteEngine === "gemini";
-  const modelSuggestions = useProviderModels(exec === "api" ? provider : undefined, {
-    allowGemini,
-  });
   const ref = str(getPath(draft, `${base}.prompt`));
   const parsed = ref ? parsePromptRef(ref) : undefined;
   const candidates = prompts.filter((p) => p.kind === stage);
@@ -650,28 +644,27 @@ function LlmStageFields({ stage, draft, update, errors, prompts }: StepCtx & { s
       />
       {exec === "api" && (
         <>
-          <TextField
+          <ProviderSelector
             label={t("profiles.field.provider")}
             value={provider}
-            list={listId}
-            onChange={(e) => update(`${base}.provider`, e.target.value.trim() || undefined)}
+            onChange={(v) => update(`${base}.provider`, v.trim() || undefined)}
+            kind="llm"
+            allowGemini={stage === "note"}
+            emptyOptionLabel={t("modelSelector.providerPlaceholder")}
+            allowManualFallback
             error={errors[`${base}.provider`]}
-            autoComplete="off"
           />
-          <datalist id={listId}>
-            {knownProviders(stage).map((p) => (
-              <option key={p} value={p} />
-            ))}
-          </datalist>
-          <TextField
+          <ModelSelector
             label={t("profiles.field.model")}
             value={str(getPath(draft, `${base}.model`))}
-            list={modelListId}
-            onChange={(e) => update(`${base}.model`, e.target.value.trim() || undefined)}
+            onChange={(v) => update(`${base}.model`, v.trim() || undefined)}
+            provider={exec === "api" ? provider : undefined}
+            kind="llm"
+            allowGemini={allowGemini}
+            emptyOptionLabel={t("modelSelector.selectPlaceholder")}
+            allowManualFallback
             error={errors[`${base}.model`]}
-            autoComplete="off"
           />
-          <ModelDatalist id={modelListId} models={modelSuggestions} />
         </>
       )}
       {(exec === "api" || exec === "agent") && (

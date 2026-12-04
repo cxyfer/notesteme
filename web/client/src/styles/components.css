@@ -107,6 +107,25 @@
   color: var(--state-failed);
 }
 
+/* ---------- ModelSelector / ProviderSelector ---------- */
+.model-selector,
+.provider-selector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.model-selector__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.model-selector__toggle {
+  min-height: 24px;
+  font-size: var(--font-12);
+  color: var(--text-secondary);
+}
+
 /* ---------- Dialog／Drawer（Radix） ---------- */
 .overlay {
   position: fixed;

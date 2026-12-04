@@ -166,6 +166,7 @@ type asrEstimateState struct {
 // estimator 是一次估價用到的狀態：生效的語言設定，以及（延遲查詢一次的）ASR 與 Supadata 狀態。
 type estimator struct {
 	p    *Pipeline
+	src  *SourcesSnapshot
 	lang Language
 	eff  Effective
 	// allFailed 為 true 代表有多部影音而且每一部的 Probe 都失敗（例如 yt-dlp 無法使用）。
@@ -196,7 +197,7 @@ func (e *estimator) mistralState(ctx context.Context, id string) (ready bool, mo
 	}
 	e.mistralMu.Unlock()
 
-	mc := e.p.mistral[id]
+	mc := e.src.mistral[id]
 	var st mistralEstState
 	if mc == nil {
 		st.note = "已略過 " + id + "：來源沒有註冊。"
@@ -226,11 +227,12 @@ func (e *estimator) mistralState(ctx context.Context, id string) (ready bool, mo
 }
 
 func newEstimator(p *Pipeline, lang Language, eff Effective) *estimator {
-	asr := make(map[string]*asrEstimateState, len(p.asr))
-	for id, spec := range p.asr {
+	src := p.currentSources()
+	asr := make(map[string]*asrEstimateState, len(src.asr))
+	for id, spec := range src.asr {
 		asr[id] = &asrEstimateState{spec: spec}
 	}
-	return &estimator{p: p, lang: lang, eff: eff, asr: asr}
+	return &estimator{p: p, src: src, lang: lang, eff: eff, asr: asr}
 }
 
 // asrState 回報 ASR 來源有沒有設定 API key，以及使用的 model；整次估價只查一次。
@@ -263,7 +265,7 @@ func (e *estimator) asrState(ctx context.Context, id string) (ready bool, spec a
 // 沒有 key 時，處理時 Supadata 會記為 not_configured 並改用下一個來源，估價也要略過它。
 func (e *estimator) supadataState(ctx context.Context) (ready bool, note string) {
 	e.supadataOnce.Do(func() {
-		f, ok := e.p.fetchers[supadata.ID]
+		f, ok := e.src.fetchers[supadata.ID]
 		if !ok {
 			e.supadataNote = "已略過 supadata：沒有設定 API key。"
 			return
@@ -536,7 +538,7 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 	for _, id := range e.lang.Fallback {
 		// 自訂 ASR provider（command、mistral、openai-compatible）可能覆蓋內建 ID（例如 groq、whisper-1、supadata），
 		// 必須優先於內建來源分派（同 newFetchers）。
-		if e.p.commandASR[id] != nil {
+		if e.src.commandASR[id] != nil {
 			if !asrPlatform(platform) {
 				continue
 			}
@@ -546,7 +548,7 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			it.finish()
 			return
 		}
-		if e.p.mistral[id] != nil {
+		if e.src.mistral[id] != nil {
 			ready, model, customBase, note := e.mistralState(ctx, id)
 			if !ready {
 				it.Notes = append(it.Notes, note)
@@ -562,7 +564,7 @@ func (e *estimator) fallback(ctx context.Context, it *EstimateItem, platform str
 			return
 		}
 		_, hasASR := e.asr[id]
-		if e.p.openAICompat[id] != nil || (id != supadata.ID && hasASR) {
+		if e.src.openAICompat[id] != nil || (id != supadata.ID && hasASR) {
 			ready, spec, model, note, customBase := e.asrState(ctx, id)
 			if !ready {
 				it.Notes = append(it.Notes, note)

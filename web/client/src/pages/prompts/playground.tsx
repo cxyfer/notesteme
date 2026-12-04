@@ -1,15 +1,14 @@
 // 試跑與比較版本共用的部分：參數（影音、範圍、provider、model）與試跑結果的顯示。
 // 試跑不寫入任何產出（PRM-R6）；結果用「差異」模式（輸入 → 輸出逐字標示）並附上驗證結果。
-import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DiffText, diffChars } from "@shared";
 
 import type { components } from "../../api/schema";
-import { useProviderModels } from "../../api/useProviderModels";
-import { ItemPicker, ModelDatalist, TextField } from "../../components";
+import { ItemPicker, TextField } from "../../components";
+import { ModelSelector } from "../../components/ModelSelector";
+import { ProviderSelector } from "../../components/ProviderSelector";
 import { currentLanguage, formatNumber, formatTimecode } from "../../i18n";
-import { KNOWN_PROVIDERS } from "../profiles/profileModel";
 import { supportsTargetLang } from "./promptModel";
 
 export type PlaygroundResult = components["schemas"]["PlaygroundBody"];
@@ -65,9 +64,6 @@ export function RunParamsFields({
   onChange: (p: RunParams) => void;
 }) {
   const { t } = useTranslation();
-  const listId = useId();
-  const modelListId = useId();
-  const modelSuggestions = useProviderModels(params.provider);
   const set = (k: keyof RunParams) => (v: string) => onChange({ ...params, [k]: v });
   return (
     <div className="form-stack">
@@ -90,26 +86,25 @@ export function RunParamsFields({
       </div>
       <p className="field__hint">{t("prompts.run.rangeHint")}</p>
       <div className="form-row">
-        <TextField
+        <ProviderSelector
           label={t("prompts.run.provider")}
           value={params.provider}
-          list={listId}
-          onChange={(e) => set("provider")(e.target.value.trim())}
-          autoComplete="off"
+          onChange={(v) => set("provider")(v.trim())}
+          kind="llm"
+          allowGemini={false}
+          emptyOptionLabel={t("modelSelector.providerPlaceholder")}
+          allowManualFallback
         />
-        <datalist id={listId}>
-          {KNOWN_PROVIDERS.map((p) => (
-            <option key={p} value={p} />
-          ))}
-        </datalist>
-        <TextField
+        <ModelSelector
           label={t("prompts.run.model")}
           value={params.model}
-          list={modelListId}
-          onChange={(e) => set("model")(e.target.value.trim())}
-          autoComplete="off"
+          onChange={(v) => set("model")(v.trim())}
+          provider={params.provider}
+          kind="llm"
+          allowGemini={false}
+          emptyOptionLabel={t("modelSelector.selectPlaceholder")}
+          allowManualFallback
         />
-        <ModelDatalist id={modelListId} models={modelSuggestions} />
       </div>
       {kind && supportsTargetLang(kind) && (
         <TextField

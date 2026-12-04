@@ -132,6 +132,9 @@ func (p *Pipeline) RetryTask(ctx context.Context, taskID string) (itemID string,
 		if n > 0 {
 			return &TaskStateError{Code: CodeTaskNotRetryable, Msg: "這個步驟已經在處理中。"}
 		}
+		if err := p.validateStageRunSnapshotIn(ctx, r, run, it.ID); err != nil {
+			return err
+		}
 		if err := r.SetStageState(ctx, run.ID, store.StageState{Status: store.StatusPending}); err != nil {
 			return err
 		}

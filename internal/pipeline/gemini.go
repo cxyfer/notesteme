@@ -128,19 +128,20 @@ func (p *Pipeline) runGeminiNote(ctx context.Context, t store.Task, it store.Ite
 	if p.llm == nil {
 		return result{}, errPermanent("沒有 LLM provider 的設定")
 	}
-	prov, ok := p.llm.Provider(cfg.Provider)
-	if !ok {
-		return result{}, &errclass.Error{Class: errclass.ClassPermanent, Source: "llm", Detail: "找不到 LLM provider " + cfg.Provider,
-			Message: fmt.Sprintf("找不到 LLM provider「%s」。", cfg.Provider)}
+	client, prov, release, err := p.llm.ClientWithConfig(ctx, cfg.Provider)
+	if err != nil {
+		// 若 provider 存在但型別不是 gemini，優先以 GEM-R1 報 permanent（避免缺 key 掩蓋型別錯誤）。
+		if pcfg, ok := p.llm.Provider(cfg.Provider); ok && pcfg.Type != llm.TypeGemini {
+			return result{}, &errclass.Error{Class: errclass.ClassPermanent, Source: "gemini", Detail: "provider type " + pcfg.Type,
+				Message: "engine: gemini 需要 type 為 gemini 的 provider。"}
+		}
+		return result{}, err
 	}
+	defer release()
 	if prov.Type != llm.TypeGemini {
 		// 處理方案已經檢查過（GEM-R1）；設定檔之後把同名的 provider 改成其他 type 時在這裡失敗。
 		return result{}, &errclass.Error{Class: errclass.ClassPermanent, Source: "gemini", Detail: "provider type " + prov.Type,
 			Message: "engine: gemini 需要 type 為 gemini 的 provider。"}
-	}
-	client, err := p.llm.Client(ctx, cfg.Provider)
-	if err != nil {
-		return result{}, err
 	}
 	rp, err := p.stagePrompt(ctx, cfg)
 	if err != nil {
@@ -166,17 +167,18 @@ func (p *Pipeline) runGeminiNote(ctx context.Context, t store.Task, it store.Ite
 	}
 	videoTokens := int(dur/1000) * geminiTokensPerSecond
 	limiter := p.llm.Limiter
-	m := p.newMeter(t, store.StageRun{ID: t.StageRunID, Stage: StageNote}, it, cfg.Provider, cfg.Model)
+	limitKey := prov.EffectiveLimitKey()
+	m := p.newMeter(t, store.StageRun{ID: t.StageRunID, Stage: StageNote}, it, prov, cfg.Model)
 	out, err := llm.RunGemini(ctx, llm.GeminiOptions{
 		Client: client, Spec: spec, Model: cfg.Model, Fixed: fixed, FileURI: geminiFileURI(it),
 		MaxRetries: settings.MaxValidationRetries, Timeout: p.chunkTimeout(t), AfterRequest: m.afterFunc(),
 		BeforeRequest: m.then(func(_ context.Context, attempt int, req llm.Request) error {
 			tokens := llm.RequestTokens(req) + videoTokens
 			if attempt > 0 {
-				limiter.Charge(prov.ID, prov.Limits, tokens)
+				limiter.Charge(limitKey, prov.Limits, tokens)
 				return nil
 			}
-			if wait := limiter.Reserve(prov.ID, prov.Limits, tokens); wait > 0 {
+			if wait := limiter.Reserve(limitKey, prov.Limits, tokens); wait > 0 {
 				return &errclass.Error{
 					Class: errclass.ClassWait, Source: "llm:" + prov.ID, Detail: "速率限制", RetryAfter: wait,
 					Message: fmt.Sprintf("等待 LLM provider %s 的速率限制，稍後會繼續。", prov.ID),

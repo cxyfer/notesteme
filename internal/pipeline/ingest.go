@@ -221,6 +221,9 @@ func (p *Pipeline) insertTargets(ctx context.Context, req IngestRequest, plan in
 				}
 			}
 			if snap == "" {
+				if err := p.validateComposedIn(ctx, r, plan.eff); err != nil {
+					return err
+				}
 				if snap, err = r.EnsureSnapshotLayers(ctx, plan.sha, plan.cfgJSON, plan.layersJSON); err != nil {
 					return err
 				}

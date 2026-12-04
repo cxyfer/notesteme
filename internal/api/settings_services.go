@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/secrets"
 )
 
@@ -43,9 +44,20 @@ func (rt *routes) putServicesSettings(ctx context.Context, body *map[string]any)
 		return nil, err
 	}
 	ss, err := rt.d.Services.Put(ctx, update)
+	var inUse *ProviderInUseError
+	var pipeInUse *pipeline.InUseError
 	switch {
+	case errors.As(err, &inUse):
+		e := newError(http.StatusConflict, CodeInUse, inUse.Message)
+		e.UsedBy = inUse.UsedBy
+		return nil, e
+	case errors.As(err, &pipeInUse):
+		e := newError(http.StatusConflict, CodeInUse, pipeInUse.Error())
+		e.UsedBy = pipeInUse.UsedBy
+		return nil, e
 	case errors.Is(err, secrets.ErrUnknownProvider):
-		return nil, newError(http.StatusUnprocessableEntity, CodeInvalidInput, err.Error())
+		// 不回顯未受信任的 map key 名稱（零請求內容回顯）。
+		return nil, newError(http.StatusUnprocessableEntity, CodeInvalidInput, secrets.ErrUnknownProvider.Error())
 	case errors.Is(err, secrets.ErrInvalidAPIKey):
 		// 錯誤訊息不得回顯任何 API key 的內容（NFR-SEC-3）。
 		return nil, newError(http.StatusUnprocessableEntity, CodeInvalidInput, secrets.ErrInvalidAPIKey.Error())

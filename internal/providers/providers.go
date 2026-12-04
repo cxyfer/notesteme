@@ -41,6 +41,7 @@ const (
 const (
 	DefinedInBuiltin    = "builtin"
 	DefinedInConfigFile = "config_file"
+	DefinedInDatabase   = "database"
 )
 
 // 內建的字幕來源與語音轉錄 provider id。
@@ -82,16 +83,57 @@ type Deprecation struct {
 // 所以維持為空陣列（SEC-config-secrets.md 第 116 行與 SEC-config-secrets.feature）。
 var Deprecations = map[string][]Deprecation{}
 
-// Info 是目錄中的一個 provider。
+// Info 是目錄中的一個 provider（read scope 唯讀資料面）。
 type Info struct {
 	ID        string
 	Type      string
 	Kind      string
+	Editable  bool
 	DefinedIn string
 	// Testable 為 false 時不提供測試連線，原因在 UntestableReason。
 	Testable         bool
 	UntestableReason string
 	Deprecations     []Deprecation
+	// EnabledModels 非空時表示已限定模型範圍；空切片表示未限制。
+	EnabledModels []ModelInfo
+	ModelScoping  bool
+}
+
+// AdminInfo 是管理端明細（admin scope），含端點位址、限流、金鑰狀態與樂觀鎖版本。
+type AdminInfo struct {
+	Info
+	BaseURL      string
+	RPM          int
+	TPM          int
+	DefaultModel string
+	HasAPIKey    bool
+	APIKeyLast4  string
+	HasEnvKey    bool
+	Version      int64
+	ScopeVersion int64
+}
+
+// CatalogKey 唯一識別目錄中的一個 (kind, id) 項目。
+type CatalogKey struct {
+	Kind string
+	ID   string
+}
+
+// CatalogEntry 是統一快照中單一 provider 的完整目錄與執行輔助資料。
+type CatalogEntry struct {
+	Admin            AdminInfo
+	EffectiveBaseURL string
+	Pinger           Pinger
+	ASRCommand       *config.ASRProvider
+	// ResolvedKey 為該快照下已解析的生效金鑰，僅供 discover-models 沿用憑證與回顯掃描使用，永不外洩。
+	ResolvedKey string
+}
+
+// CatalogSnapshot 是不可變的 provider 目錄快照，由外部協調器與 LLM／ASR 快照一同原子發布。
+type CatalogSnapshot struct {
+	Rev     int64
+	Entries []CatalogEntry
+	ByKey   map[CatalogKey]CatalogEntry
 }
 
 // Result 是成功的測試連線。
@@ -105,6 +147,10 @@ var (
 	ErrNotFound = errors.New("找不到指定的 provider。")
 	// ErrNotTestable 表示這個 provider 不提供測試連線（Info.UntestableReason）。
 	ErrNotTestable = errors.New("這個 provider 不提供測試連線。")
+	// ErrConfigFileOnly 表示目標為 command 類型，只能在設定檔定義或管理（SEC-R3）。
+	ErrConfigFileOnly = errors.New("這個項目只能在設定檔中定義。")
+	// ErrModelsUnsupported 表示該 provider 不支援模型探索或模型清單設定（例如 transcript）。
+	ErrModelsUnsupported = errors.New("這個 provider 不支援模型清單設定。")
 )
 
 // LLM 是 LLM provider 的來源（*llm.Registry）。
@@ -145,19 +191,36 @@ type Catalog struct {
 	Timeout time.Duration
 	// Now 量測延遲與模型快取過期時間；nil 時用 time.Now。
 	Now func() time.Time
+	// Snapshot 若非 nil，所有目錄查詢、測試連線與模型探索均由統一不可變快照讀取。
+	Snapshot func() *CatalogSnapshot
+	// AllowPrivate 是設定檔 network.allow_private，供 URL 靜態驗證比對明文 http:// 私有位址。
+	AllowPrivate netguard.Allowlist
 
 	modelsMu          sync.Mutex
 	modelsGen         uint64
 	modelsProviderGen map[modelsProviderKey]uint64
 	modelsCache       map[modelsCacheKey]modelsCacheEntry
+
+	discoverOnce sync.Once
+	discoverSem  chan struct{}
 }
 
-// kindOrder 是同一個 id 出現在多個種類時，單一 id 的查詢順序：asr.providers 先（維持 GET /api/providers/{id} 原本的行為）、
-// 其次 LLM、最後字幕服務（SEC 待決問題）。
-var kindOrder = []string{KindASR, KindLLM, KindTranscript}
+func (c *Catalog) currentSnapshot() *CatalogSnapshot {
+	if c == nil || c.Snapshot == nil {
+		return nil
+	}
+	return c.Snapshot()
+}
 
 // List 依 id、再依種類（kindOrder）排序列出所有 provider。
 func (c *Catalog) List() []Info {
+	if snap := c.currentSnapshot(); snap != nil {
+		out := make([]Info, 0, len(snap.Entries))
+		for _, e := range snap.Entries {
+			out = append(out, cloneInfo(e.Admin.Info))
+		}
+		return out
+	}
 	var out []Info
 	for _, k := range kindOrder {
 		out = append(out, c.listKind(k)...)
@@ -170,6 +233,76 @@ func (c *Catalog) List() []Info {
 	})
 	return out
 }
+
+// ListAdmin 回傳管理端明細（含 DB provider 的端點、限流、金鑰狀態與版本）。
+func (c *Catalog) ListAdmin() []AdminInfo {
+	if snap := c.currentSnapshot(); snap != nil {
+		out := make([]AdminInfo, 0, len(snap.Entries))
+		for _, e := range snap.Entries {
+			a := e.Admin
+			a.Info = cloneInfo(a.Info)
+			out = append(out, a)
+		}
+		return out
+	}
+	list := c.List()
+	out := make([]AdminInfo, 0, len(list))
+	for _, in := range list {
+		out = append(out, AdminInfo{Info: in})
+	}
+	return out
+}
+
+// GetAdmin 回傳指定 id（與選填 kind）的管理端明細。
+func (c *Catalog) GetAdmin(id, kind string) (AdminInfo, bool) {
+	if entry, ok := c.getSnapshotEntry(id, kind); ok {
+		a := entry.Admin
+		a.Info = cloneInfo(a.Info)
+		return a, true
+	}
+	if c.currentSnapshot() != nil {
+		return AdminInfo{}, false
+	}
+	in, ok := c.Get(id, kind)
+	if !ok {
+		return AdminInfo{}, false
+	}
+	return AdminInfo{Info: in}, true
+}
+
+func (c *Catalog) getSnapshotEntry(id, kind string) (CatalogEntry, bool) {
+	snap := c.currentSnapshot()
+	if snap == nil {
+		return CatalogEntry{}, false
+	}
+	if kind != "" {
+		e, ok := snap.ByKey[CatalogKey{Kind: kind, ID: id}]
+		return e, ok
+	}
+	for _, k := range kindOrder {
+		if e, ok := snap.ByKey[CatalogKey{Kind: k, ID: id}]; ok {
+			return e, true
+		}
+	}
+	return CatalogEntry{}, false
+}
+
+func cloneInfo(in Info) Info {
+	in.Deprecations = append([]Deprecation{}, in.Deprecations...)
+	if len(in.EnabledModels) > 0 {
+		in.EnabledModels = slices.Clone(in.EnabledModels)
+	} else {
+		in.EnabledModels = []ModelInfo{}
+	}
+	return in
+}
+
+// kindOrder 是同一個 id 出現在多個種類時，單一 id 的查詢順序：asr.providers 先（維持 GET /api/providers/{id} 原本的行為）、
+// 其次 LLM、最後字幕服務（SEC 待決問題）。
+var kindOrder = []string{KindASR, KindLLM, KindTranscript}
+
+// KindOrder 回傳目錄查詢與排序使用的種類優先序複本。
+func KindOrder() []string { return slices.Clone(kindOrder) }
 
 func (c *Catalog) listKind(kind string) []Info {
 	var out []Info
@@ -217,11 +350,20 @@ func (c *Catalog) deprecationsFor(id string) []Deprecation {
 
 func (c *Catalog) info(in Info) Info {
 	in.Deprecations = append([]Deprecation{}, c.deprecationsFor(in.ID)...)
+	if in.EnabledModels == nil {
+		in.EnabledModels = []ModelInfo{}
+	}
 	return in
 }
 
 // Get 回傳 id 的 provider；kind 為空時依 kindOrder 取第一個。
 func (c *Catalog) Get(id, kind string) (Info, bool) {
+	if snap := c.currentSnapshot(); snap != nil {
+		if e, ok := c.getSnapshotEntry(id, kind); ok {
+			return cloneInfo(e.Admin.Info), true
+		}
+		return Info{}, false
+	}
 	kinds := kindOrder
 	if kind != "" {
 		kinds = []string{kind}
@@ -243,9 +385,21 @@ func (c *Catalog) Get(id, kind string) (Info, bool) {
 //
 // 訊息不含 API key、請求網址與 provider 回應的內容。
 func (c *Catalog) Test(ctx context.Context, id, kind string) (Result, error) {
-	in, ok := c.Get(id, kind)
-	if !ok {
-		return Result{}, ErrNotFound
+	var in Info
+	var snapEntry *CatalogEntry
+	if c.currentSnapshot() != nil {
+		e, ok := c.getSnapshotEntry(id, kind)
+		if !ok {
+			return Result{}, ErrNotFound
+		}
+		in = cloneInfo(e.Admin.Info)
+		snapEntry = &e
+	} else {
+		var ok bool
+		in, ok = c.Get(id, kind)
+		if !ok {
+			return Result{}, ErrNotFound
+		}
 	}
 	if !in.Testable {
 		return Result{}, ErrNotTestable
@@ -263,44 +417,79 @@ func (c *Catalog) Test(ctx context.Context, id, kind string) (Result, error) {
 
 	start := now()
 	var err error
-	switch {
-	case in.Kind == KindASR && in.DefinedIn == DefinedInConfigFile:
-		switch c.ASR[id].Type {
-		case config.ASRTypeCommand:
-			err = c.testCommand(id, c.ASR[id])
+	if snapEntry != nil {
+		switch {
+		case snapEntry.ASRCommand != nil:
+			err = c.testCommand(id, *snapEntry.ASRCommand)
 			if err == nil {
 				return Result{Latency: now().Sub(start), Message: "找到指令且可以執行；沒有實際執行。"}, nil
 			}
 			return Result{}, err
-		case config.ASRTypeMistral:
-			var p Pinger
-			if c.Mistral != nil {
-				p = c.Mistral[id]
+		case in.Kind == KindLLM:
+			if snapEntry.ResolvedKey == "" {
+				err = &errclass.Error{
+					Class: errclass.ClassNeedsAction, Source: "llm:" + id, Detail: "沒有 API key",
+					Message: fmt.Sprintf("LLM provider %s 沒有設定 API key。", id), Actions: []string{ActionSetAPIKey},
+					Err: errclass.ErrNotConfigured,
+				}
+			} else {
+				var req *http.Request
+				req, err = llm.BuildModelsRequest(ctx, id, in.Type, snapEntry.EffectiveBaseURL, snapEntry.ResolvedKey, 1)
+				if err == nil {
+					err = c.do(ctx, id, timeout, req)
+				}
 			}
-			err = c.ping(ctx, id, timeout, p, "ASR provider "+id)
-		case config.ASRTypeOpenAICompatible:
-			var p Pinger
-			if c.OpenAICompatible != nil {
-				p = c.OpenAICompatible[id]
-			}
-			err = c.ping(ctx, id, timeout, p, "ASR provider "+id)
+		case in.ID == IDGroq && in.DefinedIn == DefinedInBuiltin:
+			err = c.ping(ctx, id, timeout, snapEntry.Pinger, "Groq")
+		case in.ID == IDWhisper1 && in.DefinedIn == DefinedInBuiltin:
+			err = c.ping(ctx, id, timeout, snapEntry.Pinger, "OpenAI Whisper")
+		case in.ID == IDSupadata && in.DefinedIn == DefinedInBuiltin:
+			err = c.ping(ctx, id, timeout, snapEntry.Pinger, "Supadata")
+		case in.Kind == KindASR:
+			err = c.ping(ctx, id, timeout, snapEntry.Pinger, "ASR provider "+id)
 		default:
 			return Result{}, ErrNotTestable
 		}
-	case in.Kind == KindLLM:
-		var req *http.Request
-		req, err = c.LLM.PingRequest(ctx, id)
-		if err == nil {
-			err = c.do(ctx, id, timeout, req)
+	} else {
+		switch {
+		case in.Kind == KindASR && in.DefinedIn == DefinedInConfigFile:
+			switch c.ASR[id].Type {
+			case config.ASRTypeCommand:
+				err = c.testCommand(id, c.ASR[id])
+				if err == nil {
+					return Result{Latency: now().Sub(start), Message: "找到指令且可以執行；沒有實際執行。"}, nil
+				}
+				return Result{}, err
+			case config.ASRTypeMistral:
+				var p Pinger
+				if c.Mistral != nil {
+					p = c.Mistral[id]
+				}
+				err = c.ping(ctx, id, timeout, p, "ASR provider "+id)
+			case config.ASRTypeOpenAICompatible:
+				var p Pinger
+				if c.OpenAICompatible != nil {
+					p = c.OpenAICompatible[id]
+				}
+				err = c.ping(ctx, id, timeout, p, "ASR provider "+id)
+			default:
+				return Result{}, ErrNotTestable
+			}
+		case in.Kind == KindLLM:
+			var req *http.Request
+			req, err = c.LLM.PingRequest(ctx, id)
+			if err == nil {
+				err = c.do(ctx, id, timeout, req)
+			}
+		case in.ID == IDGroq:
+			err = c.ping(ctx, id, timeout, c.Groq, "Groq")
+		case in.ID == IDWhisper1:
+			err = c.ping(ctx, id, timeout, c.Whisper1, "OpenAI Whisper")
+		case in.ID == IDSupadata:
+			err = c.ping(ctx, id, timeout, c.Supadata, "Supadata")
+		default:
+			return Result{}, ErrNotTestable
 		}
-	case in.ID == IDGroq:
-		err = c.ping(ctx, id, timeout, c.Groq, "Groq")
-	case in.ID == IDWhisper1:
-		err = c.ping(ctx, id, timeout, c.Whisper1, "OpenAI Whisper")
-	case in.ID == IDSupadata:
-		err = c.ping(ctx, id, timeout, c.Supadata, "Supadata")
-	default:
-		return Result{}, ErrNotTestable
 	}
 	if err != nil {
 		var ce *errclass.Error

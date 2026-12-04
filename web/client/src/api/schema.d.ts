@@ -730,6 +730,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/items/{id}/effective-providers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 依 D5 規則即時合成並回傳該影音各 LLM 步驟生效的 executor、provider 與 model（供重跑對話框使用，read scope） */
+    get: operations["items-effective-providers"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/items/{id}/frames": {
     parameters: {
       query?: never;
@@ -1307,11 +1324,28 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** 列出內建與設定檔中定義的 provider（唯讀，含模型的停用公告，SEC-R11） */
+    /** 列出所有 provider 唯讀目錄資訊（含停用公告與啟用模型範圍，SEC-R11） */
     get: operations["providers-list"];
     put?: never;
-    /** 新增 provider：command 類型只能在設定檔中定義，回 403（SEC-R3） */
+    /** 新增 DB 管理的 API provider；command 類型只能在設定檔中定義，回 403（SEC-R3） */
     post: operations["providers-create"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/providers/discover-models": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 管理用即時上游模型探索（繞過快取、支援未存檔表單、憑證回顯防禦） */
+    post: operations["providers-models-discover"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1325,14 +1359,16 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** 讀取內建或設定檔中定義的 provider（唯讀） */
+    /** 讀取 provider 唯讀目錄資訊（不含位址與憑證） */
     get: operations["providers-get"];
     put?: never;
     post?: never;
-    delete?: never;
+    /** 刪除 DB 管理的 API provider（含四層設定、開放中 Batch 與活躍／可重試快照引用檢查） */
+    delete: operations["providers-delete"];
     options?: never;
     head?: never;
-    patch?: never;
+    /** 更新 DB 管理的 API provider（樂觀鎖、憑證目標綁定與批次保護） */
+    patch: operations["providers-update"];
     trace?: never;
   };
   "/api/providers/{id}/models": {
@@ -1342,9 +1378,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** 取得 provider 可用的模型清單（唯讀，短期快取，SEC-R11） */
+    /** 取得 provider 生效可用模型清單（有範圍設定時回傳已啟用清單，否則短期快取探索，SEC-R11） */
     get: operations["providers-models"];
-    put?: never;
+    /** 設定或清空 provider 的啟用模型清單（enabled_models） */
+    put: operations["providers-models-put"];
     post?: never;
     delete?: never;
     options?: never;
@@ -1503,6 +1540,23 @@ export interface paths {
     put?: never;
     /** 測試 Hub 連線：以設定的 token 呼叫 Hub 的 GET /api/v1/me（HSHR 待決問題 S9） */
     post: operations["settings-hub-test"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/settings/providers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 列出管理端 provider 明細（含端點、限流、金鑰狀態與版本，admin scope） */
+    get: operations["settings-providers-list"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2012,6 +2066,36 @@ export interface components {
       sha256: string;
       /** Format: int64 */
       version: number;
+    };
+    AdminProviderConfig: {
+      api_key_last4?: string;
+      base_url?: string;
+      default_model?: string;
+      /** @enum {string} */
+      defined_in: "builtin" | "config_file" | "database";
+      deprecations: components["schemas"]["ProviderDeprecation"][] | null;
+      editable: boolean;
+      enabled_models: components["schemas"]["ProviderModel"][] | null;
+      has_api_key?: boolean;
+      has_env_key?: boolean;
+      id: string;
+      /** @enum {string} */
+      kind: "llm" | "asr" | "transcript";
+      model_scoping: boolean;
+      /** Format: int64 */
+      rpm?: number;
+      /** Format: int64 */
+      scope_version: number;
+      testable: boolean;
+      /** Format: int64 */
+      tpm?: number;
+      type: string;
+      untestable_reason?: string;
+      /** Format: int64 */
+      version?: number;
+    };
+    AdminProviderListOutputBody: {
+      providers: components["schemas"]["AdminProviderConfig"][] | null;
     };
     AlertView: {
       /** @description 告警的對象，例如影音 id、<kind>:<key>、/data、平台 */
@@ -2627,6 +2711,11 @@ export interface components {
       title: string;
       title_translation: string | null;
     };
+    EffectiveStageProvider: {
+      executor: string;
+      model?: string;
+      provider?: string;
+    };
     Entries: {
       entries: components["schemas"]["Entry"][] | null;
       next_cursor?: string;
@@ -3185,6 +3274,12 @@ export interface components {
       /** @description 新增時指定做到哪個步驟為止 */
       until?: string;
       url: string;
+    };
+    ItemEffectiveProvidersResult: {
+      profile: string;
+      stages: {
+        [key: string]: components["schemas"]["EffectiveStageProvider"];
+      };
     };
     ItemHubOrigin: {
       /** @description Hub 上的版本內容的 sha256 */
@@ -3928,6 +4023,20 @@ export interface components {
     PromptsOutputBody: {
       prompts: components["schemas"]["PromptSummary"][] | null;
     };
+    ProviderCreateBody: {
+      api_key?: string;
+      base_url?: string;
+      default_model?: string;
+      enabled_models?: components["schemas"]["ProviderModel"][] | null;
+      id: string;
+      /** @enum {string} */
+      kind: "llm" | "asr";
+      /** Format: int64 */
+      rpm?: number;
+      /** Format: int64 */
+      tpm?: number;
+      type: string;
+    };
     ProviderDeprecation: {
       /** @description 停止服務的日期（YYYY-MM-DD） */
       after: string;
@@ -3935,14 +4044,33 @@ export interface components {
       model: string;
       replacement?: string;
     };
+    ProviderDiscoverBody: {
+      api_key?: string;
+      base_url?: string;
+      /** @enum {string} */
+      kind?: "llm" | "asr";
+      provider_id?: string;
+      type?: string;
+    };
+    ProviderDiscoverResult: {
+      /** @enum {string} */
+      kind: "llm" | "asr";
+      /** Format: int64 */
+      latency_ms: number;
+      models: components["schemas"]["ProviderModel"][] | null;
+      provider?: string;
+      provider_type?: string;
+    };
     ProviderInfo: {
       /** @enum {string} */
-      defined_in: "builtin" | "config_file";
+      defined_in: "builtin" | "config_file" | "database";
       deprecations: components["schemas"]["ProviderDeprecation"][] | null;
       editable: boolean;
+      enabled_models: components["schemas"]["ProviderModel"][] | null;
       id: string;
       /** @enum {string} */
       kind: "llm" | "asr" | "transcript";
+      model_scoping: boolean;
       testable: boolean;
       type: string;
       untestable_reason?: string;
@@ -3955,6 +4083,11 @@ export interface components {
       display_name?: string;
       id: string;
     };
+    ProviderModelsPutBody: {
+      enabled_models: components["schemas"]["ProviderModel"][] | null;
+      /** Format: int64 */
+      expected_scope_version?: number;
+    };
     ProviderModelsResult: {
       cached: boolean;
       /** @enum {string} */
@@ -3962,12 +4095,28 @@ export interface components {
       models: components["schemas"]["ProviderModel"][] | null;
       provider: string;
       provider_type?: string;
+      scoped: boolean;
     };
     ProviderTestResult: {
       /** Format: int64 */
       latency_ms: number;
       message: string;
       ok: boolean;
+    };
+    ProviderUpdateBody: {
+      api_key?: string;
+      base_url?: string;
+      default_model?: string;
+      enabled_models?: components["schemas"]["ProviderModel"][];
+      /** Format: int64 */
+      expected_scope_version?: number;
+      /** Format: int64 */
+      expected_version?: number;
+      /** Format: int64 */
+      rpm?: number;
+      /** Format: int64 */
+      tpm?: number;
+      type?: string;
     };
     PurgedItemOutputBody: {
       /** @description 被刪除的影音的內部 ID */
@@ -6503,6 +6652,68 @@ export interface operations {
       };
     };
   };
+  "items-effective-providers": {
+    parameters: {
+      query?: {
+        /** @description 選填：模擬套用指定的處理方案名稱；省略時使用影音記錄的處理方案或預設處理方案 */
+        profile?: string;
+      };
+      header?: never;
+      path: {
+        /** @description 影音 ID 或短代號 */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ItemEffectiveProvidersResult"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+      /** @description Unprocessable Entity */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+      /** @description Internal Server Error */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
   "items-frames": {
     parameters: {
       query?: never;
@@ -7973,9 +8184,40 @@ export interface operations {
     };
     requestBody?: {
       content: {
-        "application/json": {
-          [key: string]: unknown;
+        "application/json": components["schemas"]["ProviderCreateBody"];
+      };
+    };
+    responses: {
+      /** @description Created */
+      201: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["AdminProviderConfig"];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
+  "providers-models-discover": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["ProviderDiscoverBody"];
       };
     };
     responses: {
@@ -7985,7 +8227,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ProviderInfo"];
+          "application/json": components["schemas"]["ProviderDiscoverResult"];
         };
       };
       /** @description Error */
@@ -8034,6 +8276,80 @@ export interface operations {
       };
     };
   };
+  "providers-delete": {
+    parameters: {
+      query?: {
+        /** @description provider 種類（llm 或 asr） */
+        kind?: "llm" | "asr";
+        /** @description 指定 database 時可直接清理被設定檔遮蔽的舊 DB provider */
+        source?: "database";
+      };
+      header?: never;
+      path: {
+        /** @description provider 的 id */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description No Content */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
+  "providers-update": {
+    parameters: {
+      query?: {
+        /** @description provider 種類（llm 或 asr） */
+        kind?: "llm" | "asr";
+      };
+      header?: never;
+      path: {
+        /** @description provider 的 id */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["ProviderUpdateBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AdminProviderConfig"];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
   "providers-models": {
     parameters: {
       query?: {
@@ -8056,6 +8372,45 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ProviderModelsResult"];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
+  "providers-models-put": {
+    parameters: {
+      query?: {
+        /** @description provider 種類（llm、asr 或 transcript） */
+        kind?: "llm" | "asr" | "transcript";
+      };
+      header?: never;
+      path: {
+        /** @description provider 的 id */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["ProviderModelsPutBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AdminProviderConfig"];
         };
       };
       /** @description Error */
@@ -8385,6 +8740,35 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HubTestView"];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
+  "settings-providers-list": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AdminProviderListOutputBody"];
         };
       };
       /** @description Error */

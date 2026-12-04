@@ -886,10 +886,8 @@ func (p *Pipeline) llmChunk(ctx context.Context, t store.Task, run store.StageRu
 	}
 	job, plan := w.job, w.plan
 	// BATCH-R1、R2：背景的工作改用 Batch API；送出之後任務等待結果（BATCH-R3）。
-	if p.batchEligible(t, run, job.cfg, eff, pl) {
-		if handled, err := p.submitBatch(ctx, t, run, it, w.batchWork()); handled || err != nil {
-			return result{parked: err == nil}, err
-		}
+	if handled, err := p.trySubmitBatch(ctx, t, run, it, job.cfg, eff, pl, w.batchWork()); handled || err != nil {
+		return result{parked: err == nil}, err
 	}
 	opts := w.opts
 	var fb *batchFallback
@@ -901,22 +899,23 @@ func (p *Pipeline) llmChunk(ctx context.Context, t store.Task, run store.StageRu
 		}
 	}
 
-	client, err := p.llm.Client(ctx, job.cfg.Provider)
+	client, prov, release, err := p.llm.ClientWithConfig(ctx, job.cfg.Provider)
 	if err != nil {
 		return result{}, err
 	}
-	prov, _ := p.llm.Provider(job.cfg.Provider)
+	defer release()
 	limiter := p.llm.Limiter
-	m := p.newMeter(t, run, it, job.cfg.Provider, job.cfg.Model)
+	limitKey := prov.EffectiveLimitKey()
+	m := p.newMeter(t, run, it, prov, job.cfg.Model)
 	opts.Client, opts.Timeout, opts.AfterRequest = client, p.chunkTimeout(t), m.afterFunc()
 	opts.BeforeRequest = m.then(func(_ context.Context, attempt int, req llm.Request) error {
 		tokens := llm.RequestTokens(req)
 		if attempt > 0 {
 			// 驗證重試立刻送出（LLM-R5），額度可以透支，由之後的請求等待補回。
-			limiter.Charge(prov.ID, prov.Limits, tokens)
+			limiter.Charge(limitKey, prov.Limits, tokens)
 			return nil
 		}
-		if wait := limiter.Reserve(prov.ID, prov.Limits, tokens); wait > 0 {
+		if wait := limiter.Reserve(limitKey, prov.Limits, tokens); wait > 0 {
 			// 超過 RPM／TPM：任務等待，不算錯誤（LLM-R7）。
 			return &errclass.Error{
 				Class: errclass.ClassWait, Source: "llm:" + prov.ID, Detail: "速率限制", RetryAfter: wait,
