@@ -66,6 +66,32 @@ describe("LoginBackdrop", () => {
     expect(root.querySelector(".login__playhead")?.getAttribute("height")).toBe("844");
   });
 
+  it("滿版多軌：主軌道與上下輔助軌道滿寬（0..W）並鋪滿上下視窗，且具備無縫走帶層", () => {
+    const g = backdropGeometry(1280, 800);
+    // 主軌道滿寬無左右內縮
+    expect(g.track.x).toBe(0);
+    expect(g.track.width).toBe(1280);
+    expect(g.gridLines.length).toBeGreaterThan(0);
+    // 上下輔助軌道至少覆蓋到頂緣與底緣之外
+    expect(g.lanes.length).toBeGreaterThanOrEqual(4);
+    const topMost = Math.min(...g.lanes.map((l) => l.track.y));
+    const bottomMost = Math.max(...g.lanes.map((l) => l.track.y + l.track.height));
+    expect(topMost).toBeLessThan(0);
+    expect(bottomMost).toBeGreaterThan(800);
+    for (const lane of g.lanes) {
+      expect(lane.track.x).toBe(0);
+      expect(lane.track.width).toBe(1280);
+      expect(lane.durationS).toBeGreaterThan(0);
+    }
+
+    const { container } = render(<LoginBackdrop />);
+    const root = container.querySelector(".login__backdrop")!;
+    expect(root.querySelectorAll(".login__lane").length).toBeGreaterThanOrEqual(4);
+    expect(root.querySelectorAll(".login__drift use").length).toBeGreaterThanOrEqual(5);
+    expect(root.querySelector(".login__playhead-group")).toBeTruthy();
+    expect(root.querySelector(".login__develop")).toBeTruthy();
+  });
+
   it("幾何是固定的（同樣的大小畫出一樣的圖），沒有 NaN，都在畫面範圍內", () => {
     for (const [w, h] of [
       [1280, 800],

@@ -476,7 +476,7 @@ Prompt 庫 › 校正 › correct-default
 - **目的**：保護所有部署的實例，包括只在本機使用的情況。
 - **里程碑**：M1。反向代理驗證與 OIDC 在 M4（只能寫在設定檔，UI 沒有設定畫面，見第 12 節的修訂）。
 - **版面**（2026-12-01 改為 Liquid Glass，owner 決定；見 [README 10.35](README.md#1035-登入頁的-liquid-glassclient-與-hub2026-12-01)）：
-  - 背景是產品自己的時間帶，畫的是固定的示意資料（一部 10 分鐘的影音：時間軸、說話密度、章節、關鍵畫面、步驟帶，校正做到 5:30），播放頭貫穿整個視窗。登入前不能露出任何實際內容，所以不使用真實影片的資料、不呼叫任何 API；它是純裝飾（`aria-hidden`、不能聚焦、不接收指標事件），也沒有會動的狀態。Client 與 Hub 共用 `web/shared/src/LoginBackdrop.tsx`，兩邊都 lazy 載入（讀取失敗時不畫背景，登入頁照常顯示）；視窗大小改變時依實際像素重畫（不拉伸文字與三角形）。
+  - 背景是產品自己的滿版多軌時間帶，畫的是固定的示意資料（主軌道是一部 10 分鐘的影音：時間軸、說話密度、章節、關鍵畫面、步驟帶，校正做到 5:30；上下依視窗高度滿寬平鋪多條不同進度與節奏的輔助軌道，搭配垂直時間基準格線與柔和邊緣罩幕），播放頭帶著微弱光暈貫穿整個視窗。登入前不能露出任何實際內容，所以不使用真實影片的資料、不呼叫任何 API；它是純裝飾（`aria-hidden`、不能聚焦、不接收指標事件）。背景各軌以緩慢視差無縫走帶、播放頭平緩水平掃過、進行中步驟帶帶有顯影光掃（只動畫 `transform`／`opacity`），頁角提供「暫停背景動態」按鈕（`aria-pressed`），`prefers-reduced-motion` 時全部靜止並隱藏按鈕。Client 與 Hub 共用 `web/shared/src/LoginBackdrop.tsx` 與 `LoginMotionToggle.tsx`，背景兩邊都 lazy 載入（讀取失敗時不畫背景，登入頁照常顯示）；視窗大小改變時依實際像素重畫（不拉伸文字與三角形）。
   - 桌面：時間帶在視窗中央，玻璃卡片壓在播放頭上；視窗寬 520px 以下：玻璃卡片的上緣在 34% 高度（`.login` 的 `padding-top: 34dvh`），時間帶的中線對齊卡片上緣（讀 `.login` 實際算出的 `padding-top`），卡片壓住時間帶的下半段。手機與否以視窗寬度判斷（`matchMedia`，與 CSS 的 `@media` 相同），不看容器寬度。
   - 卡片是一塊玻璃：半透明的 Sheet／Panel 加上背景模糊（`backdrop-filter: blur(9px) saturate(1.6)`）、由上往下變淡的 1px 光邊、跟著滑鼠的柔光（觸控與 `prefers-reduced-motion` 時不畫）。圓角 36px，支援 `corner-shape: squircle` 時 56px；欄位與按鈕是膠囊形（999px）。`prefers-reduced-transparency` 或不支援 `backdrop-filter` 時改回不透明的 Sheet／Panel；強制色彩模式拿掉背景與光影。
   - 卡片內容：notesteme 字標、密碼欄位（右側有「顯示密碼」切換鈕，`aria-pressed`）、欄位下方的訊息列、「登入」按鈕；OIDC 啟用時多一條「或」分隔線與外框膠囊按鈕（窄螢幕上折行，主機名稱完整顯示、不用省略號截斷，使用者要看得到自己要登入哪裡）。卡片寬 `min(392px, 100%)`：`.login` 的欄寬不取內容的 min-content，320px 的視窗上卡片也在視窗內、左右留白相同。表單有一個隱藏的帳號欄（`autocomplete="username"`，固定值），讓密碼管理器能存下並自動填入。
@@ -510,6 +510,6 @@ Hub 是 `notesteme-hub` 提供的獨立網站（`web/hub`），頂端列有站�
 | 使用者 | `/admin/users` | `admin` | 帳號、登入方式、群組（指派、移除手動的成員資格）、停用（附原因）與恢復 | HACC-R12、R17 |
 | 稽核紀錄 | `/admin/audit` | `admin` | 時間、執行者、動作、對象 | HACC-R17 |
 
-- 登入頁（2026-12-01，owner 決定）：讀取中、讀取失敗、沒有任何登入方式、「你已經以 … 登入」、不依 email 合併的說明、下架申請的連結都不變，只是放進玻璃卡片；背景與玻璃的規則同第 13 節（`web/shared` 的 `LoginBackdrop` 與 `login-glass.css`），玻璃 token 依 Hub 的配色另外驗證對比（`web/hub/src/styles/contrast.test.ts`）。時間帶畫在頂端列與頁尾之間的內容區，不延伸到頂端列後方。Hub 的 `.login` 只是內容區裡的一塊，所以不裁切（`overflow: visible`），卡片的落影不會在盒子底緣被切掉；桌面上下各留 72px（手機只有下方，上方沿用 `34dvh`），播放頭在卡片上下各露出一段後停在 `.login` 的邊緣。
+- 登入頁（2026-12-01，owner 決定；後續擴展為滿版動態背景）：讀取中、讀取失敗、沒有任何登入方式、「你已經以 … 登入」、不依 email 合併的說明、下架申請的連結都不變，只是放進玻璃卡片；背景與玻璃的規則同第 13 節（`web/shared` 的 `LoginBackdrop`、`LoginMotionToggle` 與 `login-glass.css`），玻璃 token 依 Hub 的配色另外驗證對比（`web/hub/src/styles/contrast.test.ts`）。時間帶在頂端列與頁尾之間滿版展開（`.main:has(> .login)` 移除最大寬度與內距，不延伸到頂端列後方），桌面上下各留 72px（手機上方沿用 `34dvh`）讓卡片落影與背景暫停鈕完整落在滿版畫布裡。
 - 沒有的頁面（規格不在範圍內或沒有 API）：帳號的合併與刪除、取消隱藏、字幕全文搜尋、線上編輯與留言。
 - OAuth callback 的錯誤目前是 JSON（見 README 10.17 第 5 點，待 owner 決定）。

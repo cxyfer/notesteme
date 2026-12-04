@@ -9,7 +9,8 @@
 // 密碼欄只在有滑鼠或觸控板時自動聚焦：觸控裝置一進頁面就彈出螢幕鍵盤，會把卡片與背景推開。
 import { Eye } from "@phosphor-icons/react/dist/csr/Eye";
 import { EyeSlash } from "@phosphor-icons/react/dist/csr/EyeSlash";
-import { followGlassGlow } from "@shared/loginGlow";
+import { followGlassGlow, resetGlassGlow } from "@shared/loginGlow";
+import { LoginMotionToggle } from "@shared/LoginMotionToggle";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -17,6 +18,7 @@ import {
   Suspense,
   useEffect,
   useId,
+  useRef,
   useState,
   type ComponentType,
   type FormEvent,
@@ -55,8 +57,10 @@ export function LoginPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const id = useId();
+  const passwordRef = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [reveal, setReveal] = useState(false);
+  const [motionPaused, setMotionPaused] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   // 每次失敗加一：同樣的訊息再出現一次時重新掛載 role="alert"，螢幕閱讀器才會再讀一次
@@ -93,7 +97,11 @@ export function LoginPage() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (pending || remaining > 0 || password === "") return;
+    if (pending || remaining > 0) return;
+    if (password === "") {
+      passwordRef.current?.focus();
+      return;
+    }
     setPending(true);
     setError(undefined);
     try {
@@ -106,7 +114,9 @@ export function LoginPage() {
     } catch (err) {
       setError(err);
       setAttempt((a) => a + 1);
-      if (isApiError(err) && err.code === "login_locked") {
+      if (isApiError(err) && err.code === "invalid_password") {
+        passwordRef.current?.focus();
+      } else if (isApiError(err) && err.code === "login_locked") {
         const secs = err.body.retry_after_s ?? 60;
         const n = Date.now();
         setNow(n);
@@ -130,7 +140,7 @@ export function LoginPage() {
   const passwordId = `${id}-password`;
 
   return (
-    <main className="login" id="main">
+    <main className="login" id="main" data-motion={motionPaused ? "paused" : undefined}>
       <Suspense fallback={null}>
         <LoginBackdrop />
       </Suspense>
@@ -138,6 +148,7 @@ export function LoginPage() {
         className="login__card"
         aria-labelledby={`${id}-mark`}
         onPointerMove={followGlassGlow}
+        onPointerLeave={resetGlassGlow}
       >
         <h1 className="login__mark" id={`${id}-mark`} translate={NO_TRANSLATE}>
           {t("app.name")}
@@ -157,6 +168,7 @@ export function LoginPage() {
           </label>
           <div className="login__well" data-invalid={invalid ? "" : undefined}>
             <input
+              ref={passwordRef}
               id={passwordId}
               className="login__input"
               type={reveal ? "text" : "password"}
@@ -207,6 +219,11 @@ export function LoginPage() {
           </>
         )}
       </section>
+      <LoginMotionToggle
+        paused={motionPaused}
+        label={t("login.pauseBackdrop")}
+        onToggle={() => setMotionPaused((p) => !p)}
+      />
     </main>
   );
 }

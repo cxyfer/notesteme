@@ -1,5 +1,6 @@
 // Hub 登入頁的玻璃外觀（pages.md §14）：內容與行為不變，放在共用背景時間帶上的玻璃卡片裡。
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { expectNoA11yViolations } from "../test/axe";
@@ -73,6 +74,23 @@ describe("登入頁：玻璃卡片與背景時間帶", () => {
     });
     renderRoute("/login");
     await waitFor(() => expect(within(card()).getByRole("alert")).toBeTruthy(), { timeout: 5000 });
+    await expectNoA11yViolations();
+  });
+
+  it("滿版背景動態可以暫停與恢復（aria-pressed 與 data-motion 同步）", async () => {
+    mockApi({
+      "GET /api/v1/me": f.meHandler(null),
+      "GET /api/v1/auth/providers": () => f.providers,
+    });
+    renderRoute("/login");
+    await screen.findAllByRole("link", { name: /^用 .+ 登入$/ });
+    const toggle = screen.getByRole("button", { name: "暫停背景動態" });
+    const root = document.querySelector<HTMLElement>(".login")!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(root.getAttribute("data-motion")).toBeNull();
+    await userEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(root.getAttribute("data-motion")).toBe("paused");
     await expectNoA11yViolations();
   });
 });

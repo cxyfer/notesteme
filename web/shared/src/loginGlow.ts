@@ -8,4 +8,10 @@ export function followGlassGlow(e: PointerEvent<HTMLElement>) {
   const r = el.getBoundingClientRect();
   el.style.setProperty("--glow-x", `${Math.round(e.clientX - r.left)}px`);
   el.style.setProperty("--glow-y", `${Math.round(e.clientY - r.top)}px`);
+  el.style.setProperty("--glow-opacity", "1");
+}
+
+export function resetGlassGlow(e: PointerEvent<HTMLElement>) {
+  if (e.pointerType === "touch") return;
+  e.currentTarget.style.setProperty("--glow-opacity", "0.45");
 }
