@@ -393,8 +393,11 @@ func TestConfigureSourcesOpenAICompatAndCommandAndServicesAllowlist(t *testing.T
 	}
 	speaches := deps.OpenAICompat["speaches"].(*groq.Client)
 	base, model := speaches.Endpoint()
-	if base != groq.OpenAIDefaultBaseURL || model != groq.OpenAIDefaultModel {
-		t.Errorf("speaches 預設值 = %q, %q", base, model)
+	if base != groq.OpenAIDefaultBaseURL || model != groq.OpenAIDefaultModel || speaches.MaxFileBytes() != groq.OpenAIMaxFileBytes {
+		t.Errorf("speaches 預設值 = %q, %q, maxBytes=%d", base, model, speaches.MaxFileBytes())
+	}
+	if gotMax := deps.OpenAICompat["groq"].MaxFileBytes(); gotMax != groq.MaxFileBytes {
+		t.Errorf("groq 自訂端點 MaxFileBytes = %d, want %d", gotMax, groq.MaxFileBytes)
 	}
 	if mustConfigured(t, speaches) {
 		t.Fatal("未設定 key 時 speaches 應為未設定")

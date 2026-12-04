@@ -114,8 +114,13 @@ func (s *Server) configureSources(_ context.Context, deps *pipeline.Deps, env En
 					}
 					keyFunc = providerKeyWithFallbackFunc(s.services, id, fallbackID)
 				}
+				baseURL := strings.TrimSpace(p.BaseURL)
+				effectiveBase := baseURL
+				if effectiveBase == "" {
+					effectiveBase = groq.OpenAIDefaultBaseURL
+				}
 				var maxBytes int64
-				if id == groq.OpenAIWhisperID {
+				if strings.TrimRight(effectiveBase, "/") == strings.TrimRight(groq.OpenAIDefaultBaseURL, "/") || id == groq.OpenAIWhisperID {
 					maxBytes = groq.OpenAIMaxFileBytes
 				}
 				deps.OpenAICompat[id] = &groq.Client{
@@ -125,7 +130,7 @@ func (s *Server) configureSources(_ context.Context, deps *pipeline.Deps, env En
 					DefaultBaseURL: groq.OpenAIDefaultBaseURL,
 					DefaultModel:   groq.OpenAIDefaultModel,
 					MaxBytes:       maxBytes,
-					BaseURL:        strings.TrimSpace(p.BaseURL),
+					BaseURL:        baseURL,
 					Model:          strings.TrimSpace(p.Model),
 					APIKey:         key,
 					KeyFunc:        keyFunc,

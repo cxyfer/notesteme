@@ -473,3 +473,43 @@ func TestCommandFailuresAndNoResult(t *testing.T) {
 		t.Errorf("all filtered = %v, want ErrNoResult", err)
 	}
 }
+
+func TestCacheIdentityTracksEnvAndExecutableWithoutLeakingSecrets(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	binA := filepath.Join(dirA, "whisperx")
+	binB := filepath.Join(dirB, "whisperx")
+	_ = os.WriteFile(binA, []byte("#!/bin/sh\n"), 0o755)
+	_ = os.WriteFile(binB, []byte("#!/bin/sh\necho v2\n"), 0o755)
+
+	makeClient := func(modelVal, binPath string) *Client {
+		return &Client{
+			Provider: config.ASRProvider{
+				ID:           "wx",
+				Type:         config.ASRTypeCommand,
+				Command:      []string{"whisperx", "{audio}"},
+				Output:       config.ASROutput{Format: "srt", Path: "{out}/a.srt"},
+				EnvAllowlist: []string{"WX_MODEL", "WX_SECRET"},
+			},
+			Env: map[string]string{
+				"WX_MODEL":  modelVal,
+				"WX_SECRET": "super-secret-token-value",
+				"IGNORED":   "ignored-value",
+			},
+			LookPath: func(string) (string, error) { return binPath, nil },
+		}
+	}
+
+	id1 := makeClient("small", binA).CacheIdentity()
+	id2 := makeClient("large", binA).CacheIdentity()
+	id3 := makeClient("small", binB).CacheIdentity()
+	if id1 == id2 {
+		t.Error("改變 allowlist 環境變數值後 CacheIdentity 應改變")
+	}
+	if id1 == id3 {
+		t.Error("改變解析後的執行檔後 CacheIdentity 應改變")
+	}
+	if strings.Contains(id1, "super-secret-token-value") || strings.Contains(id1, binA) {
+		t.Errorf("CacheIdentity 不得包含環境變數明文或路徑：%q", id1)
+	}
+}

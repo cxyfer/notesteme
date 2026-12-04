@@ -6,6 +6,8 @@ package cmdasr
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -57,6 +59,28 @@ func (c *Client) SourceID() string { return c.Provider.ID }
 
 // Spec 回傳這個 client 對應的設定檔規格（供計算快取鍵與參數雜湊使用）。
 func (c *Client) Spec() config.ASRProvider { return c.Provider }
+
+// CacheIdentity 回傳會影響轉錄結果的執行環境與執行檔指紋（僅回傳 SHA-256 雜湊，不洩漏環境變數值或本機路徑）。
+func (c *Client) CacheIdentity() string {
+	h := sha256.New()
+	for _, kv := range buildEnv(c.Provider.EnvAllowlist, c.Env) {
+		h.Write([]byte(kv))
+		h.Write([]byte{0})
+	}
+	if len(c.Provider.Command) > 0 {
+		if bin, err := c.resolveBinary(c.Provider.Command[0]); err == nil {
+			h.Write([]byte("bin:"))
+			h.Write([]byte(bin))
+			if st, serr := os.Stat(bin); serr == nil {
+				fmt.Fprintf(h, "|%d|%d", st.Size(), st.ModTime().UnixNano())
+			}
+		} else {
+			h.Write([]byte("unresolved:"))
+			h.Write([]byte(c.Provider.Command[0]))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 // TimingGranularity 回傳這個來源宣告的預設時間粒度。
 func (c *Client) TimingGranularity() string {

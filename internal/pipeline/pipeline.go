@@ -85,6 +85,7 @@ type CommandASR interface {
 	Transcribe(ctx context.Context, audioPath, dir, langHint string) (*cmdasr.Result, error)
 	TimingGranularity() string
 	Spec() config.ASRProvider
+	CacheIdentity() string
 }
 
 // Deps 是 Pipeline 的依賴。

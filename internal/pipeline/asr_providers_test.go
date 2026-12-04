@@ -264,4 +264,39 @@ func TestCommandASRWiringEstimateZeroCostAndShadowing(t *testing.T) {
 	if stMissing.Status != store.StatusBlocked || stMissing.BlockReason != "needs_action" || !slices.Equal(stMissing.Actions, []string{cmdasr.ActionEditConfig}) {
 		t.Errorf("missing command binary = %+v", stMissing)
 	}
+
+	// 5. command ASR 的環境變數（allowlist）或執行檔改變時，快取鍵必須改變，不得沿用舊結果。
+	itCache := r.ingest("https://www.youtube.com/watch?v=cmdcache001", fallbackOverride("whisperx"), StageTranscript)
+	r.run()
+	runsCache1, err := r.st.Read().StageRunsByItem(ctx, itCache.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache1 := latestRuns(runsCache1)[StageTranscript]
+
+	// 更新 env_allowlist 中的模型變數並重跑：應重算快取鍵並重新執行。
+	r.p.commandASR["whisperx"] = &cmdasr.Client{
+		Provider: config.ASRProvider{
+			ID:           "whisperx",
+			Type:         config.ASRTypeCommand,
+			Command:      []string{bin, "{audio}", "--stem", "{stem}", "--output_dir", "{out}"},
+			Output:       config.ASROutput{Format: "whisperx-json", Path: "{out}/{stem}.json"},
+			EnvAllowlist: []string{"WHISPER_MODEL"},
+		},
+		Env:    map[string]string{"WHISPER_MODEL": "large-v3"},
+		Runner: cmdRunner,
+	}
+	r.p.fetchers = newFetchers(Deps{CommandASR: r.p.commandASR})
+	if err := r.rerunTranscript(itCache, fallbackOverride("whisperx")); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	runsCache2, err := r.st.Read().StageRunsByItem(ctx, itCache.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache2 := latestRuns(runsCache2)[StageTranscript]
+	if cache1.CacheKey == cache2.CacheKey {
+		t.Errorf("改變 command 環境後快取鍵應不同：%s", cache1.CacheKey)
+	}
 }

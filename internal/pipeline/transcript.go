@@ -885,11 +885,12 @@ func cmdFetcher(d Deps, id string, cc CommandASR) fallbackFetcher {
 		supportsGlossary: false,
 		params: func(it store.Item, _ Language) any {
 			return map[string]any{
-				"type":      config.ASRTypeCommand,
-				"command":   spec.Command,
-				"output":    spec.Output,
-				"timing":    spec.Timing,
-				"lang_hint": groq.LangHint(it.OriginalLang),
+				"type":           config.ASRTypeCommand,
+				"command":        spec.Command,
+				"output":         spec.Output,
+				"timing":         spec.Timing,
+				"lang_hint":      groq.LangHint(it.OriginalLang),
+				"cache_identity": cc.CacheIdentity(),
 			}
 		},
 		fetch: func(ctx context.Context, it store.Item, _ Language) (*fetchResult, error) {
