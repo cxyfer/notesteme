@@ -40,6 +40,9 @@ type previewCache struct {
 	maxEntries    int
 	maxBytes      int
 	maxEntryBytes int
+
+	// onWaiterCanceled 僅供單元測試同步阻塞於 ctx.Done() 進鎖之前，驗證舊等待者絕不誤刪新 flight。
+	onWaiterCanceled func()
 }
 
 func newPreviewCache() *previewCache {
@@ -124,6 +127,9 @@ func (c *previewCache) getOrRender(
 	case <-flight.done:
 		return flight.res, flight.err
 	case <-ctx.Done():
+		if c.onWaiterCanceled != nil {
+			c.onWaiterCanceled()
+		}
 		c.mu.Lock()
 		flight.waiters--
 		if flight.waiters == 0 && !flight.cancelled {

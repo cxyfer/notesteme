@@ -363,24 +363,8 @@ func (p *pngRunner) Run(_ context.Context, c toolexec.Cmd) (toolexec.Result, err
 	return toolexec.Result{}, os.WriteFile(filepath.Join(c.Dir, "out.png"), apiPNG, 0o600)
 }
 
-func newPreviewAPIRig(t *testing.T, pr *pngRunner) *itemsRig {
-	t.Helper()
-	dir := t.TempDir()
-	cfg := map[string]string{}
-	for _, name := range []string{"ffmpeg", "ffprobe"} {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		cfg[name] = p
-	}
-	tool := media.New(pr, toolexec.Resolver{Config: cfg, Vars: map[string]string{}})
-	return newItemsRig(t, func(d *pipeline.Deps) { d.Media = tool; d.Files = pathguard.Unrestricted() })
-}
-
 func TestAssStylePreview(t *testing.T) {
 	pr := &pngRunner{}
-	var authSvc *auth.Service
 	dir := t.TempDir()
 	cfg := map[string]string{}
 	for _, name := range []string{"ffmpeg", "ffprobe"} {
@@ -466,11 +450,6 @@ func TestAssStylePreview(t *testing.T) {
 	}
 
 	// 5) 完整 scope 矩陣（含暖快取狀態下仍強制檢查 read scope）。
-	rAuth := newItemsRigAPI(t, func(d *Deps) {
-		authSvc = d.Auth
-	})
-	_ = rAuth
-	// 用帶 Media 的 rig 測完整 scope 矩陣
 	var svc *auth.Service
 	rScope := newItemsRigAPI(t, func(d *Deps) {
 		svc = d.Auth
@@ -516,7 +495,6 @@ func TestAssStylePreview(t *testing.T) {
 	if e := decodeError(t, rec.Body.Bytes()); rec.Code != http.StatusBadGateway || e.Code != CodeUpstream || strings.Contains(rec.Body.String(), "No such filter") {
 		t.Errorf("ffmpeg 失敗 = %d %s", rec.Code, rec.Body)
 	}
-	_ = authSvc
 }
 
 // OUT-R11：GET /api/items/:id/outputs 列出寫出的檔案；沒有時是空陣列（不是 null），垃圾桶中的影音回 404。

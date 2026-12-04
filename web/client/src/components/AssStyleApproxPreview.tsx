@@ -4,7 +4,7 @@
 import type { CSSProperties, ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { PreviewBackground, PreviewSampleMode } from "../api/assPreview";
+import { cleanSampleText, type PreviewBackground, type PreviewSampleMode } from "../api/assPreview";
 import {
   isColor,
   type Layout,
@@ -240,14 +240,22 @@ export function AssStyleApproxPreview({
   const translationFont = resolveLineFont("translation", styleData, patch, mainLang);
   const primaryFont = resolveLineFont("primary", styleData, patch, origLang);
 
-  const mainText = sampleTranslation?.trim() || APPROX_SAMPLES[sampleLangKey(mainLang)].main;
+  const mainText =
+    cleanSampleText(sampleTranslation) || APPROX_SAMPLES[sampleLangKey(mainLang)].main;
   const origText = isSingle
     ? ""
-    : samplePrimary?.trim() || APPROX_SAMPLES[sampleLangKey(origLang)].orig;
+    : cleanSampleText(samplePrimary) || APPROX_SAMPLES[sampleLangKey(origLang)].orig;
 
   const marginV = Math.min(Math.max(layout.margin_v ?? 48, 0), 1080);
   const marginExpr = `calc(${marginV} * 100cqh / 1080)`;
-  const align = alignmentStyles(layout.alignment);
+
+  // 對齊 internal/subtitle/ass.go NewASSWriter 與 ASSWriter.Write 的定位規則：
+  // topAlign = 7 + (alignment - 1) % 3；translation_at === "top" 時 Translation 層獨立定位於 topAlign，
+  // Primary 層維持原本的 alignment（包含 alignment=5 置中、單語與僅譯文皆遵守同一規則）。
+  const baseAlign = layout.alignment >= 1 && layout.alignment <= 9 ? layout.alignment : 2;
+  const topAlign = 7 + ((baseAlign - 1) % 3);
+  const transAlign = layout.translation_at === "top" ? topAlign : baseAlign;
+  const primAlign = baseAlign;
 
   const translationEl = (
     <span
@@ -272,18 +280,51 @@ export function AssStyleApproxPreview({
     </span>
   );
 
-  const splitTop = !isSingle && layout.show === "both" && layout.translation_at === "top";
-  let lines: ReactElement[];
+  const renderLayer = (
+    layerKey: "translation" | "primary" | "stacked",
+    alignNum: number,
+    children: ReactElement[],
+  ) => {
+    const pos = alignmentStyles(alignNum);
+    return (
+      <div
+        key={layerKey}
+        className="style-preview__approx-stage"
+        aria-hidden="true"
+        data-approx-layer={layerKey}
+        data-approx-align={String(alignNum)}
+        style={{
+          paddingBlock: marginExpr,
+          paddingInline: "5%",
+          justifyContent: pos.justifyContent,
+          alignItems: pos.alignItems,
+          textAlign: pos.textAlign,
+        }}
+      >
+        <div className="style-preview__approx-group">{children}</div>
+      </div>
+    );
+  };
+
+  let layers: ReactElement[];
   if (isSingle) {
-    lines = layout.show === "primary" ? [primaryEl] : [translationEl];
+    layers =
+      layout.show === "primary"
+        ? [renderLayer("primary", primAlign, [primaryEl])]
+        : [renderLayer("translation", transAlign, [translationEl])];
   } else if (layout.show === "translation") {
-    lines = [translationEl];
+    layers = [renderLayer("translation", transAlign, [translationEl])];
   } else if (layout.show === "primary") {
-    lines = [primaryEl];
-  } else if (layout.order === "primary-first") {
-    lines = [primaryEl, translationEl];
+    layers = [renderLayer("primary", primAlign, [primaryEl])];
+  } else if (layout.translation_at === "top") {
+    layers = [
+      renderLayer("translation", transAlign, [translationEl]),
+      renderLayer("primary", primAlign, [primaryEl]),
+    ];
   } else {
-    lines = [translationEl, primaryEl];
+    const stackedLines =
+      layout.order === "primary-first" ? [primaryEl, translationEl] : [translationEl, primaryEl];
+    layers = [renderLayer("stacked", baseAlign, stackedLines)];
   }
 
   return (
@@ -293,26 +334,7 @@ export function AssStyleApproxPreview({
       aria-label={t("styles.previewApproxLabel", { name: styleName })}
       data-approx-preview="true"
     >
-      <div
-        className="style-preview__approx-stage"
-        aria-hidden="true"
-        style={{
-          paddingBlock: marginExpr,
-          paddingInline: "5%",
-          justifyContent: splitTop ? "space-between" : align.justifyContent,
-          alignItems: align.alignItems,
-          textAlign: align.textAlign,
-        }}
-      >
-        {splitTop ? (
-          <>
-            <div className="style-preview__approx-group">{translationEl}</div>
-            <div className="style-preview__approx-group">{primaryEl}</div>
-          </>
-        ) : (
-          <div className="style-preview__approx-group">{lines}</div>
-        )}
-      </div>
+      {layers}
     </div>
   );
 }

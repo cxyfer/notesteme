@@ -874,13 +874,12 @@ func (p *Pipeline) previewVideo(ctx context.Context, it store.Item) string {
 
 func pngBytesPerPixel(cm color.Model) int64 {
 	switch cm {
-	case color.GrayModel:
-		return 1
-	case color.Gray16Model:
-		return 2
-	case color.RGBAModel, color.NRGBAModel:
+	case color.GrayModel, color.RGBAModel, color.NRGBAModel:
+		// 灰階 PNG 若含 tRNS chunk，png.Decode 會展開為 4 bytes/px（NRGBA），
+		// 因此一律以 4 bytes/px 保守估算（仍可完整容納 4K 8-bit 3840×2160 ≈ 31.6 MiB）。
 		return 4
-	case color.RGBA64Model, color.NRGBA64Model:
+	case color.Gray16Model, color.RGBA64Model, color.NRGBA64Model:
+		// 16-bit 灰階 PNG 若含 tRNS chunk，png.Decode 會展開為 8 bytes/px（NRGBA64）。
 		return 8
 	default:
 		if _, ok := cm.(color.Palette); ok {

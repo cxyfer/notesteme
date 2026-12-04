@@ -360,23 +360,29 @@ func makeValidPNG(w, h int) []byte {
 	return buf.Bytes()
 }
 
-// makePNGHeaderOnly 製作帶有指定寬高與 bitDepth/colorType 的 IHDR（用於 PNG bomb 與截斷測試）。
-func makePNGHeaderOnly(w, h uint32, bitDepth, colorType byte) []byte {
+// makePNGHeaderOnly 製作帶有指定寬高與 bitDepth/colorType 的 IHDR（選填附加 tRNS，用於 PNG bomb 與截斷測試）。
+func makePNGHeaderOnly(w, h uint32, bitDepth, colorType byte, trns []byte) []byte {
 	var buf bytes.Buffer
 	buf.Write(pngMagic)
+	writeChunk := func(typ string, data []byte) {
+		var lenBuf [4]byte
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(data)))
+		buf.Write(lenBuf[:])
+		buf.WriteString(typ)
+		buf.Write(data)
+		crc := crc32.ChecksumIEEE(append([]byte(typ), data...))
+		binary.BigEndian.PutUint32(lenBuf[:], crc)
+		buf.Write(lenBuf[:])
+	}
 	ihdr := make([]byte, 13)
 	binary.BigEndian.PutUint32(ihdr[0:4], w)
 	binary.BigEndian.PutUint32(ihdr[4:8], h)
 	ihdr[8] = bitDepth
 	ihdr[9] = colorType
-	var lenBuf [4]byte
-	binary.BigEndian.PutUint32(lenBuf[:], 13)
-	buf.Write(lenBuf[:])
-	buf.WriteString("IHDR")
-	buf.Write(ihdr)
-	crc := crc32.ChecksumIEEE(append([]byte("IHDR"), ihdr...))
-	binary.BigEndian.PutUint32(lenBuf[:], crc)
-	buf.Write(lenBuf[:])
+	writeChunk("IHDR", ihdr)
+	if len(trns) > 0 {
+		writeChunk("tRNS", trns)
+	}
 	return buf.Bytes()
 }
 
@@ -608,24 +614,32 @@ func TestPreviewReadPNGBoundsAndErrorCategories(t *testing.T) {
 		t.Fatalf("合法 PNG 應通過：%v", err)
 	}
 	// 帶正確 PNG magic 與 IHDR 但沒有 IDAT/IEND 的截斷圖
-	if _, err := readPNG(writeTmp("trunc.png", makePNGHeaderOnly(10, 10, 8, 6))); err == nil {
+	if _, err := readPNG(writeTmp("trunc.png", makePNGHeaderOnly(10, 10, 8, 6, nil))); err == nil {
 		t.Error("截斷 PNG 應被拒絕")
 	}
 	// 寬度超過 8192
-	if _, err := readPNG(writeTmp("wide.png", makePNGHeaderOnly(8193, 1, 8, 6))); err == nil {
+	if _, err := readPNG(writeTmp("wide.png", makePNGHeaderOnly(8193, 1, 8, 6, nil))); err == nil {
 		t.Error("寬度 > 8192 應被拒絕")
 	}
 	// 16-bit RGBA (colorType=6, bitDepth=16): 4096x2048 = 8,388,608 px <= 32M px，但 8 bytes/px = 64 MiB > 32 MiB
-	if _, err := readPNG(writeTmp("bomb16.png", makePNGHeaderOnly(4096, 2048, 16, 6))); err == nil {
+	if _, err := readPNG(writeTmp("bomb16.png", makePNGHeaderOnly(4096, 2048, 16, 6, nil))); err == nil {
 		t.Error("16-bit RGBA PNG bomb（64 MiB 解碼緩衝）應被拒絕")
 	}
 	// 8-bit RGBA 8192x2048 = 16,777,216 px × 4 = 64 MiB > 32 MiB 亦拒絕
-	if _, err := readPNG(writeTmp("bomb8.png", makePNGHeaderOnly(8192, 2048, 8, 6))); err == nil {
+	if _, err := readPNG(writeTmp("bomb8.png", makePNGHeaderOnly(8192, 2048, 8, 6, nil))); err == nil {
 		t.Error("8-bit RGBA 64 MiB 解碼緩衝應被拒絕")
+	}
+	// 16-bit 灰階 + tRNS（colorType=0, bitDepth=16）：3840x2160 解碼會展開成 NRGBA64（~63.3 MiB > 32 MiB）必須拒收
+	if _, err := readPNG(writeTmp("gray16-trns.png", makePNGHeaderOnly(3840, 2160, 16, 0, []byte{0, 0}))); err == nil || !strings.Contains(err.Error(), "解碼緩衝") {
+		t.Errorf("16-bit 灰階 + tRNS 應因解碼緩衝超限被拒絕，實際：%v", err)
+	}
+	// 8-bit 灰階 + tRNS（colorType=0, bitDepth=8）：4096x2049 解碼會展開成 NRGBA（> 32 MiB）必須拒收
+	if _, err := readPNG(writeTmp("gray8-trns.png", makePNGHeaderOnly(4096, 2049, 8, 0, []byte{0, 0}))); err == nil || !strings.Contains(err.Error(), "解碼緩衝") {
+		t.Errorf("8-bit 灰階 + tRNS 應因解碼緩衝超限被拒絕，實際：%v", err)
 	}
 
 	// 2) 502 四類淨化訊息與失敗不入快取
-	pr := &previewRunner{png: makePNGHeaderOnly(10, 10, 8, 6)}
+	pr := &previewRunner{png: makePNGHeaderOnly(10, 10, 8, 6, nil)}
 	r := newPreviewRig(t, pr)
 	var up *UpstreamError
 	if _, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: style}); !errors.As(err, &up) || up.Msg != "ffmpeg 沒有產生可用的預覽圖。" {
@@ -794,27 +808,98 @@ func TestPreviewCacheLRUAndCoalescing(t *testing.T) {
 		t.Fatalf("舊 worker 退出後不應洩漏 slot：len=%d", len(slots))
 	}
 
-	// 4) 舊 worker 先完成刪鍵 → 新 flight2 插入 → 舊等待者執行取消清理時絕不誤刪 flight2
+	// 4) 經由正式 getOrRender 取消路徑驗證：舊 worker1 先完成刪鍵 → 新 flight2 插入 → 舊等待者執行取消清理時絕不誤刪 flight2
 	c3 := newPreviewCache()
 	key3 := [32]byte{10}
-	flight1 := &previewFlight{done: make(chan struct{}), waiters: 1, cancel: func() {}}
-	flight2 := &previewFlight{done: make(chan struct{}), waiters: 1, cancel: func() {}}
-	c3.mu.Lock()
-	c3.inflight[key3] = flight2
-	c3.mu.Unlock()
-	// 模擬舊 waiter 對已不在 map 中的 flight1 觸發 waiters-- 至 0
-	c3.mu.Lock()
-	flight1.waiters--
-	if flight1.waiters == 0 && !flight1.cancelled {
-		flight1.cancelled = true
-		if c3.inflight[key3] == flight1 {
-			delete(c3.inflight, key3)
-		}
-		flight1.cancel()
+	w1In := make(chan struct{})
+	w1Release := make(chan struct{})
+	waiterPaused := make(chan struct{})
+	waiterResume := make(chan struct{})
+	var hookOnce sync.Once
+	c3.onWaiterCanceled = func() {
+		hookOnce.Do(func() {
+			close(waiterPaused)
+			<-waiterResume
+		})
 	}
+	ctxOld, cancelOld := context.WithCancel(context.Background())
+	oldErrCh := make(chan error, 1)
+	go func() {
+		_, err := c3.getOrRender(ctxOld, key3, nil, func(context.Context) (PreviewResult, error) {
+			close(w1In)
+			<-w1Release
+			return PreviewResult{}, errors.New("transient failure")
+		})
+		oldErrCh <- err
+	}()
+	<-w1In
+	// 取消舊等待者並停在進鎖前，接著讓舊 worker1 失敗退出（刪除 key3 且不入快取）
+	cancelOld()
+	<-waiterPaused
+	close(w1Release)
+	deadline3 := time.Now().Add(time.Second)
+	for time.Now().Before(deadline3) {
+		c3.mu.Lock()
+		_, exists := c3.inflight[key3]
+		c3.mu.Unlock()
+		if !exists {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	// 插入新 flight2 並停在執行中
+	w2In := make(chan struct{})
+	w2Release := make(chan struct{})
+	var flight2Runs atomic.Int32
+	f2Done := make(chan error, 1)
+	go func() {
+		_, err := c3.getOrRender(context.Background(), key3, nil, func(context.Context) (PreviewResult, error) {
+			flight2Runs.Add(1)
+			close(w2In)
+			<-w2Release
+			return PreviewResult{PNG: testPNG, FrameSource: "canvas", CaptionSource: "sample"}, nil
+		})
+		f2Done <- err
+	}()
+	<-w2In
+	// 放行舊等待者的正式取消清理路徑，完成後檢查 flight2 仍在且第 3 個同鍵請求能合併進 flight2
+	close(waiterResume)
+	if err := <-oldErrCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("舊等待者應回 Canceled：%v", err)
+	}
+	c3.mu.Lock()
 	still := c3.inflight[key3]
 	c3.mu.Unlock()
-	if still != flight2 {
-		t.Fatalf("舊 flight1 的取消清理誤刪了新 flight2")
+	if still == nil {
+		t.Fatalf("舊等待者的正式取消路徑誤刪了新 flight2")
+	}
+	f3Done := make(chan error, 1)
+	go func() {
+		_, err := c3.getOrRender(context.Background(), key3, nil, func(context.Context) (PreviewResult, error) {
+			flight2Runs.Add(1)
+			return PreviewResult{PNG: testPNG, FrameSource: "canvas", CaptionSource: "sample"}, nil
+		})
+		f3Done <- err
+	}()
+	// 等待 f3 掛上 flight2（waiters == 2）再釋放 flight2
+	deadline4 := time.Now().Add(time.Second)
+	for time.Now().Before(deadline4) {
+		c3.mu.Lock()
+		w := still.waiters
+		c3.mu.Unlock()
+		if w >= 2 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	close(w2Release)
+	if err := <-f2Done; err != nil {
+		t.Fatalf("flight2 應成功：%v", err)
+	}
+	if err := <-f3Done; err != nil {
+		t.Fatalf("f3 應合併進 flight2 並成功：%v", err)
+	}
+	if flight2Runs.Load() != 1 {
+		t.Fatalf("flight2 若未被誤刪，render 只應執行 1 次，實際 %d 次", flight2Runs.Load())
 	}
 }

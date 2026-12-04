@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import {
   isRendererUnavailableError,
+  isSampleTextInvalid,
   PREVIEW_ASPECTS,
   PREVIEW_BACKGROUNDS,
   PREVIEW_SAMPLE_MODES,
@@ -29,8 +30,6 @@ import { Spinner } from "./Spinner";
 import { TextField } from "./TextField";
 
 export const PREVIEW_DEBOUNCE_MS = 300;
-const MAX_SAMPLE_RUNES = 200;
-const MAX_SAMPLE_LINES = 3;
 
 export interface PreviewOptionsState {
   sourceMode: PreviewSourceMode;
@@ -79,29 +78,6 @@ interface DisplayState {
   frameSource: PreviewFrameSource;
   captionSource: PreviewCaptionSource;
   aspect: PreviewAspect;
-}
-
-/** 與後端 NormalizePreviewSampleText 對齊的規範化檢查（不含最終空行折疊，先檢查字元數與行數）。 */
-function normalizeSampleForCheck(raw: string): string {
-  const unified = raw.replace(/\r\n/g, "\n").replace(/[\r\u2028\u2029]/g, "\n");
-  // 移除除了 \n 以外的 ASCII 控制字元與 Unicode Cf 格式字元
-  return Array.from(unified)
-    .filter((ch) => {
-      if (ch === "\n") return true;
-      const cp = ch.codePointAt(0) ?? 0;
-      if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) return false;
-      if (/\p{Cf}/u.test(ch)) return false;
-      return true;
-    })
-    .join("");
-}
-
-function isSampleTextInvalid(raw: string): boolean {
-  if (!raw) return false;
-  const norm = normalizeSampleForCheck(raw);
-  if (Array.from(norm).length > MAX_SAMPLE_RUNES) return true;
-  if (norm.split("\n").length > MAX_SAMPLE_LINES) return true;
-  return false;
 }
 
 export function AssStylePreview({
@@ -174,17 +150,22 @@ export function AssStylePreview({
 
   const sampleTransInvalid = isSampleTextInvalid(committedTranslation);
   const samplePrimInvalid = isSampleTextInvalid(committedPrimary);
-  const hasSampleError = sampleTransInvalid || samplePrimInvalid;
-
   const isMediaWithItem = sourceMode === "media" && item.trim() !== "";
+  // 僅針對目前模式實際生效且會送出的自訂範例文字欄位計入錯誤，避免隱藏欄位阻斷媒體影格或單語預覽。
+  const activeTransInvalid = !isMediaWithItem && sampleTransInvalid;
+  const activePrimInvalid = !isMediaWithItem && sampleMode === "bilingual" && samplePrimInvalid;
+  const hasSampleError = activeTransInvalid || activePrimInvalid;
+
   const renderedAspect: PreviewAspect = isMediaWithItem ? "16:9" : aspect;
 
   const requestBody = useMemo(() => {
+    const effectiveTranslation = !isMediaWithItem ? committedTranslation : "";
+    const effectivePrimary = !isMediaWithItem && sampleMode === "bilingual" ? committedPrimary : "";
     const sampleText =
-      !isMediaWithItem && (committedTranslation || committedPrimary)
+      effectiveTranslation || effectivePrimary
         ? {
-            ...(committedTranslation ? { translation: committedTranslation } : {}),
-            ...(committedPrimary ? { primary: committedPrimary } : {}),
+            ...(effectiveTranslation ? { translation: effectiveTranslation } : {}),
+            ...(effectivePrimary ? { primary: effectivePrimary } : {}),
           }
         : undefined;
     return {
@@ -384,17 +365,19 @@ export function AssStylePreview({
             sourceLang={effectiveSourceLang}
             sampleMode={sampleMode}
             sampleTranslation={committedTranslation}
-            samplePrimary={committedPrimary}
+            samplePrimary={sampleMode === "bilingual" ? committedPrimary : ""}
           />
         ) : display ? (
           <img className="style-preview__img" src={display.url} alt={display.alt} />
         ) : loading ? (
           <Spinner label={t("styles.previewLoading")} showLabel />
-        ) : (
+        ) : disabled || hasSampleError ? (
+          <p className="style-preview__empty secondary">{t("styles.previewFixFields")}</p>
+        ) : error != null ? (
           <p className="style-preview__empty secondary">
-            {disabled ? t("styles.previewFixFields") : t("styles.previewLoading")}
+            {t("styles.previewUnavailable", { reason: previewErrorReason(t, error) })}
           </p>
-        )}
+        ) : null}
       </div>
 
       {disabled && <p className="style-preview__note secondary">{t("styles.previewFixFields")}</p>}
@@ -404,7 +387,6 @@ export function AssStylePreview({
         <div className="style-preview__error">
           <ErrorCallout
             error={error}
-            live={false}
             message={t("styles.previewUnavailable", { reason: previewErrorReason(t, error) })}
           />
         </div>

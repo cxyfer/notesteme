@@ -354,6 +354,7 @@ label.check-row > input:is([type="checkbox"], [type="radio"]) {
   max-width: 40ch;
 }
 .style-preview__approx {
+  position: relative;
   width: 100%;
   height: 100%;
   container-type: size;
@@ -369,6 +370,8 @@ label.check-row > input:is([type="checkbox"], [type="radio"]) {
   background: linear-gradient(90deg, #1e2229 0 50%, #e2e6ec 50% 100%);
 }
 .style-preview__approx-stage {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   box-sizing: border-box;

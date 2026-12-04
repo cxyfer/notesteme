@@ -9,6 +9,7 @@ import { item } from "../test/fixtures";
 import { apiError, mockApi } from "../test/mockApi";
 import { renderRoute, signIn } from "../test/render";
 import { style } from "../test/tuneFixtures";
+import { AssStyleApproxPreview } from "./AssStyleApproxPreview";
 import { AssStylePreview } from "./AssStylePreview";
 import { AssStylePreviewModal } from "./AssStylePreviewModal";
 
@@ -111,7 +112,7 @@ describe("AssStylePreview 共用預覽元件", () => {
     expect(revokedList.filter((u) => u === url1)).toHaveLength(1);
   });
 
-  it("未 commit 被取代或卸載時仍能精準回收每一個 Object URL（零洩漏）", async () => {
+  it("未 commit 被新結果取代或卸載時皆精準回收每一個 Object URL（明確斷言計數 > 0）", async () => {
     const revoked: string[] = [];
     let counter = 0;
     URL.createObjectURL = vi.fn(() => `blob:uncommitted-${++counter}`);
@@ -119,6 +120,7 @@ describe("AssStylePreview 共用預覽元件", () => {
       revoked.push(u);
     });
 
+    // 情境 1：已呼叫 createObjectURL 並排程 setDisplay，但尚未 commit 即卸載元件
     let resolveReq: ((r: Response) => void) | undefined;
     mockApi({
       "POST /api/ass-styles/preview": () =>
@@ -129,15 +131,58 @@ describe("AssStylePreview 共用預覽元件", () => {
 
     const { unmount } = wrap(<AssStylePreview style="default" />);
     await waitFor(() => expect(resolveReq).toBeDefined());
-    // 模擬已 resolve 並建立 URL 後立刻卸載
-    await act(async () => {
-      resolveReq!(pngResponse());
-      await Promise.resolve();
-      unmount();
+    // 僅推進 microtask（尚未讓 act commit 到 DOM）確認已建立 1 個 URL 且尚未撤銷，接著卸載
+    resolveReq!(pngResponse());
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
+    expect(revoked).toEqual([]);
+    unmount();
+    expect(revoked).toEqual(["blob:uncommitted-1"]);
+
+    // 情境 2：元件保持掛載期間，URL 1 建立後立刻被新結果 URL 2 取代，以及隨後錯誤清圖，皆在掛載中即時恰好回收一次
+    revoked.length = 0;
+    counter = 0;
+    (URL.createObjectURL as ReturnType<typeof vi.fn>).mockClear();
+    let mode: "ok" | "err" = "ok";
+    const queue: Array<(r: Response) => void> = [];
+    mockApi({
+      "POST /api/ass-styles/preview": () =>
+        new Promise<Response>((resolve) => {
+          queue.push(resolve);
+        }),
     });
-    const createdCount = (URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls.length;
-    expect(revoked).toHaveLength(createdCount);
-    expect(new Set(revoked).size).toBe(createdCount);
+    const { unmount: unmount2 } = wrap(<AssStylePreview style="default" />);
+    await waitFor(() => expect(queue).toHaveLength(1));
+    await act(async () => {
+      queue.shift()!(pngResponse());
+    });
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("img").getAttribute("src")).toBe("blob:uncommitted-1");
+    expect(revoked).toEqual([]);
+
+    // 切換淺色產生 URL 2 -> URL 1 於 commit 後在元件仍掛載時立即回收
+    await userEvent.click(screen.getByRole("button", { name: "淺色" }));
+    await waitFor(() => expect(queue).toHaveLength(1));
+    await act(async () => {
+      queue.shift()!(pngResponse());
+    });
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("img").getAttribute("src")).toBe("blob:uncommitted-2");
+    expect(revoked).toEqual(["blob:uncommitted-1"]);
+
+    // 切換深色觸發 403 錯誤清圖 -> URL 2 於元件仍掛載時立即回收
+    mode = "err";
+    await userEvent.click(screen.getByRole("button", { name: "深色" }));
+    await waitFor(() => expect(queue).toHaveLength(1));
+    await act(async () => {
+      queue.shift()!(
+        mode === "err" ? apiError(403, "forbidden", "權限不足：需要 read scope。") : pngResponse(),
+      );
+    });
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(revoked).toEqual(["blob:uncommitted-1", "blob:uncommitted-2"]);
+    unmount2();
+    // 卸載時不會重複撤銷
+    expect(revoked).toEqual(["blob:uncommitted-1", "blob:uncommitted-2"]);
   });
 
   it("501/502 降級：ErrorCallout 在框外顯示後端訊息（無 yt-dlp），框內渲染近似預覽且精準區分自動 vs 明填字型", async () => {
@@ -184,7 +229,7 @@ describe("AssStylePreview 共用預覽元件", () => {
     expect(primEl.getAttribute("data-approx-font")).toBe("Noto Sans");
   });
 
-  it("403 權限不足時清除既有圖片、顯示後端訊息且不顯示近似預覽", async () => {
+  it("403 / 422 失敗態清除既有圖片、不再殘留「正在渲染預覽…」且透過 role=alert 即時宣告", async () => {
     let deny = false;
     mockApi({
       "POST /api/ass-styles/preview": () =>
@@ -200,9 +245,147 @@ describe("AssStylePreview 共用預覽元件", () => {
 
     deny = true;
     await userEvent.click(screen.getByRole("button", { name: "淺色" }));
-    expect(await screen.findByText(/需要 read scope/)).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/需要 read scope/);
     expect(screen.queryByRole("img")).toBeNull();
     expect(container.querySelector('[data-approx-preview="true"]')).toBeNull();
+    // 預覽框內絕不殘留「正在渲染預覽…」
+    expect(screen.queryByText("正在渲染預覽…")).toBeNull();
+  });
+
+  it("隱藏的自訂範例文字錯誤不阻斷單語或媒體影格預覽，切回時保留原草稿", async () => {
+    const api = mockApi({
+      "GET /api/items": () => ({ items: [item(1, { id: "item-1", title: "測試影片" })], total: 1 }),
+      "POST /api/ass-styles/preview": (req) => {
+        const b = req.body as { item?: string };
+        return pngResponse(b.item ? "frame" : "canvas", b.item ? "item" : "sample");
+      },
+    });
+    wrap(<AssStylePreview style="default" />);
+    await waitFor(() => expect(api.calls("POST", "/api/ass-styles/preview")).toHaveLength(1));
+
+    await userEvent.click(screen.getByText("自訂範例文字"));
+    const primBox = screen.getByLabelText("原文範例") as HTMLTextAreaElement;
+    // 在雙語原文範例輸入超限的 4 行文字
+    fireEvent.change(primBox, { target: { value: "a\nb\nc\nd" } });
+    expect(await screen.findByText("範例文字最多 200 個字元、3 行。")).toBeTruthy();
+
+    // 1) 切換至「單語範例」：原文欄已隱藏且不送 sample_text.primary，預覽請求必須正常送出
+    await userEvent.click(screen.getByRole("button", { name: "單語範例" }));
+    await waitFor(() => expect(api.calls("POST", "/api/ass-styles/preview")).toHaveLength(2));
+    const singleBody = JSON.parse(
+      String(api.calls("POST", "/api/ass-styles/preview")[1]!.init.body),
+    );
+    expect(singleBody).toEqual({ style: "default", sample_mode: "single" });
+    expect(singleBody.sample_text).toBeUndefined();
+
+    // 切回雙語範例：保留原先的 4 行草稿並重新顯示錯誤提示
+    await userEvent.click(screen.getByRole("button", { name: "雙語範例" }));
+    expect((screen.getByLabelText("原文範例") as HTMLTextAreaElement).value).toBe("a\nb\nc\nd");
+    expect(screen.getByText("範例文字最多 200 個字元、3 行。")).toBeTruthy();
+
+    // 2) 在譯文範例亦輸入超限文字後切至「媒體影格」並選取影音：不得阻斷媒體預覽請求
+    fireEvent.change(screen.getByLabelText("譯文範例"), { target: { value: "1\n2\n3\n4" } });
+    await userEvent.click(screen.getByRole("button", { name: "媒體影格" }));
+    await screen.findByRole("option", { name: "測試影片" });
+    await userEvent.selectOptions(screen.getByLabelText("影音"), "item-1");
+    await waitFor(() => expect(api.calls("POST", "/api/ass-styles/preview")).toHaveLength(3));
+    const mediaBody = JSON.parse(
+      String(api.calls("POST", "/api/ass-styles/preview")[2]!.init.body),
+    );
+    expect(mediaBody).toEqual({ style: "default", item: "item-1" });
+    expect(mediaBody.sample_text).toBeUndefined();
+  });
+
+  it("AssStyleApproxPreview 對齊 ASSWriter 置頂規則（alignment=5、僅譯文、單語）並清理控制字元", () => {
+    const topCenter = style("top-center", {
+      primary_font_auto: true,
+      translation_font_auto: true,
+      layout: {
+        show: "both",
+        order: "translation-first",
+        translation_at: "top",
+        alignment: 5,
+        margin_v: 48,
+        border_style: 1,
+      },
+    });
+
+    // 1) 雙語 + translation_at=top + alignment=5：譯文在頂部（align=8），原文保持置中（align=5，不推到底部）
+    const { container, rerender } = wrap(
+      <AssStyleApproxPreview
+        styleName="top-center"
+        styleData={topCenter}
+        background="dark"
+        sampleMode="bilingual"
+        sampleTranslation={"  譯文\u202e測試  "}
+        samplePrimary={"1\n2\n3\n4"}
+      />,
+    );
+    const transLayer = container.querySelector('[data-approx-layer="translation"]') as HTMLElement;
+    const primLayer = container.querySelector('[data-approx-layer="primary"]') as HTMLElement;
+    expect(transLayer.getAttribute("data-approx-align")).toBe("8");
+    expect(transLayer.style.justifyContent).toBe("flex-start");
+    expect(primLayer.getAttribute("data-approx-align")).toBe("5");
+    expect(primLayer.style.justifyContent).toBe("center");
+    // 控制字元 U+202E 已清除，超限 4 行原文回退預設範例
+    expect(transLayer.textContent).toBe("譯文測試");
+    expect(primLayer.textContent).toContain("Subtitle style preview");
+
+    // 2) 僅顯示譯文（show=translation）+ translation_at=top + alignment=5：譯文仍在頂部（align=8）
+    const transOnly = {
+      ...topCenter,
+      layout: { ...topCenter.layout, show: "translation" },
+    };
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <AssStyleApproxPreview
+          styleName="top-center"
+          styleData={transOnly}
+          background="dark"
+          sampleMode="bilingual"
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      container
+        .querySelector('[data-approx-layer="translation"]')
+        ?.getAttribute("data-approx-align"),
+    ).toBe("8");
+    expect(container.querySelector('[data-approx-layer="primary"]')).toBeNull();
+
+    // 3) 單語模式 + show=both + translation_at=top + alignment=5：單語走 Translation 樣式置頂（align=8）
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <AssStyleApproxPreview
+          styleName="top-center"
+          styleData={topCenter}
+          background="dark"
+          sampleMode="single"
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      container
+        .querySelector('[data-approx-layer="translation"]')
+        ?.getAttribute("data-approx-align"),
+    ).toBe("8");
+
+    // 4) 單語模式 + show=primary + translation_at=top + alignment=5：走 Primary 樣式維持置中（align=5）
+    const primOnly = { ...topCenter, layout: { ...topCenter.layout, show: "primary" } };
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <AssStyleApproxPreview
+          styleName="top-center"
+          styleData={primOnly}
+          background="dark"
+          sampleMode="single"
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      container.querySelector('[data-approx-layer="primary"]')?.getAttribute("data-approx-align"),
+    ).toBe("5");
   });
 
   it("media → sample → media 切換不將 sampleDefaultLang 污染進媒體請求", async () => {

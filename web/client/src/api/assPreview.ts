@@ -98,3 +98,45 @@ export function previewErrorReason(t: TFunction, err: unknown): string {
 export function isRendererUnavailableError(err: unknown): boolean {
   return isApiError(err) && (err.status === 501 || err.status === 502);
 }
+
+export const MAX_PREVIEW_SAMPLE_RUNES = 200;
+export const MAX_PREVIEW_SAMPLE_LINES = 3;
+
+/** 與後端 NormalizePreviewSampleText 對齊的規範化前處理：統一換行並移除控制字元（保留 \n）與 unicode.Cf。 */
+export function normalizeSampleForCheck(raw: string): string {
+  const unified = raw.replace(/\r\n/g, "\n").replace(/[\r\u2028\u2029]/g, "\n");
+  return Array.from(unified)
+    .filter((ch) => {
+      if (ch === "\n") return true;
+      const cp = ch.codePointAt(0) ?? 0;
+      if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) return false;
+      if (/\p{Cf}/u.test(ch)) return false;
+      return true;
+    })
+    .join("");
+}
+
+/** 檢查自訂範例文字是否超過 200 Unicode 碼點或 3 行上限。 */
+export function isSampleTextInvalid(raw: string): boolean {
+  if (!raw) return false;
+  const norm = normalizeSampleForCheck(raw);
+  if (Array.from(norm).length > MAX_PREVIEW_SAMPLE_RUNES) return true;
+  if (norm.split("\n").length > MAX_PREVIEW_SAMPLE_LINES) return true;
+  return false;
+}
+
+/**
+ * 清理自訂範例文字供近似預覽使用（與後端 NormalizePreviewSampleText 一致）：
+ * 超過長度／行數上限或清理後為空時回傳空字串（退回預設語言範例句）。
+ */
+export function cleanSampleText(raw: string | undefined): string {
+  if (!raw) return "";
+  const norm = normalizeSampleForCheck(raw);
+  if (Array.from(norm).length > MAX_PREVIEW_SAMPLE_RUNES) return "";
+  if (norm.split("\n").length > MAX_PREVIEW_SAMPLE_LINES) return "";
+  const kept = norm
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return kept.join("\n");
+}
