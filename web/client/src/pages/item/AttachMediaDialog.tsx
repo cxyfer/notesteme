@@ -53,6 +53,7 @@ export function AttachMediaDialog({
     void qc.invalidateQueries({ queryKey: queryKeys.items.details() });
     void qc.invalidateQueries({ queryKey: queryKeys.items.cuesOf(itemId) });
     void qc.invalidateQueries({ queryKey: queryKeys.items.artifacts(itemId) });
+    void qc.invalidateQueries({ queryKey: ["artifact-content"] });
     void qc.invalidateQueries({ queryKey: queryKeys.items.allNotes() });
     void qc.invalidateQueries({ queryKey: queryKeys.items.lists() });
   };
@@ -133,6 +134,7 @@ export function AttachMediaDialog({
       return;
     }
     if (!next) {
+      setFile(null);
       submit.reset();
     }
     onOpenChange(next);
@@ -179,6 +181,7 @@ export function AttachMediaDialog({
                 onClick={() => {
                   if (submit.isPending) return;
                   setMode(m.key);
+                  setFile(null);
                   submit.reset();
                 }}
               >

@@ -53,6 +53,10 @@ func (p *Pipeline) runMetadata(ctx context.Context, it store.Item, lang Language
 			info.DurationS = am.DurationS
 		}
 	}
+	sourceChanged := info.ComputedSHA256 != "" && it.ContentSHA256 != "" && info.ComputedSHA256 != it.ContentSHA256
+	if ops := readRetimeOps(it.Metadata); len(ops) > 0 && !sourceChanged {
+		fields[retimeOpsKey] = ops
+	}
 	extra, err := json.Marshal(fields)
 	if err != nil {
 		return result{}, err

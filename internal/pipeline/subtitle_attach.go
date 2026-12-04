@@ -26,6 +26,7 @@ import (
 
 const (
 	attachedMediaKey = "attached_media"
+	retimeOpsKey     = "retime_ops"
 
 	// AttachedKind* 是純字幕項目關聯的媒體來源種類（items.metadata_json.attached_media.kind）。
 	AttachedKindLocal    = "local"
@@ -88,6 +89,51 @@ func withAttachedMedia(metadata json.RawMessage, am AttachedMedia) (json.RawMess
 
 func attachedMediaEqual(a, b AttachedMedia) bool {
 	return reflect.DeepEqual(a, b)
+}
+
+// RetimeOp 記錄一次在純字幕項目上執行的時間軸調整，供備份還原重建 source 字幕時重播（OPS-R1）。
+type RetimeOp struct {
+	OffsetMS     int64 `json:"offset_ms,omitempty"`
+	AlignSilence bool  `json:"align_silence,omitempty"`
+}
+
+func readRetimeOps(metadata json.RawMessage) []RetimeOp {
+	if len(metadata) == 0 {
+		return nil
+	}
+	var wrap struct {
+		Ops []RetimeOp `json:"retime_ops"`
+	}
+	if err := json.Unmarshal(metadata, &wrap); err != nil || len(wrap.Ops) == 0 {
+		return nil
+	}
+	return wrap.Ops
+}
+
+func withRetimeOps(metadata json.RawMessage, ops []RetimeOp) (json.RawMessage, error) {
+	m := map[string]json.RawMessage{}
+	if len(metadata) > 0 && json.Unmarshal(metadata, &m) != nil || m == nil {
+		m = map[string]json.RawMessage{}
+	}
+	if len(ops) == 0 {
+		delete(m, retimeOpsKey)
+	} else {
+		b, err := json.Marshal(ops)
+		if err != nil {
+			return nil, err
+		}
+		m[retimeOpsKey] = b
+	}
+	return json.Marshal(m)
+}
+
+func attachedMediaCacheKey(metadata json.RawMessage) string {
+	am, ok := readAttachedMedia(metadata)
+	if !ok {
+		return ""
+	}
+	raw := fmt.Sprintf("attached:%s|%s|%s|%s|%d", am.Kind, am.SHA256, am.Platform, am.ExternalID, am.Part)
+	return sha256Hex([]byte(raw))
 }
 
 // CheckAttachMediaTarget 驗證目標項目存在、不在垃圾桶中，且為純字幕項目（PlatformSubtitle）。
@@ -219,7 +265,8 @@ func (p *Pipeline) AttachLocalMedia(ctx context.Context, req AttachLocalMediaReq
 		HasVideo:  info.Kind() == "video",
 		LocalStat: &st,
 	}
-	return p.commitAttachedAndMaybeRetime(ctx, req.ItemID, am, req.OffsetMS, req.AlignSilence)
+	d, _, err := p.commitAttachedAndMaybeRetime(ctx, req.ItemID, am, req.OffsetMS, req.AlignSilence)
+	return d, err
 }
 
 // AttachUploadMedia 驗證暫存上傳檔（ffprobe）並存至兩層路徑 <data>/uploads/<id>/<cleanName>（0600，供備份／還原），
@@ -270,11 +317,13 @@ func (p *Pipeline) AttachUploadMedia(ctx context.Context, req AttachUploadMediaR
 		DurationS: probeDurationPtr(info.DurationS),
 		HasVideo:  info.Kind() == "video",
 	}
-	d, err := p.commitAttachedAndMaybeRetime(ctx, it.ID, am, req.OffsetMS, req.AlignSilence)
+	d, txCommitted, err := p.commitAttachedAndMaybeRetime(ctx, it.ID, am, req.OffsetMS, req.AlignSilence)
+	if txCommitted {
+		committed = true
+	}
 	if err != nil {
 		return Detail{}, err
 	}
-	committed = true
 	return d, nil
 }
 
@@ -339,16 +388,17 @@ func (p *Pipeline) AttachURLMedia(ctx context.Context, req AttachURLMediaRequest
 	default:
 		return Detail{}, ErrUnrecognizedURL
 	}
-	return p.commitAttachedAndMaybeRetime(ctx, req.ItemID, am, req.OffsetMS, false)
+	d, _, err := p.commitAttachedAndMaybeRetime(ctx, req.ItemID, am, req.OffsetMS, false)
+	return d, err
 }
 
-func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID string, am AttachedMedia, offsetMS *int64, alignSilence bool) (Detail, error) {
+func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID string, am AttachedMedia, offsetMS *int64, alignSilence bool) (Detail, bool, error) {
 	needRetime := alignSilence || (offsetMS != nil && *offsetMS != 0)
 	var plan *retimePlan
 	if needRetime {
 		it, err := p.CheckAttachMediaTarget(ctx, itemID)
 		if err != nil {
-			return Detail{}, err
+			return Detail{}, false, err
 		}
 		var off int64
 		if offsetMS != nil {
@@ -356,7 +406,7 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 		}
 		plan, err = p.prepareRetime(ctx, it, off, alignSilence, &am)
 		if err != nil {
-			return Detail{}, err
+			return Detail{}, false, err
 		}
 		defer plan.cleanupOnAbort()
 	}
@@ -374,11 +424,17 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 			return invalidf("只有純字幕項目可以關聯媒體。")
 		}
 		origSourcePath = cur.SourcePath
-		if prev, ok := readAttachedMedia(cur.Metadata); ok && prev.Kind == AttachedKindUpload && prev.Path != "" && prev.Path != am.Path {
-			prevUploadPath = prev.Path
+		if prev, hasPrev := readAttachedMedia(cur.Metadata); hasPrev && !attachedMediaEqual(prev, am) {
+			// 更換關聯媒體時撤下舊媒體產生的現行 frames 產出，避免詳情頁或 reuse_candidates 沿用舊圖。
+			if err := r.WithdrawArtifacts(ctx, cur.ID, KindFrames, KindFrames, nil); err != nil {
+				return err
+			}
+			if prev.Kind == AttachedKindUpload && prev.Path != "" && prev.Path != am.Path {
+				prevUploadPath = prev.Path
+			}
 		}
 		if plan != nil {
-			if err := applyRetimeTx(ctx, r, cur.ID, plan); err != nil {
+			if err := applyRetimeTx(ctx, r, cur, plan, true); err != nil {
 				return err
 			}
 		}
@@ -386,21 +442,34 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 		if err != nil {
 			return err
 		}
+		durS := am.DurationS
+		if plan != nil {
+			ops := append(readRetimeOps(cur.Metadata), RetimeOp{OffsetMS: plan.offsetMS, AlignSilence: plan.alignSilence})
+			metaJSON, err = withRetimeOps(metaJSON, ops)
+			if err != nil {
+				return err
+			}
+			if durS == nil && plan.durS != nil {
+				durS = plan.durS
+			}
+		}
 		return r.UpdateItemMeta(ctx, cur.ID, store.ItemMeta{
-			DurationS: am.DurationS,
+			DurationS: durS,
 			Metadata:  metaJSON,
 		})
 	}); err != nil {
-		return Detail{}, err
+		return Detail{}, false, err
 	}
 
+	// 資料庫交易已提交：先執行舊檔清理並保證 AttachUploadMedia 認定檔案已入庫（即使後續 p.Item 失敗）。
 	if plan != nil {
 		plan.commitCleanup()
 	}
 	if prevUploadPath != "" && prevUploadPath != origSourcePath && p.dataDir != "" {
 		p.removeAttachedUpload(itemID, prevUploadPath)
 	}
-	return p.Item(ctx, itemID)
+	d, err := p.Item(ctx, itemID)
+	return d, true, err
 }
 
 func (p *Pipeline) removeAttachedUpload(itemID, relPath string) {
@@ -466,7 +535,7 @@ func (p *Pipeline) RetimeSubtitles(ctx context.Context, req RetimeRequest) (Reti
 				return &TaskStateError{Code: CodeRetimeConflict, Msg: "關聯媒體在時間軸對齊期間已被更新，請重試。"}
 			}
 		}
-		return applyRetimeTx(ctx, r, curItem.ID, plan)
+		return applyRetimeTx(ctx, r, curItem, plan, false)
 	}); err != nil {
 		return RetimeResult{}, err
 	}
@@ -501,9 +570,22 @@ type preparedRetimeArt struct {
 	timings []string
 }
 
+type preparedChaptersArt struct {
+	art     store.Artifact
+	oldPath string
+	newRel  string
+	newPath string
+	newSHA  string
+	newSize int64
+}
+
 type retimePlan struct {
 	artDir        string
+	offsetMS      int64
+	alignSilence  bool
+	durS          *int
 	prep          []preparedRetimeArt
+	chap          *preparedChaptersArt
 	wantSHAs      map[string]string
 	checkAttached bool
 	wantAM        AttachedMedia
@@ -519,6 +601,9 @@ func (pl *retimePlan) cleanupOnAbort() {
 			_ = os.Remove(pr.newPath)
 		}
 	}
+	if pl.chap != nil && pl.chap.newPath != "" {
+		_ = os.Remove(pl.chap.newPath)
+	}
 }
 
 func (pl *retimePlan) commitCleanup() {
@@ -532,6 +617,94 @@ func (pl *retimePlan) commitCleanup() {
 			_ = os.Remove(pr.oldPath)
 		}
 	}
+	if pl.chap != nil && pl.chap.oldPath != "" && pl.chap.oldPath != pl.chap.newPath {
+		_ = os.Remove(pl.chap.oldPath)
+	}
+}
+
+func detectAttachedSilences(ctx context.Context, files *pathguard.Guard, mediaTool *media.Tool, dataDir string, itemDurS *int, am AttachedMedia, maxEndMS int64) ([]media.Silence, error) {
+	if (am.Kind != AttachedKindLocal && am.Kind != AttachedKindUpload) || am.Path == "" {
+		return nil, invalidf("靜音對齊需要已關聯的本機或上傳影音檔。")
+	}
+	if files == nil {
+		return nil, localError(msgLocalNoFiles, nil)
+	}
+	if mediaTool == nil {
+		return nil, &UpstreamError{Msg: "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。", Err: errNoMedia}
+	}
+	mediaPath := am.Path
+	if !filepath.IsAbs(mediaPath) {
+		mediaPath = filepath.Join(dataDir, filepath.FromSlash(mediaPath))
+	}
+	f, _, err := files.Open(mediaPath)
+	if err != nil {
+		switch {
+		case errors.Is(err, pathguard.ErrOutsideRoots):
+			return nil, err
+		case errors.Is(err, os.ErrNotExist), errors.Is(err, pathguard.ErrNotRegular):
+			return nil, ErrMediaMissing
+		}
+		return nil, err
+	}
+	_ = f.Close()
+	absMedia, err := files.Resolve(mediaPath)
+	if err != nil {
+		return nil, err
+	}
+	lenS := float64(maxEndMS)/1000 + 1
+	if itemDurS != nil && float64(*itemDurS)+1 > lenS {
+		lenS = float64(*itemDurS) + 1
+	}
+	if am.DurationS != nil && float64(*am.DurationS)+1 > lenS {
+		lenS = float64(*am.DurationS) + 1
+	}
+	if lenS < 1 {
+		lenS = 1
+	}
+	silences, err := mediaTool.Silences(ctx, absMedia, 0, lenS)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if class, ok := errclass.ClassOf(err); ok && class == errclass.ClassNeedsAction {
+			return nil, &UpstreamError{Msg: "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。", Err: err}
+		}
+		return nil, &UpstreamError{Msg: "ffmpeg 偵測靜音失敗，請稍後再試。", Err: err}
+	}
+	return silences, nil
+}
+
+func replayRetimeOps(ctx context.Context, files *pathguard.Guard, mediaTool *media.Tool, dataDir string, it store.Item, cues []subtitle.Cue, ops []RetimeOp) []subtitle.Cue {
+	if len(ops) == 0 || len(cues) == 0 {
+		return cues
+	}
+	var silences []media.Silence
+	needSilence := false
+	var maxEndMS int64
+	for _, c := range cues {
+		maxEndMS = max(maxEndMS, c.EndMS)
+	}
+	var totalPosOffset int64
+	for _, op := range ops {
+		if op.AlignSilence {
+			needSilence = true
+		}
+		if op.OffsetMS > 0 {
+			totalPosOffset += op.OffsetMS
+		}
+	}
+	if needSilence {
+		if am, ok := readAttachedMedia(it.Metadata); ok {
+			if s, err := detectAttachedSilences(ctx, files, mediaTool, dataDir, it.DurationS, am, maxEndMS+totalPosOffset); err == nil {
+				silences = s
+			}
+		}
+	}
+	out := cues
+	for _, op := range ops {
+		out = retimeCues(out, op.OffsetMS, op.AlignSilence && len(silences) > 0, silences)
+	}
+	return out
 }
 
 func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS int64, alignSilence bool, overrideAM *AttachedMedia) (*retimePlan, error) {
@@ -548,14 +721,14 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 		tr  subtitle.Transcript
 	}
 	loaded := make([]loadedArt, 0, len(arts))
-	var maxEndMS int64
+	var maxPreSilenceEndMS int64
 	for _, a := range arts {
 		tr, err := p.readTranscriptArtifact(ctx, a)
 		if err != nil {
 			return nil, err
 		}
 		for _, c := range tr.Cues {
-			maxEndMS = max(maxEndMS, max(0, c.EndMS+offsetMS))
+			maxPreSilenceEndMS = max(maxPreSilenceEndMS, max(0, c.EndMS+offsetMS))
 		}
 		loaded = append(loaded, loadedArt{art: a, tr: tr})
 	}
@@ -564,7 +737,15 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 		silences      []media.Silence
 		wantAM        AttachedMedia
 		checkAttached bool
+		mediaDurS     = it.DurationS
 	)
+	if overrideAM != nil && overrideAM.DurationS != nil {
+		mediaDurS = overrideAM.DurationS
+	} else if overrideAM == nil {
+		if am, ok := readAttachedMedia(it.Metadata); ok && am.DurationS != nil {
+			mediaDurS = am.DurationS
+		}
+	}
 	if alignSilence {
 		var am AttachedMedia
 		var ok bool
@@ -574,53 +755,12 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 			am, ok = readAttachedMedia(it.Metadata)
 			wantAM, checkAttached = am, true
 		}
-		if !ok || (am.Kind != AttachedKindLocal && am.Kind != AttachedKindUpload) || am.Path == "" {
+		if !ok {
 			return nil, invalidf("靜音對齊需要已關聯的本機或上傳影音檔。")
 		}
-		if p.files == nil {
-			return nil, localError(msgLocalNoFiles, nil)
-		}
-		if p.media == nil {
-			return nil, &UpstreamError{Msg: "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。", Err: errNoMedia}
-		}
-		mediaPath := am.Path
-		if !filepath.IsAbs(mediaPath) {
-			mediaPath = filepath.Join(p.dataDir, filepath.FromSlash(mediaPath))
-		}
-		f, _, err := p.files.Open(mediaPath)
-		if err != nil {
-			switch {
-			case errors.Is(err, pathguard.ErrOutsideRoots):
-				return nil, err
-			case errors.Is(err, os.ErrNotExist), errors.Is(err, pathguard.ErrNotRegular):
-				return nil, ErrMediaMissing
-			}
-			return nil, err
-		}
-		_ = f.Close()
-		absMedia, err := p.files.Resolve(mediaPath)
+		silences, err = detectAttachedSilences(ctx, p.files, p.media, p.dataDir, it.DurationS, am, maxPreSilenceEndMS)
 		if err != nil {
 			return nil, err
-		}
-		lenS := float64(maxEndMS)/1000 + 1
-		if it.DurationS != nil && float64(*it.DurationS)+1 > lenS {
-			lenS = float64(*it.DurationS) + 1
-		}
-		if am.DurationS != nil && float64(*am.DurationS)+1 > lenS {
-			lenS = float64(*am.DurationS) + 1
-		}
-		if lenS < 1 {
-			lenS = 1
-		}
-		silences, err = p.media.Silences(ctx, absMedia, 0, lenS)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if class, ok := errclass.ClassOf(err); ok && class == errclass.ClassNeedsAction {
-				return nil, &UpstreamError{Msg: "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。", Err: err}
-			}
-			return nil, &UpstreamError{Msg: "ffmpeg 偵測靜音失敗，請稍後再試。", Err: err}
 		}
 	}
 
@@ -631,14 +771,22 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 
 	plan := &retimePlan{
 		artDir:        artDir,
+		offsetMS:      offsetMS,
+		alignSilence:  alignSilence,
 		prep:          make([]preparedRetimeArt, 0, len(loaded)),
 		wantSHAs:      make(map[string]string, len(loaded)),
 		checkAttached: checkAttached,
 		wantAM:        wantAM,
 	}
+	retimedByID := make(map[string][]subtitle.Cue, len(loaded))
+	var maxRetimedEndMS int64
 	for _, la := range loaded {
 		tr := la.tr
 		tr.Cues = retimeCues(tr.Cues, offsetMS, alignSilence, silences)
+		retimedByID[la.art.ID] = tr.Cues
+		for _, c := range tr.Cues {
+			maxRetimedEndMS = max(maxRetimedEndMS, c.EndMS)
+		}
 		newID := la.art.ID + "-rt-" + store.NewID()
 		newRel, sha, size, werr := writeArtifactFile(p.dataDir, it.ID, newID, func(w io.Writer) error {
 			return subtitle.RenderCuesJSON(w, tr)
@@ -658,7 +806,78 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 		})
 		plan.wantSHAs[la.art.ID] = la.art.SHA256
 	}
+	plan.durS = probeDurationPtr(float64(maxRetimedEndMS) / 1000)
+
+	// 同步 LLM 章節（CHAP-R5）：依 cue 句號對齊新字幕起點並寫成新不可變檔案。
+	if chapArt, hasChap, cerr := p.currentChaptersArtifact(ctx, it.ID); cerr != nil {
+		plan.cleanupOnAbort()
+		return nil, cerr
+	} else if hasChap {
+		doc, ok, derr := p.ItemChapters(ctx, it.ID)
+		if derr == nil && ok && doc.Origin == ChapterOriginLLM && len(doc.Chapters) > 0 {
+			cues := pickChaptersTranscriptCues(loaded[0].art.ID, chapArt.Parents, plan.prep, retimedByID)
+			if len(cues) > 0 {
+				for i := range doc.Chapters {
+					if q := doc.Chapters[i].Cue; q >= 1 && q <= len(cues) {
+						doc.Chapters[i].StartMS = cues[q-1].StartMS
+					}
+					doc.Chapters[i].EndMS = 0
+				}
+				durMS := maxRetimedEndMS
+				if mediaDurS != nil && *mediaDurS > 0 && int64(*mediaDurS)*1000 > durMS {
+					durMS = int64(*mediaDurS) * 1000
+				}
+				lastEnd := cues[len(cues)-1].EndMS
+				fillChapterEnds(doc.Chapters, durMS, lastEnd)
+				body, merr := json.Marshal(doc)
+				if merr != nil {
+					plan.cleanupOnAbort()
+					return nil, merr
+				}
+				chapNewID := chapArt.ID + "-rt-" + store.NewID()
+				newRel, sha, size, werr := writeArtifactFile(p.dataDir, it.ID, chapNewID, func(w io.Writer) error {
+					_, e := w.Write(body)
+					return e
+				})
+				if werr != nil {
+					plan.cleanupOnAbort()
+					return nil, werr
+				}
+				plan.chap = &preparedChaptersArt{
+					art:     chapArt,
+					oldPath: filepath.Join(p.dataDir, filepath.FromSlash(chapArt.Path)),
+					newRel:  newRel,
+					newPath: filepath.Join(p.dataDir, filepath.FromSlash(newRel)),
+					newSHA:  sha,
+					newSize: size,
+				}
+			}
+		}
+	}
 	return plan, nil
+}
+
+func pickChaptersTranscriptCues(_ string, parents []string, prep []preparedRetimeArt, byID map[string][]subtitle.Cue) []subtitle.Cue {
+	for _, pid := range parents {
+		if cues, ok := byID[pid]; ok && len(cues) > 0 {
+			return cues
+		}
+	}
+	order := []string{
+		string(subtitle.VariantEdited),
+		string(subtitle.VariantCorrected),
+		string(subtitle.VariantSegmented),
+		string(subtitle.VariantNormalized),
+		string(subtitle.VariantSource),
+	}
+	for _, v := range order {
+		for _, pr := range prep {
+			if pr.art.Variant == v && len(byID[pr.art.ID]) > 0 {
+				return byID[pr.art.ID]
+			}
+		}
+	}
+	return nil
 }
 
 var retimeBlockedStages = []string{
@@ -668,10 +887,11 @@ var retimeBlockedStages = []string{
 	StageCorrect,
 	StageTranslate,
 	StageProofread,
+	StageChapters,
 }
 
-func applyRetimeTx(ctx context.Context, r *store.Repo, itemID string, plan *retimePlan) error {
-	runs, err := r.StageRunsByItem(ctx, itemID)
+func applyRetimeTx(ctx context.Context, r *store.Repo, curItem store.Item, plan *retimePlan, skipMetaWrite bool) error {
+	runs, err := r.StageRunsByItem(ctx, curItem.ID)
 	if err != nil {
 		return err
 	}
@@ -682,7 +902,7 @@ func applyRetimeTx(ctx context.Context, r *store.Repo, itemID string, plan *reti
 		}
 	}
 
-	curArts, err := r.CurrentArtifacts(ctx, itemID, "transcript")
+	curArts, err := r.CurrentArtifacts(ctx, curItem.ID, "transcript")
 	if err != nil {
 		return err
 	}
@@ -696,6 +916,19 @@ func applyRetimeTx(ctx context.Context, r *store.Repo, itemID string, plan *reti
 	}
 
 	now := r.Now()
+	if plan.chap != nil {
+		chaps, err := r.CurrentArtifacts(ctx, curItem.ID, KindChapters)
+		if err != nil {
+			return err
+		}
+		if len(chaps) == 0 || chaps[len(chaps)-1].ID != plan.chap.art.ID || chaps[len(chaps)-1].SHA256 != plan.chap.art.SHA256 {
+			return &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+		}
+		if err := r.UpdateRetimedArtifactFile(ctx, plan.chap.art.ID, plan.chap.newRel, plan.chap.newSHA, plan.chap.newSize, now); err != nil {
+			return err
+		}
+	}
+
 	seenLangs := map[string]bool{}
 	for _, pr := range plan.prep {
 		if err := r.UpdateTranscriptMetrics(ctx, pr.art.ID, pr.newRel, pr.newSHA, pr.newSize, pr.timings, now); err != nil {
@@ -704,9 +937,25 @@ func applyRetimeTx(ctx context.Context, r *store.Repo, itemID string, plan *reti
 		seenLangs[pr.art.Lang] = true
 	}
 	for lang := range seenLangs {
-		if err := r.ReindexTranscriptLang(ctx, itemID, lang); err != nil {
+		if err := r.ReindexTranscriptLang(ctx, curItem.ID, lang); err != nil {
 			return err
 		}
+	}
+
+	if !skipMetaWrite {
+		ops := append(readRetimeOps(curItem.Metadata), RetimeOp{OffsetMS: plan.offsetMS, AlignSilence: plan.alignSilence})
+		metaJSON, err := withRetimeOps(curItem.Metadata, ops)
+		if err != nil {
+			return err
+		}
+		var durS *int
+		if am, hasAM := readAttachedMedia(curItem.Metadata); !hasAM || am.DurationS == nil || *am.DurationS <= 0 {
+			durS = plan.durS
+		}
+		return r.UpdateItemMeta(ctx, curItem.ID, store.ItemMeta{
+			DurationS: durS,
+			Metadata:  metaJSON,
+		})
 	}
 	return nil
 }

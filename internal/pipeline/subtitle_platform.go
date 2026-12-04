@@ -153,6 +153,7 @@ func detectSubtitleLang(cues []subtitle.Cue) (lang string, mixed bool) {
 // 透過 pathguard 讀取並以 subtitle.ParseImport 驗證解析。
 type subtitleAdapter struct {
 	files   *pathguard.Guard
+	media   *media.Tool
 	dataDir string
 }
 
@@ -176,7 +177,7 @@ func (a subtitleAdapter) open(sourcePath, externalID string) (string, []byte, *l
 	return abs, data, st, hex.EncodeToString(sum[:]), nil
 }
 
-func (a subtitleAdapter) probe(_ context.Context, it store.Item) (*probed, error) {
+func (a subtitleAdapter) probe(ctx context.Context, it store.Item) (*probed, error) {
 	abs, data, st, sha, err := a.open(it.SourcePath, it.ExternalID)
 	if err != nil {
 		return nil, err
@@ -197,8 +198,12 @@ func (a subtitleAdapter) probe(_ context.Context, it store.Item) (*probed, error
 		langSource = "detected"
 	}
 
+	durCues := cues
+	if (it.ContentSHA256 == "" || it.ContentSHA256 == sha) && len(readRetimeOps(it.Metadata)) > 0 {
+		durCues = replayRetimeOps(ctx, a.files, a.media, a.dataDir, it, cues, readRetimeOps(it.Metadata))
+	}
 	var maxEnd int64
-	for _, c := range cues {
+	for _, c := range durCues {
 		if c.EndMS > maxEnd {
 			maxEnd = c.EndMS
 		}
@@ -234,7 +239,7 @@ func (a subtitleAdapter) probe(_ context.Context, it store.Item) (*probed, error
 	return out, nil
 }
 
-func (a subtitleAdapter) fetchCues(_ context.Context, it store.Item, _ transcript.Track, _ string) ([]subtitle.Cue, error) {
+func (a subtitleAdapter) fetchCues(ctx context.Context, it store.Item, _ transcript.Track, _ string) ([]subtitle.Cue, error) {
 	abs, data, _, _, err := a.open(it.SourcePath, it.ExternalID)
 	if err != nil {
 		return nil, err
@@ -242,6 +247,9 @@ func (a subtitleAdapter) fetchCues(_ context.Context, it store.Item, _ transcrip
 	cues, _, err := subtitle.ParseImport(data, subtitle.ImportFormatFromName(abs))
 	if err != nil {
 		return nil, errPermanent(fmt.Sprintf("字幕檔無法解析：%v", err))
+	}
+	if ops := readRetimeOps(it.Metadata); len(ops) > 0 {
+		cues = replayRetimeOps(ctx, a.files, a.media, a.dataDir, it, cues, ops)
 	}
 	return cues, nil
 }

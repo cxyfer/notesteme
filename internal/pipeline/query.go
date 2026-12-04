@@ -350,25 +350,35 @@ type streamDecodeError struct{ err error }
 func (e *streamDecodeError) Error() string { return e.err.Error() }
 func (e *streamDecodeError) Unwrap() error { return e.err }
 
-// openCuesStream 驗證產出檔的 sha256（損毀或不存在時標記並重跑，同 readTranscriptArtifact），讀出標頭。
+// openCuesStream 驗證產出檔的 sha256（若路徑因並行 retime 輪替則改讀新版，否則標記損毀並重跑），讀出標頭。
 func (p *Pipeline) openCuesStream(ctx context.Context, a store.Artifact, q CuesQuery) (*CuesStream, error) {
-	path := filepath.Join(p.dataDir, filepath.FromSlash(a.Path))
-	if err := verifyFileSHA256(path, a.SHA256); err != nil {
+	for attempt := 0; attempt < 2; attempt++ {
+		path := filepath.Join(p.dataDir, filepath.FromSlash(a.Path))
+		err := verifyFileSHA256(path, a.SHA256)
+		if err == nil {
+			var f *os.File
+			f, err = os.Open(path)
+			if err == nil {
+				defer f.Close()
+				cr, rerr := subtitle.NewCuesReader(bufio.NewReaderSize(f, 4<<10))
+				if rerr != nil {
+					return nil, &streamDecodeError{rerr}
+				}
+				return &CuesStream{Header: cr.Header, path: path, q: q}, nil
+			}
+		}
 		if errors.Is(err, ErrCorruptArtifact) || errors.Is(err, os.ErrNotExist) {
+			if attempt == 0 {
+				if cur, ok := p.refreshArtifactIfRotated(ctx, a); ok {
+					a = cur
+					continue
+				}
+			}
 			return nil, p.handleCorrupt(ctx, a)
 		}
 		return nil, err
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	cr, err := subtitle.NewCuesReader(bufio.NewReaderSize(f, 4<<10))
-	if err != nil {
-		return nil, &streamDecodeError{err}
-	}
-	return &CuesStream{Header: cr.Header, path: path, q: q}, nil
+	return nil, p.handleCorrupt(ctx, a)
 }
 
 // verifyFileSHA256 以串流比對檔案的 sha256；不符時回傳 ErrCorruptArtifact。

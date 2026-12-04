@@ -410,12 +410,17 @@ func (r *Repo) MarkArtifactCorrupt(ctx context.Context, id string) (bool, error)
 // UpdateTranscriptMetrics 在交易中更新現有字幕產出的 path、sha256、size、timings_json 與 retimed_at 標記。
 // 供 retime 等只調整時間軸、保留產出 ID 與版本（不作廢下游 LLM 快取）的操作使用。
 func (r *Repo) UpdateTranscriptMetrics(ctx context.Context, id, path, sha256 string, size int64, timings []string, retimedAt time.Time) error {
+	return r.updateRetimedArtifact(ctx, id, path, sha256, size, timings, true, retimedAt)
+}
+
+// UpdateRetimedArtifactFile 在交易中更新非字幕產出（如 chapters）的 path、sha256、size 與 retimed_at 標記。
+func (r *Repo) UpdateRetimedArtifactFile(ctx context.Context, id, path, sha256 string, size int64, retimedAt time.Time) error {
+	return r.updateRetimedArtifact(ctx, id, path, sha256, size, nil, false, retimedAt)
+}
+
+func (r *Repo) updateRetimedArtifact(ctx context.Context, id, path, sha256 string, size int64, timings []string, updateTimings bool, retimedAt time.Time) error {
 	if r.tx == nil {
 		return errors.New("store: UpdateTranscriptMetrics 必須在交易中呼叫")
-	}
-	tJSON, err := json.Marshal(normalizeTimings(timings))
-	if err != nil {
-		return err
 	}
 	var provRaw string
 	if err := r.tx.QueryRowContext(ctx, `SELECT provenance_json FROM artifacts WHERE id = ?`, id).Scan(&provRaw); err != nil {
@@ -435,10 +440,22 @@ func (r *Repo) UpdateTranscriptMetrics(ctx context.Context, id, path, sha256 str
 	if err != nil {
 		return err
 	}
-	res, err := r.tx.ExecContext(ctx,
-		`UPDATE artifacts SET path = ?, sha256 = ?, size = ?, timings_json = ?, provenance_json = ? WHERE id = ?`,
-		path, sha256, size, string(tJSON), string(provBytes), id,
-	)
+	var res sql.Result
+	if updateTimings {
+		tJSON, merr := json.Marshal(normalizeTimings(timings))
+		if merr != nil {
+			return merr
+		}
+		res, err = r.tx.ExecContext(ctx,
+			`UPDATE artifacts SET path = ?, sha256 = ?, size = ?, timings_json = ?, provenance_json = ? WHERE id = ?`,
+			path, sha256, size, string(tJSON), string(provBytes), id,
+		)
+	} else {
+		res, err = r.tx.ExecContext(ctx,
+			`UPDATE artifacts SET path = ?, sha256 = ?, size = ?, provenance_json = ? WHERE id = ?`,
+			path, sha256, size, string(provBytes), id,
+		)
+	}
 	if err != nil {
 		return err
 	}

@@ -148,11 +148,30 @@ func (p *Pipeline) handleCorrupt(ctx context.Context, a store.Artifact) error {
 	return ce
 }
 
-// readTranscriptArtifact 讀取字幕產出並驗證 sha256；損毀時交給 handleCorrupt（標記並重跑產生它的步驟）。
-func (p *Pipeline) readTranscriptArtifact(ctx context.Context, a store.Artifact) (subtitle.Transcript, error) {
-	tr, err := readTranscript(p.dataDir, a.Path, a.SHA256)
-	if errors.Is(err, ErrCorruptArtifact) || errors.Is(err, os.ErrNotExist) {
-		return tr, p.handleCorrupt(ctx, a)
+// refreshArtifactIfRotated 重查資料庫中同一 Artifact.ID 的現行記錄；若因並行 retime 換成新路徑或新 sha256，回傳最新版。
+func (p *Pipeline) refreshArtifactIfRotated(ctx context.Context, a store.Artifact) (store.Artifact, bool) {
+	cur, err := p.st.Read().Artifact(ctx, a.ID)
+	if err != nil || cur.CorruptAt != nil {
+		return a, false
 	}
-	return tr, err
+	if cur.Path != a.Path || cur.SHA256 != a.SHA256 {
+		return cur, true
+	}
+	return a, false
+}
+
+// readTranscriptArtifact 讀取字幕產出並驗證 sha256；若路徑因並行 retime 輪替則改讀新版，否則交給 handleCorrupt（標記並重跑產生它的步驟）。
+func (p *Pipeline) readTranscriptArtifact(ctx context.Context, a store.Artifact) (subtitle.Transcript, error) {
+	for range 2 {
+		tr, err := readTranscript(p.dataDir, a.Path, a.SHA256)
+		if errors.Is(err, ErrCorruptArtifact) || errors.Is(err, os.ErrNotExist) {
+			if cur, ok := p.refreshArtifactIfRotated(ctx, a); ok {
+				a = cur
+				continue
+			}
+			return tr, p.handleCorrupt(ctx, a)
+		}
+		return tr, err
+	}
+	return subtitle.Transcript{}, p.handleCorrupt(ctx, a)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/faultpoint"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/queue"
+	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/sponsorblock"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
@@ -447,6 +448,13 @@ func (p *Pipeline) prepareLLM(ctx context.Context, it store.Item, stage string, 
 	if def.prepare != nil {
 		if err := def.prepare(p, ctx, it, job, &meta, &vars); err != nil {
 			return nil, err
+		}
+	}
+	if stage == StageSegment && it.Platform == source.PlatformSubtitle {
+		if ts, err := job.eff.Timing(); err == nil && ts.SplitTimingAudio == SplitAudioAuto {
+			if ak := attachedMediaCacheKey(it.Metadata); ak != "" {
+				job.extraKey = ak
+			}
 		}
 	}
 	// COR-R5：原文語言標記為 mixed 時，步驟的 MixedRule 加進系統指示。

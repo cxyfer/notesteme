@@ -278,4 +278,25 @@ describe("純字幕補掛媒體與時間軸對齊", () => {
     });
     expect(container.querySelector('a[href="https://youtu.be/newVideo2222"]')).not.toBeNull();
   });
+
+  it("切換模式再切回上傳時應清空殘留的檔案狀態", async () => {
+    setupSubtitleItem();
+    signIn();
+    renderRoute("/items/item-sub");
+
+    await userEvent.click(await screen.findByRole("button", { name: "關聯媒體／對齊時間軸…" }));
+    const dialog = await screen.findByRole("dialog", { name: "關聯媒體與對齊時間軸" });
+
+    const file = new File(["video-bytes"], "talk.mp4", { type: "video/mp4" });
+    await userEvent.upload(within(dialog).getByLabelText("選擇影片或音訊檔"), file);
+    const submitBtn = within(dialog).getByRole("button", { name: "關聯媒體" });
+    expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
+
+    // 切換至本機路徑再切回上傳：按鈕應恢復停用（必須重新選檔）
+    await userEvent.click(within(dialog).getByRole("radio", { name: "本機路徑" }));
+    await userEvent.click(within(dialog).getByRole("radio", { name: "上傳檔案" }));
+    expect(
+      (within(dialog).getByRole("button", { name: "關聯媒體" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
 });
