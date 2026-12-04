@@ -195,7 +195,7 @@ function ProviderRow({ id, last4 }: { id: ProviderId; last4?: string }) {
         body: { providers: { [id]: { api_key: apiKey } } },
       })) as ServiceSettings;
       qc.setQueryData(queryKeys.settings("services"), out);
-      qc.removeQueries({ queryKey: queryKeys.providerModelsAll });
+      void qc.resetQueries({ queryKey: queryKeys.providerModelsAll });
       return true;
     } catch (err) {
       setError(err);

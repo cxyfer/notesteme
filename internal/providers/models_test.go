@@ -51,6 +51,9 @@ func TestModelsLLMProviders(t *testing.T) {
 				{"id":"davinci-002"},
 				{"id":"gpt-image-1"},
 				{"id":"sora-2"},
+				{"id":"gpt-4o-transcribe"},
+				{"id":"gpt-4o-mini-tts"},
+				{"id":"gpt-4o-realtime-preview"},
 				{"id":"custom-llama-3"}
 			]}`))
 		case "/v1beta/models":
@@ -129,11 +132,11 @@ func TestModelsASRAndNonRemoteProviders(t *testing.T) {
 		paths = append(paths, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
 		switch r.URL.Path {
 		case "/openai/v1/models":
-			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-large-v3-turbo"}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-large-v3-turbo"},{"id":"llama-3.3-70b-versatile"}]}`))
 		case "/v1/models":
-			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-1"}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-1"},{"id":"gpt-4.1"}]}`))
 		case "/compat/models":
-			_, _ = w.Write([]byte(`{"data":[{"id":"faster-whisper-large"}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"faster-whisper-large"},{"id":"custom-asr-v1"}]}`))
 		case "/mistral/v1/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"voxtral-mini-transcribe-3"}]}`))
 		}
@@ -157,19 +160,24 @@ func TestModelsASRAndNonRemoteProviders(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		id, kind, wantID string
+		id, kind string
+		wantIDs  []string
 	}{
-		{"groq", KindASR, "whisper-large-v3-turbo"},
-		{"whisper-1", KindASR, "whisper-1"},
-		{"speaches", KindASR, "faster-whisper-large"},
-		{"voxtral", KindASR, "voxtral-mini-transcribe-3"},
+		{"groq", KindASR, []string{"whisper-large-v3-turbo"}},
+		{"whisper-1", KindASR, []string{"whisper-1"}},
+		{"speaches", KindASR, []string{"custom-asr-v1", "faster-whisper-large"}},
+		{"voxtral", KindASR, []string{"voxtral-mini-transcribe-3"}},
 	} {
 		res, err := c.Models(context.Background(), tc.id, tc.kind)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.id, err)
 		}
-		if len(res.Models) != 1 || res.Models[0].ID != tc.wantID || res.Cached {
-			t.Errorf("%s: got %+v", tc.id, res)
+		var gotIDs []string
+		for _, m := range res.Models {
+			gotIDs = append(gotIDs, m.ID)
+		}
+		if strings.Join(gotIDs, ",") != strings.Join(tc.wantIDs, ",") || res.Cached {
+			t.Errorf("%s: got %+v, want %v", tc.id, res, tc.wantIDs)
 		}
 	}
 
@@ -295,6 +303,65 @@ func TestModels401EvictsCache(t *testing.T) {
 	res2, err := c.Models(context.Background(), "openai", KindLLM)
 	if err != nil || res2.Cached || calls != 3 {
 		t.Fatalf("after 401 eviction = %+v err=%v calls=%d", res2, err, calls)
+	}
+}
+
+func TestModelsGemini400InvalidKeyAndStaleInflightGen(t *testing.T) {
+	inFlightStarted := make(chan struct{})
+	releaseInFlight := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1beta/models":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID"}]}}`))
+		case "/v1/models":
+			if r.Header.Get("Authorization") == "Bearer sk-old" {
+				close(inFlightStarted)
+				<-releaseInFlight
+				_, _ = w.Write([]byte(`{"data":[{"id":"stale-model"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":"fresh-model"}]}`))
+		}
+	}))
+	defer srv.Close()
+
+	storedKey := "sk-old"
+	reg := llm.NewRegistry(map[string]llm.ProviderConfig{
+		"gemini": {Type: llm.TypeGemini, BaseURL: srv.URL},
+		"openai": {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/v1"},
+	}, nil)
+	reg.Env = map[string]string{llm.KeyEnvVar("gemini"): testKey}
+	reg.StoredKey = func(context.Context, string) (string, bool, error) { return storedKey, true, nil }
+	c := &Catalog{LLM: reg, HTTP: srv.Client()}
+
+	// Gemini HTTP 400 API_KEY_INVALID 映射為 needs_action（409）。
+	_, err := c.Models(context.Background(), "gemini", KindLLM)
+	ce := needsAction(t, err)
+	if ce.Message != "provider gemini 拒絕了 API key（HTTP 400）。" {
+		t.Errorf("gemini 400 message = %q", ce.Message)
+	}
+
+	// 慢速舊金鑰請求在 InvalidateModels 之後才完成時，不可寫入快取或覆蓋新金鑰的快取。
+	doneOld := make(chan error, 1)
+	go func() {
+		_, err := c.Models(context.Background(), "openai", KindLLM)
+		doneOld <- err
+	}()
+	<-inFlightStarted
+	storedKey = "sk-new"
+	c.InvalidateModels("")
+	fresh, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || fresh.Cached || fresh.Models[0].ID != "fresh-model" {
+		t.Fatalf("fresh = %+v err=%v", fresh, err)
+	}
+	close(releaseInFlight)
+	if err := <-doneOld; err != nil {
+		t.Fatalf("old request err = %v", err)
+	}
+	cachedFresh, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || !cachedFresh.Cached || cachedFresh.Models[0].ID != "fresh-model" {
+		t.Fatalf("stale request overwrote cache: %+v err=%v", cachedFresh, err)
 	}
 }
 

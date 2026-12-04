@@ -21,8 +21,8 @@ import (
 const (
 	// ModelsCacheTTL 是記憶體模型清單快取的存活時間（5 分鐘）。
 	ModelsCacheTTL = 5 * time.Minute
-	// maxModelsBody 是上游模型清單回應的讀取上限（512 KiB）。
-	maxModelsBody = 512 << 10
+	// maxModelsBody 是上游模型清單回應的讀取上限（2 MiB，容納 OpenRouter 等未分頁的完整回應）。
+	maxModelsBody = 2 << 20
 	// maxModels 是單一 provider 最多回傳的模型數上限。
 	maxModels = 500
 	// maxModelPages 是分頁查詢上游模型清單的頁數上限（每頁 100 筆，最多 5 頁）。
@@ -67,6 +67,7 @@ const (
 func (c *Catalog) InvalidateModels(id string) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
+	c.modelsGen++
 	for k := range c.modelsCache {
 		if id == "" || k.id == id {
 			delete(c.modelsCache, k)
@@ -77,6 +78,7 @@ func (c *Catalog) InvalidateModels(id string) {
 func (c *Catalog) evictModels(kind, id string) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
+	c.modelsGen++
 	for k := range c.modelsCache {
 		if k.kind == kind && k.id == id {
 			delete(c.modelsCache, k)
@@ -108,7 +110,8 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	}
 
 	cacheKey := modelsCacheKey{kind: in.Kind, id: in.ID, keyHash: requestKeyHash(req)}
-	if cached, ok := c.cachedModels(cacheKey, now()); ok {
+	cached, gen, ok := c.cachedModels(cacheKey, now())
+	if ok {
 		return ModelsResult{Provider: in.ID, Kind: in.Kind, Models: cached, Cached: true}, nil
 	}
 
@@ -127,8 +130,8 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 		}
 		return ModelsResult{}, err
 	}
-	models := normalizeModels(rawModels, in.Kind, format, c.deprecationsFor(in.ID))
-	c.storeCachedModels(cacheKey, models, now())
+	models := normalizeModels(rawModels, in, format, c.deprecationsFor(in.ID))
+	c.storeCachedModels(gen, cacheKey, models, now())
 	return ModelsResult{Provider: in.ID, Kind: in.Kind, Models: models, Cached: false}, nil
 }
 
@@ -246,27 +249,31 @@ func requestKeyHash(req *http.Request) [32]byte {
 	return sha256.Sum256([]byte(key))
 }
 
-func (c *Catalog) cachedModels(key modelsCacheKey, now time.Time) ([]ModelInfo, bool) {
+func (c *Catalog) cachedModels(key modelsCacheKey, now time.Time) ([]ModelInfo, uint64, bool) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
+	gen := c.modelsGen
 	if c.modelsCache == nil {
-		return nil, false
+		return nil, gen, false
 	}
 	entry, ok := c.modelsCache[key]
 	if !ok {
-		return nil, false
+		return nil, gen, false
 	}
 	elapsed := now.Sub(entry.fetchedAt)
 	if elapsed < 0 || elapsed >= ModelsCacheTTL {
 		delete(c.modelsCache, key)
-		return nil, false
+		return nil, gen, false
 	}
-	return slices.Clone(entry.models), true
+	return slices.Clone(entry.models), gen, true
 }
 
-func (c *Catalog) storeCachedModels(key modelsCacheKey, models []ModelInfo, now time.Time) {
+func (c *Catalog) storeCachedModels(gen uint64, key modelsCacheKey, models []ModelInfo, now time.Time) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
+	if c.modelsGen != gen {
+		return
+	}
 	if c.modelsCache == nil {
 		c.modelsCache = make(map[modelsCacheKey]modelsCacheEntry)
 	}
@@ -353,7 +360,7 @@ func parseModelsPage(id string, format modelsFormat, body []byte) ([]ModelInfo, 
 	}
 }
 
-func normalizeModels(raw []ModelInfo, kind string, format modelsFormat, deps []Deprecation) []ModelInfo {
+func normalizeModels(raw []ModelInfo, in Info, format modelsFormat, deps []Deprecation) []ModelInfo {
 	deprecated := make(map[string]bool, len(deps))
 	for _, d := range deps {
 		if d.Model != "" {
@@ -367,8 +374,13 @@ func normalizeModels(raw []ModelInfo, kind string, format modelsFormat, deps []D
 		if id == "" {
 			continue
 		}
-		if format == formatOpenAI && kind == KindLLM && isNonChatOpenAIModel(id) {
-			continue
+		if format == formatOpenAI {
+			if in.Kind == KindLLM && isNonChatOpenAIModel(id) {
+				continue
+			}
+			if in.Kind == KindASR && in.DefinedIn == DefinedInBuiltin && !isBuiltinASRModel(id) {
+				continue
+			}
 		}
 		name := sanitizeModelText(m.DisplayName)
 		if idx, exists := seen[id]; exists {
@@ -393,15 +405,17 @@ func normalizeModels(raw []ModelInfo, kind string, format modelsFormat, deps []D
 	return out
 }
 
-// isNonChatOpenAIModel 過濾 OpenAI /models 回傳的非聊天模型（embedding、TTS、圖片、Whisper 等），
+// isNonChatOpenAIModel 過濾 OpenAI /models 回傳的非聊天模型（embedding、TTS、圖片、Whisper、即時語音、轉錄等），
 // 同時保留自訂或本地端點回傳的任意模型 ID。
 func isNonChatOpenAIModel(id string) bool {
 	lower := strings.ToLower(id)
 	if lower == "babbage-002" || lower == "davinci-002" {
 		return true
 	}
-	if strings.Contains(lower, "-moderation") {
-		return true
+	for _, sub := range []string{"-moderation", "-transcribe", "-tts", "-realtime"} {
+		if strings.Contains(lower, sub) {
+			return true
+		}
 	}
 	for _, prefix := range []string{
 		"text-embedding-",
@@ -416,6 +430,12 @@ func isNonChatOpenAIModel(id string) bool {
 		}
 	}
 	return false
+}
+
+// isBuiltinASRModel 將內建 ASR provider（groq、whisper-1）的模型清單限縮為語音轉錄模型。
+func isBuiltinASRModel(id string) bool {
+	lower := strings.ToLower(id)
+	return strings.Contains(lower, "whisper") || strings.Contains(lower, "transcribe")
 }
 
 func sanitizeModelText(s string) string {

@@ -9,6 +9,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -146,6 +147,7 @@ type Catalog struct {
 	Now func() time.Time
 
 	modelsMu    sync.Mutex
+	modelsGen   uint64
 	modelsCache map[modelsCacheKey]modelsCacheEntry
 }
 
@@ -340,9 +342,15 @@ func (c *Catalog) doRequest(ctx context.Context, id string, timeout time.Duratio
 	defer resp.Body.Close()
 	code := resp.StatusCode
 	if code < 200 || code >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+		var errBody []byte
+		if code == http.StatusBadRequest {
+			errBody, _ = io.ReadAll(io.LimitReader(resp.Body, maxDrain))
+		} else {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+		}
 		switch {
-		case code == http.StatusUnauthorized || code == http.StatusForbidden:
+		case code == http.StatusUnauthorized || code == http.StatusForbidden ||
+			(code == http.StatusBadRequest && bytes.Contains(errBody, []byte("API_KEY_INVALID"))):
 			return nil, &errclass.Error{
 				Class: errclass.ClassNeedsAction, Source: id, Detail: fmt.Sprintf("HTTP %d", code),
 				Message: fmt.Sprintf("provider %s 拒絕了 API key（HTTP %d）。", id, code), Actions: []string{ActionSetAPIKey},
