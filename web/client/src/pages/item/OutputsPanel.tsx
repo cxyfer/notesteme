@@ -11,8 +11,16 @@ import { api, apiPath } from "../../api/client";
 import { describeError } from "../../api/describeError";
 import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
-import { Button, ErrorCallout, SelectField, Spinner, useToast } from "../../components";
-import { formatBytes, formatDateTime } from "../../i18n";
+import {
+  AssStylePreviewModal,
+  Button,
+  ErrorCallout,
+  SelectField,
+  Spinner,
+  useToast,
+  type PreviewOptionsState,
+} from "../../components";
+import { formatBytes, formatDateTime, formatTimecode } from "../../i18n";
 import type { ApiOutput } from "./data";
 
 export const DOWNLOAD_FORMATS = ["srt", "vtt", "ass", "bilingual-srt", "txt"] as const;
@@ -35,6 +43,9 @@ export function OutputsPanel({
   error,
   onRetry,
   hasTranslation,
+  currentTime,
+  originalLang,
+  preferredTargetLang,
 }: {
   itemId: string;
   outputs: readonly ApiOutput[] | undefined;
@@ -42,6 +53,9 @@ export function OutputsPanel({
   error: unknown;
   onRetry: () => void;
   hasTranslation: boolean;
+  currentTime?: number;
+  originalLang?: string;
+  preferredTargetLang?: string;
 }) {
   const { t } = useTranslation();
   const formats = DOWNLOAD_FORMATS.filter((f) => f !== "bilingual-srt" || hasTranslation);
@@ -51,10 +65,23 @@ export function OutputsPanel({
     queryFn: ({ signal }) => api.get("/api/ass-styles", { signal }),
     retry: false,
   });
-  const styleNames = (styles.data?.styles ?? []).map((s) => s.name);
+  const styleList = styles.data?.styles ?? [];
+  const styleNames = styleList.map((s) => s.name);
   const [style, setStyle] = useState(DEFAULT_ASS_STYLE);
+  const [previewOpen, setPreviewOpen] = useState(false);
   // 選過的樣式被刪掉時回到預設，不送出會 422 的名稱
   const chosen = styleNames.includes(style) ? style : DEFAULT_ASS_STYLE;
+  const initialAt =
+    currentTime !== undefined && Number.isFinite(currentTime) && currentTime > 0
+      ? formatTimecode(currentTime)
+      : "";
+  const initialPreviewState: Partial<PreviewOptionsState> = {
+    sourceMode: "media",
+    item: itemId,
+    at: initialAt,
+    lang: "",
+    sampleMode: hasTranslation ? "bilingual" : "single",
+  };
   return (
     <div className="outputs">
       <section aria-labelledby="dl-title">
@@ -79,6 +106,9 @@ export function OutputsPanel({
                   onChange={(e) => setStyle(e.target.value)}
                   options={styleNames.map((n) => ({ value: n, label: n }))}
                 />
+                <Button variant="text" onClick={() => setPreviewOpen(true)}>
+                  {t("item.outputs.previewStyle")}
+                </Button>
               </li>
             ) : (
               <li key={f}>
@@ -90,6 +120,18 @@ export function OutputsPanel({
           )}
         </ul>
       </section>
+
+      <AssStylePreviewModal
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        style={chosen}
+        styles={styleList}
+        initialState={initialPreviewState}
+        sampleDefaultLang={hasTranslation ? preferredTargetLang : originalLang}
+        sampleDefaultSourceLang={originalLang}
+        onApplyStyle={(next) => setStyle(next)}
+        showEditLink={true}
+      />
 
       <section aria-labelledby="out-title">
         <h2 id="out-title" className="section__title">

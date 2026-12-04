@@ -127,6 +127,31 @@ Feature: Subtitle output and import
       """
     Then the response status is 200
     And the response header "Content-Type" contains "image/png"
+    And the response header "X-Notesteme-Preview-Source" contains "canvas"
+    And the response header "X-Notesteme-Preview-Captions" contains "item"
+
+  @M2 @OUT-03 @OUT-R9
+  Scenario: Preview a style on a synthetic contrast canvas without an item
+    When the owner sends "POST /api/ass-styles/preview" with:
+      """
+      { "style": "default", "background": "contrast", "aspect": "9:16" }
+      """
+    Then the response status is 200
+    And the response header "Content-Type" contains "image/png"
+    And the response header "X-Notesteme-Preview-Source" contains "canvas"
+    And the response header "X-Notesteme-Preview-Captions" contains "sample"
+
+  @M2 @OUT-03 @OUT-R9
+  Scenario: Preview a style on a local video frame
+    Given a local file "lecture.mp4" in the inbox
+    And the item "local:lecture.mp4" has been processed up to "transcript"
+    When the owner sends "POST /api/ass-styles/preview" with:
+      """
+      { "style": "default", "item": "local:lecture.mp4", "at": "00:00:02" }
+      """
+    Then the response status is 200
+    And the response header "Content-Type" contains "image/png"
+    And the response header "X-Notesteme-Preview-Source" contains "frame"
 
   @M2 @OUT-04 @OUT-R10
   Scenario: Subtitles are written next to a local video

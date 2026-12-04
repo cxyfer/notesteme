@@ -202,6 +202,10 @@ type Pipeline struct {
 	// estimates 限制估價同時進行的 Probe 數（跨請求共用）。
 	estimates estimateLimiter
 
+	// previewSlots 限制每個 Pipeline 實例同時進行的樣式預覽（ffmpeg）數量；previewCache 快取無影片的合成畫布預覽。
+	previewSlots chan struct{}
+	previewCache *previewCache
+
 	// providers、prompts 是驗證與 Compose 查詢外部資源用的（見 Deps）；可以是 nil。
 	providers ProviderCatalog
 	outputs   OutputCatalog
@@ -281,7 +285,8 @@ func New(d Deps) *Pipeline {
 		}
 	}
 	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, openAICompat: openAICompatClients, commandASR: commandClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
-		hub: d.Hub, hubPrecheck: d.HubPrecheck, secretValues: d.SecretValues}
+		hub: d.Hub, hubPrecheck: d.HubPrecheck, secretValues: d.SecretValues,
+		previewSlots: make(chan struct{}, maxPreviews), previewCache: newPreviewCache()}
 }
 
 // settingKey 是全域設定區段在 settings 表中的 key。

@@ -7,11 +7,23 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
-import { Button, EmptyState, ErrorCallout, Spinner } from "../../components";
+import {
+  AssStylePreviewModal,
+  Button,
+  EmptyState,
+  ErrorCallout,
+  Spinner,
+  type PreviewOptionsState,
+} from "../../components";
 import { usePageTitle } from "../../shell/usePageTitle";
 import { BuiltinCompare } from "./BuiltinCompare";
 import { CopyStyleDialog, ImportStyleDialog } from "./StyleDialogs";
 import type { Style } from "./styleModel";
+
+interface PreviewModalState {
+  style: string;
+  initialState?: Partial<PreviewOptionsState>;
+}
 
 export function StylesPage() {
   const { t } = useTranslation();
@@ -22,6 +34,7 @@ export function StylesPage() {
   });
   const [copyFrom, setCopyFrom] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [previewModal, setPreviewModal] = useState<PreviewModalState | null>(null);
   const all = styles.data?.styles ?? [];
   const builtin = all.filter((s) => s.builtin);
   const custom = all.filter((s) => !s.builtin);
@@ -49,11 +62,21 @@ export function StylesPage() {
             </h2>
             <ul className="tune-list">
               {builtin.map((s) => (
-                <StyleRow key={s.id} style={s} onCopy={() => setCopyFrom(s.id)} />
+                <StyleRow
+                  key={s.id}
+                  style={s}
+                  onPreview={() => setPreviewModal({ style: s.name })}
+                  onCopy={() => setCopyFrom(s.id)}
+                />
               ))}
             </ul>
           </section>
-          {builtin.length > 0 && <BuiltinCompare styles={builtin.map((s) => s.name)} />}
+          {builtin.length > 0 && (
+            <BuiltinCompare
+              styles={builtin.map((s) => s.name)}
+              onPreview={(name, initialState) => setPreviewModal({ style: name, initialState })}
+            />
+          )}
           <section className="tune-section" aria-labelledby="styles-custom">
             <h2 id="styles-custom" className="tune-section__title">
               {t("styles.custom")}
@@ -66,7 +89,12 @@ export function StylesPage() {
             ) : (
               <ul className="tune-list">
                 {custom.map((s) => (
-                  <StyleRow key={s.id} style={s} onCopy={() => setCopyFrom(s.id)} />
+                  <StyleRow
+                    key={s.id}
+                    style={s}
+                    onPreview={() => setPreviewModal({ style: s.name })}
+                    onCopy={() => setCopyFrom(s.id)}
+                  />
                 ))}
               </ul>
             )}
@@ -82,11 +110,27 @@ export function StylesPage() {
         />
       )}
       {importing && <ImportStyleDialog open onOpenChange={setImporting} />}
+      <AssStylePreviewModal
+        open={previewModal !== null}
+        onOpenChange={(o) => !o && setPreviewModal(null)}
+        style={previewModal?.style ?? "default"}
+        styles={all}
+        initialState={previewModal?.initialState}
+        showEditLink={true}
+      />
     </>
   );
 }
 
-function StyleRow({ style, onCopy }: { style: Style; onCopy: () => void }) {
+function StyleRow({
+  style,
+  onPreview,
+  onCopy,
+}: {
+  style: Style;
+  onPreview: () => void;
+  onCopy: () => void;
+}) {
   const { t } = useTranslation();
   const l = style.layout;
   return (
@@ -105,6 +149,9 @@ function StyleRow({ style, onCopy }: { style: Style; onCopy: () => void }) {
         })}
       </p>
       <div className="tune-row__actions">
+        <Button variant="text" onClick={onPreview}>
+          {t("styles.previewAction")}
+        </Button>
         <Button variant="text" onClick={onCopy}>
           {style.builtin ? t("styles.copyToCustom") : t("styles.duplicate")}
         </Button>

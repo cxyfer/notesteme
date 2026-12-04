@@ -32,7 +32,7 @@
 | OUT-R6 | 內建 ASS 樣式為 `default`、`translation-top`、`translation-only`、`large`、`boxed`、`minimal`，不能修改，只能複製成自訂樣式。 | M2 |
 | OUT-R7 | ASS 的預設字型依目標語言的文字系統：`zh-Hant` 用 Noto Sans CJK TC、`zh-Hans` 用 Noto Sans CJK SC、拉丁語系用 Noto Sans。 | M2 |
 | OUT-R8 | 可以從現有的 `.ass` 檔匯入 `[V4+ Styles]` 成為自訂樣式；檔案中沒有這個段落時回傳 422。 | M2 |
-| OUT-R9 | 樣式預覽用 ffmpeg + libass 把樣式渲染在指定影音、指定時間的畫面上，回傳 PNG。 | M2 |
+| OUT-R9 | 樣式預覽用 ffmpeg + libass 把樣式渲染在指定影音的畫面或無影片時的合成範例畫布上，回傳 PNG 與畫面／字幕來源標頭。 | M2 |
 | OUT-R10 | 輸出目標 `sidecar` 只用於本機檔案，寫成 `<影片檔名>.<lang>.<ext>`；影音不是本機檔案時略過，並記錄原因。`folder` 寫到設定的資料夾。 | M2 |
 | OUT-R11 | 每個寫出的檔案都記錄在 `outputs`，包含寫入時的 `sha256`。重新寫入時，目標檔案的 hash 和紀錄相同才覆蓋。 | M2 |
 | OUT-R12 | 目標檔案被改過時依設定處理：`save_as_new`（預設）另存為 `<名稱> (notesteme YYYY-MM-DD).<ext>`；`skip` 不寫入，`publish` 為 `blocked`（`needs_action`）。 | M2 |
@@ -58,8 +58,8 @@
 - OUT-R9 預覽場景：steps.md 4.4 規則 (1) 改成只有寫入 `source` 變體的字幕才算「場景已準備字幕來源」（2026-11-22，owner 同意，已修改）。Background 只 seed 了 `corrected`，預覽影音沒有任何字幕軌，改走規則 (2) 的 fixture（`features/fixtures/items/yt-abc123xxxxx.json`）。
 - OUT-R5 同語言場景（`Same-language content is never rendered as bilingual`）原本期待 `GET …/subtitles?format=bilingual-srt` 的回應內容是 JSON `{ "bilingual": false }`，但 `bilingual-srt` 的回應本體必須是 SRT 檔（OUT-R1、R4）。決定（2026-11-22，依 /goal 採 advisor 建議，待 owner 追認；已修改 `.feature`）：單語時照樣輸出單語 SRT，並用回應標頭 `X-Notesteme-Bilingual: false|true` 表示結果（ASS 也有）；場景最後一步改成 `And the response header "X-Notesteme-Bilingual" contains "false"`。`steps.md` 沒有「回應本文不含」的句型，之後要直接斷言本文時再加。
 - OUT-R8、R13～R15 的 `path` 是伺服器上的檔案路徑。決定（2026-11-22，依 /goal 採 advisor 建議，待 owner 追認）：不套用 GRD-R7 的 inbox 與 `media_roots` 限制，因為 GRD-R7 管的是「新增影音」，而場景本身就用 `/tmp/…`；只收字幕副檔名（`.srt`、`.vtt`、`.ass`、`.ssa`）的一般檔案、副檔名在解析 symlink 之後才檢查（`x.srt -> /etc/shadow` 會被拒絕）、大小有上限、解析失敗的回應不含檔案內容。代價是持有 `ingest`（字幕）或 `admin`（樣式）scope 的 token 可以讓伺服器讀取任何路徑、字幕副檔名的檔案。也可以用 `content` 直接帶檔案內容，CLI 一律這樣送。場景中的 `/tmp/…` 在請求 body 裡也要對應到場景根目錄（`steps.md` 第 4 節已補）。
-- OUT-R9 預覽的 scope：決定（2026-11-22，依 /goal 採 advisor 建議，待 owner 追認）改成 `ingest`，因為預覽會執行 ffmpeg（CPU 與暫存檔）；同時最多 2 個、逾時 30 秒。
-- OUT-R9 預覽沒有影片可以抽幀時（線上影音、只有音訊的本機檔案、影片檔找不到），改用深灰色的合成畫布（1280x720）疊上字幕；預覽的字幕是最接近指定時間的那句，沒有字幕時用範例文字。
+- OUT-R9 預覽的 scope：路由中介層在解碼 body 前驗證 `ingest`（預覽會執行 ffmpeg，每 Pipeline 實例同時最多 2 個），handler 首行驗證 `read`（包含合成畫布暖快取亦不得繞過），缺任一 scope 回 403 與 `required_scope`。
+- OUT-R9 合成範例畫布與快取（Issue #51）：`item` 改為選填；省略 `item`（或影音無可用影片串流時）以白名單 `lavfi` 合成畫布渲染（支援 `background: dark|light|contrast`、`aspect: 16:9|9:16|4:3|21:9`、`sample_mode: bilingual|single`、`source_lang` 與自訂 `sample_text` ≤ 200 runes / 3 行）。每次 200 回應皆帶 `X-Notesteme-Preview-Source: frame|canvas` 與 `X-Notesteme-Preview-Captions: item|sample` 標頭；無 `item` 合成路徑採每 Pipeline 實例有界 LRU 快取（64 筆 / 16 MiB / 單筆 ≤ 2 MiB）與同鍵請求合併；`readPNG` 檢核檔頭尺寸與色彩深度解碼緩衝（≤ 32 MiB）並完整解碼驗證。註：官方 `deploy/docker/Dockerfile` 目前未預裝 `fonts-noto-cjk`，缺少時由 fontconfig 退回系統字型。
 - 內建樣式的語意（OUT-R6）：`default` 是底部、譯文大、原文小的雙語；`translation-top` 把譯文放到畫面上方；`translation-only` 只顯示譯文；`large`、`boxed`（不透明底框）、`minimal` 是尺寸與外框的變化。字型一律留空代表「自動」，依目標語言（譯文行）與原文語言（原文行）帶入（OUT-R7）。匯入 `.ass`（OUT-R8）時，`Default`（沒有就用第一個）樣式當譯文行，下一個樣式當原文行，只有一個樣式時原文行由譯文行縮小產生。
 - OUT-R15 的 `line` 是第幾句字幕（從 1 起算，對應「第幾句有問題」），`file_line` 是檔案中的行號（可能沒有）。
 - 雙語輸出的原文是「影音的原文語言」以外的另一種語言時不成立：目標語言就是影音的原文語言時一律輸出單語；其他情況原文取非 `translated` 變體中處理得最完整的字幕（OUT-R2 的順序）。

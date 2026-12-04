@@ -158,7 +158,7 @@ var messages = map[string]translation{
 	"至少要選一部影音。":                           {"至少要选一个媒体。", "Select at least one item."},
 	"item：找不到這部影音。":                       {"item：找不到这个媒体。", "item: this item was not found."},
 	"at：不是正確的時間。":                         {"at：不是正确的时间。", "at: not a valid time."},
-	"item：請指定影音。":                         {"item：请指定媒体。", "item: specify an item."},
+	"sample_text：範例文字最多 200 個字元、3 行。":     {"sample_text：示例文字最多 200 个字符、3 行。", "sample_text: sample text must be at most 200 characters and 3 lines."},
 	"請提供 path 或 url（擇一）。":                 {"请提供 path 或 url（二选一）。", "Provide either path or url."},
 	"offset_ms 必須是整數。":                    {"offset_ms 必须是整数。", "offset_ms must be an integer."},
 	"align_silence 必須是布林值。":               {"align_silence 必须是布尔值。", "align_silence must be a boolean."},

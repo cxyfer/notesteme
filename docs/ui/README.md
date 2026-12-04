@@ -346,7 +346,7 @@ UI-1～UI-3 疊在這個骨架上。開發方式與專案慣例（目錄、路�
 | 儲存：RFC 7396 merge patch（只送改過的鍵）、422 `errors[].path` 顯示在欄位旁、版本衝突提示 | 完成 | 同上 |
 | 字幕樣式列表（內建在前、自訂在後）、複製成自訂樣式、匯入 .ass（讀檔內容送 `content`） | 完成 | `src/pages/styles` |
 | 字幕樣式編輯：原文行／譯文行／版面三個分頁（鍵盤可切換）、目標語言與原文語言（帶入預設字型）、前端先檢查顏色與範圍、PATCH 只送改過的欄位；內建唯讀 | 完成 | `StyleEditorPage.tsx`、`styleModel.ts` |
-| 預覽：`POST /api/ass-styles/preview` 回 PNG，debounce 300ms、新請求取消舊的；沒選影音、欄位有錯、失敗（「預覽尚未可用：原因」）各有狀態，不假造圖片 | 完成 | `StylePreview.tsx` |
+| 預覽：`POST /api/ass-styles/preview` 回 PNG 與雙來源標頭；無影片預設以合成範例畫布即時預覽（支援背景、比例、單／雙語、自訂範例文字與放大彈窗），可切真實影音影格，debounce 300ms、新請求取消舊的、501/502 框外顯示錯誤原因並提供明確標示之瀏覽器近似預覽 | 完成 | `src/components/{AssStylePreview.tsx,AssStylePreviewModal.tsx,AssStyleApproxPreview.tsx}` |
 | 逐字差異元件（`diffChars`、`DiffText`） | 完成 | `web/shared/src/diff.ts`、`DiffText.tsx` |
 | 被頻道訂閱使用的處理方案，修改前提示受影響的訂閱 | 完成（2026-11-25，見 10.28）：儲存前讀 `GET /api/subscriptions` | `ProfileEditorPage.tsx` |
 | 處理方案刪除、版本紀錄（`GET /api/profiles/{id}/versions`）的檢視與還原 | 未做：pages.md §8 沒有要求，留給之後 | — |
@@ -354,7 +354,7 @@ UI-1～UI-3 疊在這個骨架上。開發方式與專案慣例（目錄、路�
 | 輸出的 `on_user_change`、字幕來源的後備 `language.fallback` | 完成（2026-11-25，見 10.28） | `ProfileEditorPage.tsx`、`profileModel.ts` |
 | 關鍵畫面（frames）與筆記（note）步驟、流程列 | 完成（2026-11-25，見 10.28）：schema 在 M3-S0 就已接受，原本的理由失效 | `ProfileEditorPage.tsx`、`profileModel.ts` |
 | sponsorblock、chapters、summary 步驟 | 不顯示：不在 pages.md §8 的線框中（沒有要求）；原樣保留 | — |
-| 內建樣式用同一張畫面渲染成縮圖並排比較 | 完成（2026-11-25，見 10.28）：選了影音才渲染、進入視窗才載入、一次一張 | `src/pages/styles/BuiltinCompare.tsx` |
+| 內建樣式用同一張畫面渲染成縮圖並排比較（無媒體預設使用範例畫布，支援背景切換、捲入視窗才載入、一次一張與點擊開啟預覽彈窗） | 完成（Issue #51 更新） | `src/pages/styles/BuiltinCompare.tsx` |
 | libass 真實渲染的視覺驗收、CodeMirror 在真實瀏覽器的鍵盤與螢幕閱讀器操作 | owner 手動驗收 | — |
 
 ### 10.9 UI-3a 的決定

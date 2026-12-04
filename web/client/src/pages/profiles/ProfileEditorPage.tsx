@@ -11,7 +11,7 @@
 //   （profile 是它的名稱；null 代表預設處理方案，所以預設處理方案也算）時先確認並列出訂閱；讀不到訂閱時不擋儲存。
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, apiPath } from "../../api/client";
@@ -21,6 +21,7 @@ import { fieldErrorsOf, type FieldErrors } from "../../api/fieldErrors";
 import { queryKeys } from "../../api/queryKeys";
 import { useProviderModels } from "../../api/useProviderModels";
 import {
+  AssStylePreviewModal,
   Button,
   Dialog,
   ErrorCallout,
@@ -29,9 +30,11 @@ import {
   Spinner,
   TextField,
   useToast,
+  type PreviewOptionsState,
 } from "../../components";
 import { usePageTitle } from "../../shell/usePageTitle";
 import { NotFoundContent } from "../NotFoundPage";
+import type { Style } from "../styles/styleModel";
 import { NewProfileDialog } from "./ProfileDialogs";
 import {
   CAPTION_KINDS,
@@ -233,12 +236,15 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
   const errors = fieldErrorsOf(save.error);
   const update = (path: string, value: unknown) =>
     setEdit((e) => ({ ...e, draft: setPath(e.draft, path, value) }));
+  const styleObjects = styles.data?.styles ?? [];
   const ctx: StepCtx = {
     draft,
     update,
     errors,
     prompts: prompts.data?.prompts ?? [],
-    styles: (styles.data?.styles ?? []).map((s) => s.name),
+    styles: styleObjects.map((s) => s.name),
+    styleObjects,
+    formKey,
     templates: (templates.data?.templates ?? []).map((x) => ({ id: x.id, name: x.name })),
   };
   const splitTimingOptions = inheritOptions(t, SPLIT_TIMING, "profiles.splitTiming");
@@ -510,6 +516,8 @@ interface StepCtx {
   errors: FieldErrors;
   prompts: { id: string; kind: string; default_version: number; latest_version: number }[];
   styles: string[];
+  styleObjects: readonly Style[];
+  formKey: number;
   templates: { id: string; name: string }[];
 }
 
@@ -1024,9 +1032,47 @@ function FallbackField({ draft, update, errors }: Pick<StepCtx, "draft" | "updat
   );
 }
 
-function OutputsStep({ draft, update, errors, styles }: StepCtx) {
+function firstLang(v: unknown): string | undefined {
+  if (typeof v === "string" && v.trim()) return v.trim();
+  if (Array.isArray(v)) {
+    for (const entry of v) {
+      if (typeof entry === "string" && entry.trim()) return entry.trim();
+    }
+  }
+  return undefined;
+}
+
+interface OutputPreviewTarget {
+  cardId: number;
+  target: string;
+  formKey: number;
+}
+
+const SAMPLE_PREVIEW_INITIAL_STATE: Partial<PreviewOptionsState> = { sourceMode: "sample" };
+
+function OutputsStep({ draft, update, errors, styles, styleObjects, formKey }: StepCtx) {
   const { t } = useTranslation();
   const outputs = outputsOf(draft);
+  // 穩定卡片識別：刪除較前面的卡片時，正在預覽的卡片仍可精準跟隨原卡。
+  const nextCardIdRef = useRef(outputs.length + 1);
+  const [cardIds, setCardIds] = useState<number[]>(() => outputs.map((_, idx) => idx + 1));
+  const [previewTarget, setPreviewTarget] = useState<OutputPreviewTarget | null>(null);
+
+  const effectiveCardIds =
+    cardIds.length === outputs.length ? cardIds : outputs.map((_, idx) => cardIds[idx] ?? idx + 1);
+
+  const activePreviewIdx =
+    previewTarget && previewTarget.formKey === formKey
+      ? effectiveCardIds.indexOf(previewTarget.cardId)
+      : -1;
+  const activePreviewOutput = activePreviewIdx >= 0 ? outputs[activePreviewIdx] : undefined;
+  const previewValid =
+    previewTarget !== null &&
+    activePreviewIdx >= 0 &&
+    activePreviewOutput !== undefined &&
+    str(activePreviewOutput.target) === previewTarget.target &&
+    previewTarget.target !== "vault";
+
   // vault 與 hook 只能選用設定檔定義的 id（VAULT-R1、R10）
   const vaults = useVaults();
   const hooks = useHooks();
@@ -1034,7 +1080,10 @@ function OutputsStep({ draft, update, errors, styles }: StepCtx) {
   const hookIds = (hooks.data?.hooks ?? []).map((h) => h.id);
   const setOutputs = (next: Record<string, unknown>[]) =>
     update("outputs", next.length ? next : undefined);
-  const setAt = (i: number, key: string, value: unknown) =>
+  const setAt = (i: number, key: string, value: unknown) => {
+    if (key === "target" && previewTarget && effectiveCardIds[i] === previewTarget.cardId) {
+      setPreviewTarget(null);
+    }
     setOutputs(
       outputs.map((o, j) => {
         if (j !== i) return o;
@@ -1046,17 +1095,56 @@ function OutputsStep({ draft, update, errors, styles }: StepCtx) {
         return n;
       }),
     );
+  };
+
+  function addOutput() {
+    const id = nextCardIdRef.current++;
+    setCardIds([...effectiveCardIds, id]);
+    setOutputs([...outputs, NEW_OUTPUT]);
+  }
+
+  function removeOutput(i: number) {
+    if (previewTarget && effectiveCardIds[i] === previewTarget.cardId) {
+      setPreviewTarget(null);
+    }
+    setCardIds(effectiveCardIds.filter((_, j) => j !== i));
+    setOutputs(outputs.filter((_, j) => j !== i));
+  }
+
+  function applyOutputStyle(
+    cardId: number,
+    expectedTarget: string,
+    expectedFormKey: number,
+    next: string,
+  ) {
+    if (expectedFormKey !== formKey) return;
+    const index = effectiveCardIds.indexOf(cardId);
+    if (index < 0 || str(outputs[index]?.target) !== expectedTarget || expectedTarget === "vault") {
+      return;
+    }
+    const curRaw = str(outputs[index]?.style);
+    const curEffective = curRaw || "default";
+    if (next === curEffective) return;
+    setAt(index, "style", next === "default" && curRaw === "" ? undefined : next);
+  }
+
+  const profileTargetLang = firstLang(getPath(draft, P.targets));
+  const previewSampleLang = activePreviewOutput
+    ? (firstLang(activePreviewOutput.lang) ?? profileTargetLang)
+    : profileTargetLang;
+
   return (
     <div className="form-stack">
       {outputs.length === 0 && <p className="secondary">{t("profiles.outputsEmpty")}</p>}
       {errors.outputs && <p className="field__error">{errors.outputs}</p>}
       {outputs.map((o, i) => {
+        const cardId = effectiveCardIds[i]!;
         const p = `outputs.${i}`;
         const formats = Array.isArray(o.formats) ? (o.formats as string[]) : [];
         const isVault = o.target === "vault";
         const chosenHooks = Array.isArray(o.hooks) ? (o.hooks as string[]) : [];
         return (
-          <fieldset key={i} className="output-card">
+          <fieldset key={cardId} className="output-card">
             <legend className="output-card__title">{t("profiles.outputN", { n: i + 1 })}</legend>
             <div className="form-grid">
               <SelectField
@@ -1106,19 +1194,33 @@ function OutputsStep({ draft, update, errors, styles }: StepCtx) {
                 />
               )}
               {!isVault && (
-                <SelectField
-                  label={t("profiles.field.style")}
-                  value={str(o.style)}
-                  onChange={(e) => setAt(i, "style", e.target.value || undefined)}
-                  options={[
-                    { value: "", label: t("profiles.styleDefault") },
-                    ...styles.map((s) => ({ value: s, label: s })),
-                    ...(str(o.style) && !styles.includes(str(o.style))
-                      ? [{ value: str(o.style), label: str(o.style) }]
-                      : []),
-                  ]}
-                  error={errors[`${p}.style`]}
-                />
+                <div className="style-select-row">
+                  <SelectField
+                    label={t("profiles.field.style")}
+                    value={str(o.style)}
+                    onChange={(e) => setAt(i, "style", e.target.value || undefined)}
+                    options={[
+                      { value: "", label: t("profiles.styleDefault") },
+                      ...styles.map((s) => ({ value: s, label: s })),
+                      ...(str(o.style) && !styles.includes(str(o.style))
+                        ? [{ value: str(o.style), label: str(o.style) }]
+                        : []),
+                    ]}
+                    error={errors[`${p}.style`]}
+                  />
+                  <Button
+                    variant="text"
+                    onClick={() =>
+                      setPreviewTarget({
+                        cardId,
+                        target: str(o.target),
+                        formKey,
+                      })
+                    }
+                  >
+                    {t("profiles.previewStyle")}
+                  </Button>
+                </div>
               )}
             </div>
             <SelectField
@@ -1193,15 +1295,35 @@ function OutputsStep({ draft, update, errors, styles }: StepCtx) {
                 )}
               </fieldset>
             )}
-            <Button variant="text" onClick={() => setOutputs(outputs.filter((_, j) => j !== i))}>
+            <Button variant="text" onClick={() => removeOutput(i)}>
               {t("profiles.outputRemove", { n: i + 1 })}
             </Button>
           </fieldset>
         );
       })}
-      <Button variant="text" onClick={() => setOutputs([...outputs, NEW_OUTPUT])}>
+      <Button variant="text" onClick={addOutput}>
         {t("profiles.outputAdd")}
       </Button>
+      <AssStylePreviewModal
+        open={previewValid}
+        onOpenChange={(o) => !o && setPreviewTarget(null)}
+        style={str(activePreviewOutput?.style) || "default"}
+        styles={styleObjects}
+        initialState={SAMPLE_PREVIEW_INITIAL_STATE}
+        sampleDefaultLang={previewSampleLang}
+        onApplyStyle={
+          previewTarget
+            ? (next) =>
+                applyOutputStyle(
+                  previewTarget.cardId,
+                  previewTarget.target,
+                  previewTarget.formKey,
+                  next,
+                )
+            : undefined
+        }
+        showEditLink={true}
+      />
     </div>
   );
 }

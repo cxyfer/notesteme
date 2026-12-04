@@ -1,14 +1,19 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cxyfer/notesteme/internal/auth"
@@ -324,23 +329,37 @@ func quote(s string) string { b, _ := json.Marshal(s); return string(b) }
 
 // pngRunner 是 ffmpeg 與 ffprobe 的替身：預覽呼叫在工作目錄寫出 out.png。
 type pngRunner struct {
+	mu    sync.Mutex
 	fail  bool
 	ass   string
 	calls int
 }
 
-var apiPNG = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 16)...)
+var apiPNG = func() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.Set(0, 0, color.RGBA{R: 32, G: 32, B: 32, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}()
 
 func (p *pngRunner) Run(_ context.Context, c toolexec.Cmd) (toolexec.Result, error) {
 	if strings.HasSuffix(c.Path, "ffprobe") {
 		return toolexec.Result{}, nil
 	}
+	p.mu.Lock()
 	p.calls++
-	if p.fail {
+	fail := p.fail
+	p.mu.Unlock()
+	if fail {
 		return toolexec.Result{ExitCode: 1, Stderr: []byte("No such filter: 'ass'\n")}, nil
 	}
 	b, _ := os.ReadFile(filepath.Join(c.Dir, "s.ass"))
+	p.mu.Lock()
 	p.ass = string(b)
+	p.mu.Unlock()
 	return toolexec.Result{}, os.WriteFile(filepath.Join(c.Dir, "out.png"), apiPNG, 0o600)
 }
 
@@ -361,17 +380,55 @@ func newPreviewAPIRig(t *testing.T, pr *pngRunner) *itemsRig {
 
 func TestAssStylePreview(t *testing.T) {
 	pr := &pngRunner{}
-	r := newPreviewAPIRig(t, pr)
+	var authSvc *auth.Service
+	dir := t.TempDir()
+	cfg := map[string]string{}
+	for _, name := range []string{"ffmpeg", "ffprobe"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cfg[name] = p
+	}
+	tool := media.New(pr, toolexec.Resolver{Config: cfg, Vars: map[string]string{}})
+	r := newItemsRig(t, func(d *pipeline.Deps) { d.Media = tool; d.Files = pathguard.Unrestricted() })
 	id := r.ingestOne(abcURL)
 
-	rec := r.owner("POST", "/api/ass-styles/preview", `{"style":"large","item":"yt:abc123xxxxx","at":"00:00:03"}`)
-	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || !strings.HasPrefix(rec.Body.String(), "\x89PNG") {
+	// 0) StyleBody 自動字型標記：內建為 true，自訂明填字型為 false（omitempty）。
+	defStyle := decode[StyleBody](t, r.owner("GET", "/api/ass-styles/default?lang=ja", ""))
+	if !defStyle.PrimaryFontAuto || !defStyle.TranslationFontAuto {
+		t.Errorf("內建樣式應標記自動字型：%+v", defStyle)
+	}
+	recCreate := r.owner("POST", "/api/ass-styles", `{"name":"fixed-font","primary":{"font":"Noto Sans"}}`)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("建立自訂樣式失敗 = %d %s", recCreate.Code, recCreate.Body)
+	}
+	customStyle := decode[StyleBody](t, recCreate)
+	if customStyle.PrimaryFontAuto || !customStyle.TranslationFontAuto {
+		t.Errorf("明填 primary.font 應回報 primary_font_auto=false, translation_font_auto=true：%+v", customStyle)
+	}
+
+	// 1) 無 item 合成範例畫布（{} 與 {"background":null}）皆回 200 PNG 與雙來源標頭。
+	rec := r.owner("POST", "/api/ass-styles/preview", `{}`)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" ||
+		rec.Header().Get("X-Notesteme-Preview-Source") != "canvas" ||
+		rec.Header().Get("X-Notesteme-Preview-Captions") != "sample" {
+		t.Fatalf("{} 合成預覽 = %d %s", rec.Code, rec.Header())
+	}
+	recNull := r.owner("POST", "/api/ass-styles/preview", `{"background":null}`)
+	if recNull.Code != http.StatusOK || recNull.Header().Get("X-Notesteme-Preview-Source") != "canvas" || recNull.Header().Get("X-Notesteme-Preview-Captions") != "sample" {
+		t.Fatalf("background:null 應寬容為預設並回 200：%d %s", recNull.Code, recNull.Body)
+	}
+
+	// 2) 指定影音項目與 patch 預覽（不寫回樣式），回報 canvas + item。
+	rec = r.owner("POST", "/api/ass-styles/preview", `{"style":"large","item":"yt:abc123xxxxx","at":"00:00:03"}`)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || !strings.HasPrefix(rec.Body.String(), "\x89PNG") ||
+		rec.Header().Get("X-Notesteme-Preview-Source") != "canvas" || rec.Header().Get("X-Notesteme-Preview-Captions") != "item" {
 		t.Fatalf("預覽 = %d %s %q", rec.Code, rec.Header(), rec.Body.String())
 	}
 	if !strings.Contains(pr.ass, "[V4+ Styles]") || !strings.Contains(pr.ass, "Dialogue:") || !strings.Contains(pr.ass, "two") {
 		t.Errorf("預覽用的 ASS：\n%s", pr.ass)
 	}
-	// 用影音 ID、暫時的 patch 也可以；預設樣式是 default。
 	rec = r.owner("POST", "/api/ass-styles/preview", `{"item":"`+id+`","patch":{"translation":{"size":99}}}`)
 	if rec.Code != http.StatusOK || !strings.Contains(pr.ass, ",99,") {
 		t.Errorf("patch 預覽 = %d %s\n%s", rec.Code, rec.Body, pr.ass)
@@ -380,25 +437,86 @@ func TestAssStylePreview(t *testing.T) {
 		t.Error("預覽的 patch 不應寫入樣式")
 	}
 
-	// 輸入錯誤 422：沒有 item、不存在的樣式或影音、壞時間、patch 不合法。
+	// 3) 400：空 body 與壞 JSON。
+	for _, b := range []string{"", `{"broken":`} {
+		if rec = r.owner("POST", "/api/ass-styles/preview", b); rec.Code != http.StatusBadRequest {
+			t.Errorf("%q = %d %s，預期 400", b, rec.Code, rec.Body)
+		}
+	}
+
+	// 4) 422：未知欄位、明確空字串 enum、非法 enum、不存在樣式/影音、壞時間（含無 item）、壞 patch、超限 sample_text（含 single 模式 primary）。
+	over200 := strings.Repeat("a", 201)
 	for _, b := range []string{
-		`{}`,
+		`{"unknown_field":1}`,
+		`{"background":""}`,
+		`{"aspect":"1:1"}`,
+		`{"sample_mode":"dual"}`,
 		`{"item":"` + id + `","style":"nope"}`,
 		`{"item":"yt:zzzzzzzzzzz"}`,
+		`{"at":"later"}`,
 		`{"item":"` + id + `","at":"later"}`,
 		`{"item":"` + id + `","patch":{"translation":{"size":-1}}}`,
+		`{"sample_text":{"translation":"` + over200 + `"}}`,
+		`{"sample_text":{"translation":"1\n2\n3\n4"}}`,
+		`{"sample_mode":"single","sample_text":{"primary":"` + over200 + `"}}`,
 	} {
 		if rec = r.owner("POST", "/api/ass-styles/preview", b); rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s = %d %s，預期 422", b, rec.Code, rec.Body)
 		}
 	}
 
-	// ffmpeg 失敗（例如沒有 libass）：502，不回傳 stderr。
+	// 5) 完整 scope 矩陣（含暖快取狀態下仍強制檢查 read scope）。
+	rAuth := newItemsRigAPI(t, func(d *Deps) {
+		authSvc = d.Auth
+	})
+	_ = rAuth
+	// 用帶 Media 的 rig 測完整 scope 矩陣
+	var svc *auth.Service
+	rScope := newItemsRigAPI(t, func(d *Deps) {
+		svc = d.Auth
+		d.Pipeline = pipeline.New(pipeline.Deps{
+			Store: r.st, DataDir: t.TempDir(), Media: tool, Files: pathguard.Unrestricted(),
+		})
+	})
+	mkTok := func(name string, scopes ...string) string {
+		ct, err := svc.CreateToken(context.Background(), name, scopes, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ct.Token
+	}
+	tokIngestOnly := mkTok("ingest-only", auth.ScopeIngest)
+	tokReadOnly := mkTok("read-only", auth.ScopeRead)
+	tokBoth := mkTok("ingest-read", auth.ScopeIngest, auth.ScopeRead)
+
+	// 先以 ingest+read 暖起 {} 合成快取
+	if rec := rScope.do("POST", "/api/ass-styles/preview", `{}`, withBearer(tokBoth)); rec.Code != http.StatusOK {
+		t.Fatalf("ingest+read 預覽失敗 = %d %s", rec.Code, rec.Body)
+	}
+	// 未登入 -> 401
+	if rec := rScope.do("POST", "/api/ass-styles/preview", `{}`, nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("未登入應回 401，實際 %d", rec.Code)
+	}
+	// 缺 ingest + 壞 JSON -> 403 required_scope: ingest（先驗 ingest 再讀 body）
+	recNoIngest := rScope.do("POST", "/api/ass-styles/preview", `{"broken":`, withBearer(tokReadOnly))
+	if e := decodeError(t, recNoIngest.Body.Bytes()); recNoIngest.Code != http.StatusForbidden || e.RequiredScope != auth.ScopeIngest {
+		t.Errorf("缺 ingest 應回 403 ingest：%d %s", recNoIngest.Code, recNoIngest.Body)
+	}
+	// 僅 ingest + 合法 {}（即使快取已暖）-> 403 required_scope: read
+	recNoRead := rScope.do("POST", "/api/ass-styles/preview", `{}`, withBearer(tokIngestOnly))
+	if e := decodeError(t, recNoRead.Body.Bytes()); recNoRead.Code != http.StatusForbidden || e.RequiredScope != auth.ScopeRead {
+		t.Errorf("僅 ingest 於暖快取仍應回 403 read：%d %s", recNoRead.Code, recNoRead.Body)
+	}
+
+	// 6) ffmpeg 失敗（例如沒有 libass）：502，不回傳 stderr。
+	pr.mu.Lock()
 	pr.fail = true
+	pr.mu.Unlock()
 	rec = r.owner("POST", "/api/ass-styles/preview", `{"item":"`+id+`"}`)
 	if e := decodeError(t, rec.Body.Bytes()); rec.Code != http.StatusBadGateway || e.Code != CodeUpstream || strings.Contains(rec.Body.String(), "No such filter") {
 		t.Errorf("ffmpeg 失敗 = %d %s", rec.Code, rec.Body)
 	}
+	_ = authSvc
 }
 
 // OUT-R11：GET /api/items/:id/outputs 列出寫出的檔案；沒有時是空陣列（不是 null），垃圾桶中的影音回 404。

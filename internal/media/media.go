@@ -39,6 +39,9 @@ const formatWhitelist = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,ogg,wav,flac,
 // Probe 回傳的錯誤包裝了它，並帶 errclass permanent；用 errors.Is 辨識。
 var ErrNotMedia = errors.New("沒有音訊或影片")
 
+// ErrNoLibass 表示 ffmpeg 缺少 ass 濾鏡（沒有編譯 libass）。
+var ErrNoLibass = errors.New("ffmpeg 缺少 ass 濾鏡")
+
 const msgNotMedia = "這個檔案沒有音訊或影片，無法處理。"
 
 const (
@@ -392,25 +395,80 @@ func lastLine(b []byte) string {
 const (
 	PreviewASSName = "s.ass"
 	PreviewPNGName = "out.png"
-	// previewCanvas 是沒有影片可用時的合成畫布：深灰色、1280x720、1 幀。
-	previewCanvas = "color=c=0x202020:s=1280x720:r=1:d=1"
+	// previewContrastFilter 是左右明暗對照畫布的固定濾鏡鏈：先畫右半亮面，再疊上字幕。
+	previewContrastFilter = "drawbox=x=iw/2:y=0:w=iw/2:h=ih:color=0xE2E6EC:t=fill,ass=" + PreviewASSName
 )
+
+// CanvasOptions 是無影片時合成畫布的選項；所有值都經白名單常數查表，絕不將任意字串拼入濾鏡。
+type CanvasOptions struct {
+	Background string // "" / "dark" | "light" | "contrast"
+	Aspect     string // "" / "16:9" | "9:16" | "4:3" | "21:9"
+}
+
+// noAssFilterRe 精確匹配 ffmpeg 缺少 ass 濾鏡的錯誤行，不誤判 'ass.extra'、'assault' 或 'drawbox'。
+var noAssFilterRe = regexp.MustCompile(`(?i)No such filter:\s*(?:'ass'|"ass"|ass(?:\s|$|[,:;]))`)
+
+func findNoAssFilterLine(b []byte) (string, bool) {
+	for _, line := range strings.Split(string(b), "\n") {
+		l := strings.TrimSpace(line)
+		if l != "" && noAssFilterRe.MatchString(l) {
+			return l, true
+		}
+	}
+	return "", false
+}
+
+func canvasSize(aspect string) string {
+	switch aspect {
+	case "9:16":
+		return "720x1280"
+	case "4:3":
+		return "960x720"
+	case "21:9":
+		return "1280x548"
+	default:
+		return "1280x720"
+	}
+}
+
+func canvasInputAndFilter(canvas CanvasOptions) (input, vf string) {
+	size := canvasSize(canvas.Aspect)
+	switch canvas.Background {
+	case "light":
+		return "color=c=0xE2E5EA:s=" + size + ":r=1:d=1", "ass=" + PreviewASSName
+	case "contrast":
+		return "color=c=0x1E2229:s=" + size + ":r=1:d=1", previewContrastFilter
+	default:
+		return "color=c=0x202020:s=" + size + ":r=1:d=1", "ass=" + PreviewASSName
+	}
+}
 
 // previewOutArgs 是預覽的輸出參數：用 libass 把 s.ass 疊在畫面上，輸出一張 PNG。
 func previewOutArgs() []string {
-	return []string{"-vf", "ass=" + PreviewASSName, "-frames:v", "1", "-an", "-sn", "-dn", "-update", "1", "-c:v", "png", "-y", PreviewPNGName}
+	return previewOutArgsWithFilter("ass=" + PreviewASSName)
+}
+
+func previewOutArgsWithFilter(vf string) []string {
+	return []string{"-vf", vf, "-frames:v", "1", "-an", "-sn", "-dn", "-update", "1", "-c:v", "png", "-y", PreviewPNGName}
 }
 
 // RenderSubtitleFrame 用 ffmpeg + libass 把 dir/s.ass 渲染到一個畫面，寫成 dir/out.png（OUT-R9）。
 // in 是要抽幀的影片（絕對路徑），atS 是抽幀的時間（秒）；in 為空字串時改用合成的深灰色畫布。
 // dir 必須是呼叫端建立的專用目錄（絕對路徑）：ffmpeg 以它為工作目錄，s.ass 與 out.png 都用相對路徑。
 func (t *Tool) RenderSubtitleFrame(ctx context.Context, dir, in string, atS float64) error {
+	return t.RenderSubtitleFrameWithCanvas(ctx, dir, in, atS, CanvasOptions{})
+}
+
+// RenderSubtitleFrameWithCanvas 與 RenderSubtitleFrame 相同，但在 in 為空時依白名單 canvas 設定合成畫布背景與比例。
+// in 非空時固定對本機影片抽幀並只套用 ass=s.ass，不套用 canvas 選項。
+func (t *Tool) RenderSubtitleFrameWithCanvas(ctx context.Context, dir, in string, atS float64, canvas CanvasOptions) error {
 	if err := requireAbs(dir); err != nil {
 		return err
 	}
 	var args []string
 	if in == "" {
-		args = append([]string{"-nostdin", "-hide_banner", "-v", "error", "-f", "lavfi", "-i", previewCanvas}, previewOutArgs()...)
+		input, vf := canvasInputAndFilter(canvas)
+		args = append([]string{"-nostdin", "-hide_banner", "-v", "error", "-f", "lavfi", "-i", input}, previewOutArgsWithFilter(vf)...)
 	} else {
 		if err := requireAbs(in); err != nil {
 			return err
@@ -422,9 +480,15 @@ func (t *Tool) RenderSubtitleFrame(ctx context.Context, dir, in string, atS floa
 		return err
 	}
 	if res.ExitCode != 0 {
+		detail := lastLine(res.Stderr)
+		errVal := errors.New("ffmpeg 渲染預覽失敗")
+		if line, ok := findNoAssFilterLine(res.Stderr); ok {
+			detail = line
+			errVal = ErrNoLibass
+		}
 		return &errclass.Error{
-			Class: errclass.ClassPermanent, Source: "ffmpeg", ExitCode: res.ExitCode, Detail: lastLine(res.Stderr),
-			Err: errors.New("ffmpeg 渲染預覽失敗"),
+			Class: errclass.ClassPermanent, Source: "ffmpeg", ExitCode: res.ExitCode, Detail: detail,
+			Err: errVal,
 		}
 	}
 	return nil

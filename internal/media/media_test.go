@@ -457,12 +457,86 @@ func TestRenderSubtitleFrameArgv(t *testing.T) {
 		}
 	}
 
-	// 結束碼非 0 是 permanent，並帶 stderr 的最後一行（例如缺少 libass）。
+	// 結束碼非 0 是 permanent，並帶 stderr 的命中行（例如缺少 libass）。
 	fr = &fakeRunner{res: toolexec.Result{ExitCode: 1, Stderr: []byte("No such filter: 'ass'\n")}}
 	err := newTool(t, fr).RenderSubtitleFrame(ctx, "/d/tmp/x", "", 0)
 	var ce *errclass.Error
-	if !errors.As(err, &ce) || ce.Class != errclass.ClassPermanent || !strings.Contains(ce.Detail, "No such filter") {
+	if !errors.As(err, &ce) || ce.Class != errclass.ClassPermanent || !errors.Is(err, ErrNoLibass) || !strings.Contains(ce.Detail, "No such filter") {
 		t.Errorf("ffmpeg 失敗 err = %v", err)
+	}
+
+	// 多行 FFmpeg 6/7 stderr（後面有摘要行）仍可精準辨識 ErrNoLibass 並保留命中行；類似前綴或其他濾鏡不誤判。
+	for _, tc := range []struct {
+		name     string
+		stderr   string
+		wantNoLA bool
+		wantDet  string
+	}{
+		{"多行單引號", "[AVFilterGraph] No such filter: 'ass'\nError opening output files: Filter not found\n", true, "No such filter: 'ass'"},
+		{"雙引號", "No such filter: \"ass\"\nError initializing complex filters\n", true, `No such filter: "ass"`},
+		{"裸名稱加逗號", "No such filter: ass, aborting\nSummary line\n", true, "No such filter: ass, aborting"},
+		{"前綴不誤判 ass.extra", "No such filter: 'ass.extra'\nError opening output files\n", false, "Error opening output files"},
+		{"前綴不誤判 assault", "No such filter: 'assault'\nError opening output files\n", false, "Error opening output files"},
+		{"無關濾鏡 drawbox", "No such filter: 'drawbox'\nError opening output files\n", false, "Error opening output files"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fr := &fakeRunner{res: toolexec.Result{ExitCode: 1, Stderr: []byte(tc.stderr)}}
+			err := newTool(t, fr).RenderSubtitleFrameWithCanvas(ctx, "/d/tmp/x", "", 0, CanvasOptions{})
+			var ce *errclass.Error
+			if !errors.As(err, &ce) || ce.Class != errclass.ClassPermanent {
+				t.Fatalf("預期 permanent errclass.Error，實際 %v", err)
+			}
+			if got := errors.Is(err, ErrNoLibass); got != tc.wantNoLA {
+				t.Errorf("errors.Is(ErrNoLibass) = %v, want %v (detail=%q)", got, tc.wantNoLA, ce.Detail)
+			}
+			if !strings.Contains(ce.Detail, tc.wantDet) {
+				t.Errorf("ce.Detail = %q, want contains %q", ce.Detail, tc.wantDet)
+			}
+		})
+	}
+
+	// 合成畫布白名單：background × aspect 與未知值退回預設；本機影片忽略 canvas。
+	aspectSizes := map[string]string{
+		"":      "1280x720",
+		"16:9":  "1280x720",
+		"9:16":  "720x1280",
+		"4:3":   "960x720",
+		"21:9":  "1280x548",
+		"other": "1280x720",
+	}
+	bgSpec := map[string]struct{ color, vf string }{
+		"":         {"0x202020", "ass=s.ass"},
+		"dark":     {"0x202020", "ass=s.ass"},
+		"light":    {"0xE2E5EA", "ass=s.ass"},
+		"contrast": {"0x1E2229", "drawbox=x=iw/2:y=0:w=iw/2:h=ih:color=0xE2E6EC:t=fill,ass=s.ass"},
+		"evil;rm":  {"0x202020", "ass=s.ass"},
+	}
+	for bg, bs := range bgSpec {
+		for aspect, size := range aspectSizes {
+			fr := &fakeRunner{}
+			tl := newTool(t, fr)
+			if err := tl.RenderSubtitleFrameWithCanvas(ctx, "/d/tmp/c", "", 0, CanvasOptions{Background: bg, Aspect: aspect}); err != nil {
+				t.Fatalf("bg=%q aspect=%q: %v", bg, aspect, err)
+			}
+			wantArgs := []string{
+				"-nostdin", "-hide_banner", "-v", "error", "-f", "lavfi", "-i", "color=c=" + bs.color + ":s=" + size + ":r=1:d=1",
+				"-vf", bs.vf, "-frames:v", "1", "-an", "-sn", "-dn", "-update", "1", "-c:v", "png", "-y", "out.png",
+			}
+			if !reflect.DeepEqual(fr.calls[0].Args, wantArgs) {
+				t.Errorf("bg=%q aspect=%q args = %v\nwant %v", bg, aspect, fr.calls[0].Args, wantArgs)
+			}
+		}
+	}
+	// 本機影片固定使用 ass=s.ass，即使傳入 contrast/9:16 亦絕不套用 drawbox。
+	fr = &fakeRunner{}
+	tl = newTool(t, fr)
+	if err := tl.RenderSubtitleFrameWithCanvas(ctx, "/d/tmp/v", "/d/in.mp4", 1.5, CanvasOptions{Background: "contrast", Aspect: "9:16"}); err != nil {
+		t.Fatal(err)
+	}
+	wantVid := append([]string{"-nostdin", "-hide_banner", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", fw,
+		"-ss", "1.500", "-i", "/d/in.mp4"}, out...)
+	if !reflect.DeepEqual(fr.calls[0].Args, wantVid) {
+		t.Errorf("影片不應套用 canvas：%v\nwant %v", fr.calls[0].Args, wantVid)
 	}
 }
 

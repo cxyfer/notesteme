@@ -16,7 +16,7 @@ import (
 )
 
 // 這個檔案是 ASS 樣式庫的路由（OUT-R6～R9）：列出、讀取、建立（複製）、修改、從 .ass 檔匯入與預覽。
-// scope：讀取與預覽用 read（預覽會執行 ffmpeg，同時最多 maxPreviews 個）；建立、修改、匯入用 admin。
+// scope：讀取用 read；預覽需同時具備 ingest 與 read（路由中介層先驗 ingest、handler 首行驗 read，預覽會執行 ffmpeg，每 Pipeline 實例併發上限 2）；建立、修改、匯入用 admin。
 
 func (rt *routes) registerAssStyles(api huma.API) {
 	registerScoped(api, huma.Operation{
@@ -37,8 +37,34 @@ func (rt *routes) registerAssStyles(api huma.API) {
 		Summary: "修改自訂樣式（沒有出現的欄位維持原值）；內建樣式回 409 builtin_style（OUT-R6）",
 	}, auth.ScopeAdmin, rt.patchAssStyle)
 	registerScoped(api, huma.Operation{
-		OperationID: "ass-styles-preview", Method: http.MethodPost, Path: "/api/ass-styles/preview",
-		Summary: "用 ffmpeg + libass 把樣式渲染在影音指定時間的畫面上，回傳 PNG（OUT-R9）", DefaultStatus: http.StatusOK,
+		OperationID:   "ass-styles-preview",
+		Method:        http.MethodPost,
+		Path:          "/api/ass-styles/preview",
+		Summary:       "用 ffmpeg + libass 渲染 ASS 樣式預覽並回傳 PNG；未指定 item 時於合成範例畫布渲染範例字幕（OUT-R9）",
+		DefaultStatus: http.StatusOK,
+		Responses: map[string]*huma.Response{
+			"200": {
+				Description: "PNG 預覽圖",
+				Content: map[string]*huma.MediaType{
+					"image/png": {
+						Schema: &huma.Schema{Type: huma.TypeString, Format: "binary"},
+					},
+				},
+				Headers: map[string]*huma.Param{
+					"Content-Disposition":    {Schema: &huma.Schema{Type: huma.TypeString}},
+					"X-Content-Type-Options": {Schema: &huma.Schema{Type: huma.TypeString}},
+					"Cache-Control":          {Schema: &huma.Schema{Type: huma.TypeString}},
+					"X-Notesteme-Preview-Source": {
+						Required: true,
+						Schema:   &huma.Schema{Type: huma.TypeString, Enum: []any{"frame", "canvas"}},
+					},
+					"X-Notesteme-Preview-Captions": {
+						Required: true,
+						Schema:   &huma.Schema{Type: huma.TypeString, Enum: []any{"item", "sample"}},
+					},
+				},
+			},
+		},
 	}, auth.ScopeIngest, rt.previewAssStyle)
 	registerScoped(api, huma.Operation{
 		OperationID: "ass-styles-import", Method: http.MethodPost, Path: "/api/ass-styles/import",
@@ -55,17 +81,30 @@ const maxStyleImportBytes = 2 << 20
 
 // StyleBody 是樣式的回應：id 與 name 相同；字型已依 lang 帶入（沒有指定 lang 時用 Noto Sans）。
 type StyleBody struct {
-	ID          string             `json:"id"`
-	Name        string             `json:"name"`
-	Builtin     bool               `json:"builtin" doc:"內建的樣式不能修改，只能複製成自訂樣式"`
-	Primary     subtitle.ASSLine   `json:"primary" doc:"原文行"`
-	Translation subtitle.ASSLine   `json:"translation" doc:"譯文行"`
-	Layout      subtitle.ASSLayout `json:"layout" doc:"版面"`
+	ID                  string             `json:"id"`
+	Name                string             `json:"name"`
+	Builtin             bool               `json:"builtin" doc:"內建的樣式不能修改，只能複製成自訂樣式"`
+	Primary             subtitle.ASSLine   `json:"primary" doc:"原文行"`
+	Translation         subtitle.ASSLine   `json:"translation" doc:"譯文行"`
+	Layout              subtitle.ASSLayout `json:"layout" doc:"版面"`
+	PrimaryFontAuto     bool               `json:"primary_font_auto,omitempty" doc:"原文行字型為自動（未明確指定，依語言套用預設字型）"`
+	TranslationFontAuto bool               `json:"translation_font_auto,omitempty" doc:"譯文行字型為自動（未明確指定，依語言套用預設字型）"`
 }
 
 func toStyleBody(st assstyle.Style, lang, sourceLang string) StyleBody {
+	primaryAuto := st.Primary.Font == ""
+	translationAuto := st.Translation.Font == ""
 	a := assstyle.ResolveFonts(st.ASS(), lang, sourceLang)
-	return StyleBody{ID: st.ID, Name: st.Name, Builtin: st.Builtin, Primary: a.Primary, Translation: a.Translation, Layout: a.Layout}
+	return StyleBody{
+		ID:                  st.ID,
+		Name:                st.Name,
+		Builtin:             st.Builtin,
+		Primary:             a.Primary,
+		Translation:         a.Translation,
+		Layout:              a.Layout,
+		PrimaryFontAuto:     primaryAuto,
+		TranslationFontAuto: translationAuto,
+	}
 }
 
 func (rt *routes) assStylesOr500(ctx context.Context) (*assstyle.Service, error) {
@@ -234,18 +273,24 @@ func (rt *routes) importAssStyle(ctx context.Context, in *importAssStyleInput) (
 	return &assStyleOutput{Body: toStyleBody(st, "", "")}, nil
 }
 
-// maxPreviews 是同時進行的預覽（ffmpeg）數量上限；多的請求排隊等待。
-const maxPreviews = 2
-
-var previewSlots = make(chan struct{}, maxPreviews)
+// PreviewSampleText 是預覽範例字幕的自訂文字。
+type PreviewSampleText struct {
+	Translation string `json:"translation,omitempty" doc:"自訂範例譯文（正規化後最多 200 個字元、3 行）；留空時依語言使用內建範例"`
+	Primary     string `json:"primary,omitempty" doc:"自訂範例原文（雙語模式有效，正規化後最多 200 個字元、3 行）；留空時依語言使用內建範例"`
+}
 
 type previewInput struct {
 	Body struct {
-		Style string          `json:"style,omitempty" doc:"樣式名稱，預設 default"`
-		Item  string          `json:"item,omitempty" doc:"影音的 ID 或短代號（例如 yt:abc123xxxxx）"`
-		At    string          `json:"at,omitempty" doc:"畫面的時間，HH:MM:SS(.mmm) 或秒數，預設 0；也決定預覽用哪一句字幕"`
-		Lang  string          `json:"lang,omitempty" doc:"目標語言；沒有指定時用影音最近的譯文語言"`
-		Patch *assstyle.Patch `json:"patch,omitempty" doc:"套用在樣式上的暫時修改（還沒儲存的調整）；不會寫入樣式"`
+		Style      string             `json:"style,omitempty" doc:"樣式名稱，預設 default"`
+		Item       string             `json:"item,omitempty" doc:"影音的 ID 或短代號（選填；省略時使用合成範例畫布與範例字幕）"`
+		At         string             `json:"at,omitempty" doc:"畫面的時間，HH:MM:SS(.mmm) 或秒數，預設 0；僅指定 item 時套用，無 item 時仍驗證格式"`
+		Lang       string             `json:"lang,omitempty" doc:"目標語言（譯文行預設字型與範例語言）；無 item 且省略時預設 zh-Hant"`
+		SourceLang string             `json:"source_lang,omitempty" doc:"原文語言（原文行預設字型與範例語言）；無 item 且省略時預設 en"`
+		Patch      *assstyle.Patch    `json:"patch,omitempty" doc:"套用在樣式上的暫時草稿修改；不會寫入樣式"`
+		Background string             `json:"background,omitempty" enum:"dark,light,contrast" doc:"合成畫布背景：dark（預設）、light、contrast（左右明暗對照）"`
+		Aspect     string             `json:"aspect,omitempty" enum:"16:9,9:16,4:3,21:9" doc:"無 item 時合成畫布比例，預設 16:9（1280×720）"`
+		SampleMode string             `json:"sample_mode,omitempty" enum:"bilingual,single" doc:"範例字幕模式：bilingual（預設）或 single"`
+		SampleText *PreviewSampleText `json:"sample_text,omitempty" doc:"範例字幕覆寫文字"`
 	}
 }
 
@@ -261,9 +306,6 @@ func (rt *routes) previewAssStyle(ctx context.Context, in *previewInput) (*huma.
 		return nil, rt.noPipeline(ctx)
 	}
 	b := in.Body
-	if b.Item == "" {
-		return nil, invalidInput("item：請指定影音。")
-	}
 	name := b.Style
 	if name == "" {
 		name = "default"
@@ -288,13 +330,33 @@ func (rt *routes) previewAssStyle(ctx context.Context, in *previewInput) (*huma.
 			return nil, invalidInput("at：不是正確的時間。")
 		}
 	}
-	select {
-	case previewSlots <- struct{}{}:
-		defer func() { <-previewSlots }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	var sampleMain, sampleOrig string
+	if b.SampleText != nil {
+		if sampleMain, err = pipeline.NormalizePreviewSampleText(b.SampleText.Translation); err != nil {
+			if errors.Is(err, pipeline.ErrInvalidSampleText) {
+				return nil, invalidInput("sample_text：範例文字最多 200 個字元、3 行。")
+			}
+			return nil, rt.mapErr(ctx, err)
+		}
+		if sampleOrig, err = pipeline.NormalizePreviewSampleText(b.SampleText.Primary); err != nil {
+			if errors.Is(err, pipeline.ErrInvalidSampleText) {
+				return nil, invalidInput("sample_text：範例文字最多 200 個字元、3 行。")
+			}
+			return nil, rt.mapErr(ctx, err)
+		}
 	}
-	png, err := rt.d.Pipeline.PreviewFrame(ctx, pipeline.PreviewRequest{Item: b.Item, Style: style, AtMS: atMS, Lang: b.Lang})
+	res, err := rt.d.Pipeline.PreviewFrameResult(ctx, pipeline.PreviewRequest{
+		Item:       b.Item,
+		Style:      style,
+		AtMS:       atMS,
+		Lang:       b.Lang,
+		SourceLang: b.SourceLang,
+		Background: b.Background,
+		Aspect:     b.Aspect,
+		SampleMode: b.SampleMode,
+		SampleMain: sampleMain,
+		SampleOrig: sampleOrig,
+	})
 	if err != nil {
 		return nil, rt.mapPreviewErr(ctx, err)
 	}
@@ -303,17 +365,23 @@ func (rt *routes) previewAssStyle(ctx context.Context, in *previewInput) (*huma.
 		hc.SetHeader("Content-Disposition", `inline; filename="preview.png"`)
 		hc.SetHeader("X-Content-Type-Options", "nosniff")
 		hc.SetHeader("Cache-Control", "no-store")
+		hc.SetHeader("X-Notesteme-Preview-Source", res.FrameSource)
+		hc.SetHeader("X-Notesteme-Preview-Captions", res.CaptionSource)
 		hc.SetStatus(http.StatusOK)
-		if _, err := hc.BodyWriter().Write(png); err != nil {
+		if _, err := hc.BodyWriter().Write(res.PNG); err != nil {
 			rt.d.Log.WarnContext(hc.Context(), "輸出預覽圖時中斷", "error", err.Error())
 		}
 	}}, nil
 }
 
-// mapPreviewErr 對應預覽的錯誤：item 欄位指定的影音不存在是輸入錯誤 422；ffmpeg 失敗已由 pipeline 包成 *UpstreamError（502），其餘交給 mapErr。
+// mapPreviewErr 對應預覽的錯誤：item 欄位指定的影音不存在或範例文字超限是輸入錯誤 422；
+// ffmpeg 失敗已由 pipeline 包成 *UpstreamError（502），其餘交給 mapErr。
 func (rt *routes) mapPreviewErr(ctx context.Context, err error) error {
 	if errors.Is(err, store.ErrNotFound) {
 		return invalidInput("item：找不到這部影音。")
+	}
+	if errors.Is(err, pipeline.ErrInvalidSampleText) {
+		return invalidInput("sample_text：範例文字最多 200 個字元、3 行。")
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

@@ -5154,21 +5154,56 @@
       "PreviewInputBody": {
         "additionalProperties": false,
         "properties": {
+          "aspect": {
+            "description": "無 item 時合成畫布比例，預設 16:9（1280×720）",
+            "enum": [
+              "16:9",
+              "9:16",
+              "4:3",
+              "21:9"
+            ],
+            "type": "string"
+          },
           "at": {
-            "description": "畫面的時間，HH:MM:SS(.mmm) 或秒數，預設 0；也決定預覽用哪一句字幕",
+            "description": "畫面的時間，HH:MM:SS(.mmm) 或秒數，預設 0；僅指定 item 時套用，無 item 時仍驗證格式",
+            "type": "string"
+          },
+          "background": {
+            "description": "合成畫布背景：dark（預設）、light、contrast（左右明暗對照）",
+            "enum": [
+              "dark",
+              "light",
+              "contrast"
+            ],
             "type": "string"
           },
           "item": {
-            "description": "影音的 ID 或短代號（例如 yt:abc123xxxxx）",
+            "description": "影音的 ID 或短代號（選填；省略時使用合成範例畫布與範例字幕）",
             "type": "string"
           },
           "lang": {
-            "description": "目標語言；沒有指定時用影音最近的譯文語言",
+            "description": "目標語言（譯文行預設字型與範例語言）；無 item 且省略時預設 zh-Hant",
             "type": "string"
           },
           "patch": {
             "$ref": "#/components/schemas/Patch",
-            "description": "套用在樣式上的暫時修改（還沒儲存的調整）；不會寫入樣式"
+            "description": "套用在樣式上的暫時草稿修改；不會寫入樣式"
+          },
+          "sample_mode": {
+            "description": "範例字幕模式：bilingual（預設）或 single",
+            "enum": [
+              "bilingual",
+              "single"
+            ],
+            "type": "string"
+          },
+          "sample_text": {
+            "$ref": "#/components/schemas/PreviewSampleText",
+            "description": "範例字幕覆寫文字"
+          },
+          "source_lang": {
+            "description": "原文語言（原文行預設字型與範例語言）；無 item 且省略時預設 en",
+            "type": "string"
           },
           "style": {
             "description": "樣式名稱，預設 default",
@@ -5278,6 +5313,20 @@
           "published_at",
           "duration_s"
         ],
+        "type": "object"
+      },
+      "PreviewSampleText": {
+        "additionalProperties": false,
+        "properties": {
+          "primary": {
+            "description": "自訂範例原文（雙語模式有效，正規化後最多 200 個字元、3 行）；留空時依語言使用內建範例",
+            "type": "string"
+          },
+          "translation": {
+            "description": "自訂範例譯文（正規化後最多 200 個字元、3 行）；留空時依語言使用內建範例",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "PreviewSettings": {
@@ -6849,9 +6898,17 @@
             "$ref": "#/components/schemas/ASSLine",
             "description": "原文行"
           },
+          "primary_font_auto": {
+            "description": "原文行字型為自動（未明確指定，依語言套用預設字型）",
+            "type": "boolean"
+          },
           "translation": {
             "$ref": "#/components/schemas/ASSLine",
             "description": "譯文行"
+          },
+          "translation_font_auto": {
+            "description": "譯文行字型為自動（未明確指定，依語言套用預設字型）",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8124,7 +8181,53 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "PNG 預覽圖",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Content-Type-Options": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Notesteme-Preview-Captions": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "item",
+                    "sample"
+                  ],
+                  "type": "string"
+                }
+              },
+              "X-Notesteme-Preview-Source": {
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "frame",
+                    "canvas"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
@@ -8137,7 +8240,7 @@
             "description": "Error"
           }
         },
-        "summary": "用 ffmpeg + libass 把樣式渲染在影音指定時間的畫面上，回傳 PNG（OUT-R9）"
+        "summary": "用 ffmpeg + libass 渲染 ASS 樣式預覽並回傳 PNG；未指定 item 時於合成範例畫布渲染範例字幕（OUT-R9）"
       }
     },
     "/api/ass-styles/{id}": {

@@ -492,13 +492,14 @@ var (
 	// 沒有影片時的合成畫布：color=c=0xRRGGBB:s=寬x高:r=1:d=1。
 	previewCanvas = regexp.MustCompile(`^color=c=0x[0-9a-fA-F]{6}:s=(\d{2,4})x(\d{2,4}):r=1:d=1$`)
 
-	ffPreviewWant  = map[string]string{"-v": "error", "-vf": "ass=s.ass", "-frames:v": "1", "-update": "1", "-c:v": "png"}
-	ffPreviewBools = []string{"-nostdin", "-hide_banner", "-an", "-sn", "-dn", "-y"}
+	ffPreviewWant           = map[string]string{"-v": "error", "-frames:v": "1", "-update": "1", "-c:v": "png"}
+	ffPreviewBools          = []string{"-nostdin", "-hide_banner", "-an", "-sn", "-dn", "-y"}
+	ffPreviewContrastFilter = "drawbox=x=iw/2:y=0:w=iw/2:h=ih:color=0xE2E6EC:t=fill,ass=s.ass"
 )
 
 // checkPreview 檢查預覽的 argv 契約。兩種輸入：
-//   - 合成畫布：-f lavfi -i color=…，不帶白名單與 -ss（lavfi 不讀任何檔案）；
-//   - 影片檔：-protocol_whitelist file、-format_whitelist、-ss 在 -i 之前、-i 是絕對路徑。
+//   - 合成畫布：-f lavfi -i color=…，-vf 僅允許 ass=s.ass 或明暗對照 drawbox+ass=s.ass，不帶白名單與 -ss；
+//   - 影片檔：-protocol_whitelist file、-format_whitelist、-ss 在 -i 之前、-i 是絕對路徑、-vf 僅允許 ass=s.ass。
 //
 // 輸出一律是相對的 out.png，字幕檔一律是相對的 s.ass（工作目錄是預覽專用的暫存目錄）。
 func (fa *ffArgs) checkPreview() error {
@@ -520,10 +521,14 @@ func (fa *ffArgs) checkPreview() error {
 	if fa.output != "out.png" {
 		return fmt.Errorf("preview output must be out.png, got %q", fa.output)
 	}
+	vf := fa.vals["-vf"]
 	in := fa.vals["-i"]
 	if f, ok := fa.vals["-f"]; ok {
 		if f != "lavfi" {
 			return fmt.Errorf("preview -f must be lavfi, got %q", f)
+		}
+		if vf != "ass=s.ass" && vf != ffPreviewContrastFilter {
+			return fmt.Errorf("preview canvas -vf must be ass=s.ass or contrast filter (got %q)", vf)
 		}
 		if !previewCanvas.MatchString(in) {
 			return fmt.Errorf("preview canvas %q is not color=c=0x…:s=WxH:r=1:d=1", in)
@@ -534,6 +539,9 @@ func (fa *ffArgs) checkPreview() error {
 			}
 		}
 		return nil
+	}
+	if vf != "ass=s.ass" {
+		return fmt.Errorf("preview requires -vf ass=s.ass (got %q)", vf)
 	}
 	if fa.vals["-protocol_whitelist"] != "file" {
 		return fmt.Errorf("preview of a video requires -protocol_whitelist file")

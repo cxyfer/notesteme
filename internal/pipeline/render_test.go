@@ -3,12 +3,20 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/pathguard"
@@ -261,31 +269,70 @@ func TestImportSubtitleRejectsBrokenFile(t *testing.T) {
 	}
 }
 
-// previewRunner 是 ffmpeg 與 ffprobe 的替身：ffmpeg 的預覽呼叫在工作目錄寫出 out.png（內容可設定）。
+// previewRunner 是 ffmpeg 與 ffprobe 的替身：執行緒安全，供單元與併發競態測試共用。
 type previewRunner struct {
+	mu      sync.Mutex
 	calls   []toolexec.Cmd
 	png     []byte
 	probe   string
-	ass     string // 預覽呼叫時 s.ass 的內容
+	ass     string // 最近一次預覽呼叫時 s.ass 的內容
 	exit    int
+	stderr  string
+	runErr  error
 	outFile string
+	hook    func(ctx context.Context, c toolexec.Cmd) (toolexec.Result, error, bool)
 }
 
-func (p *previewRunner) Run(_ context.Context, c toolexec.Cmd) (toolexec.Result, error) {
+func (p *previewRunner) Run(ctx context.Context, c toolexec.Cmd) (toolexec.Result, error) {
+	p.mu.Lock()
 	p.calls = append(p.calls, c)
-	if strings.HasSuffix(c.Path, "ffprobe") {
-		return toolexec.Result{Stdout: []byte(p.probe)}, nil
+	hook := p.hook
+	probe := p.probe
+	exit := p.exit
+	stderr := p.stderr
+	runErr := p.runErr
+	outFile := p.outFile
+	pngData := p.png
+	p.mu.Unlock()
+
+	if hook != nil {
+		if res, err, handled := hook(ctx, c); handled {
+			return res, err
+		}
 	}
-	if p.exit != 0 {
-		return toolexec.Result{ExitCode: p.exit, Stderr: []byte("No such filter: 'ass'\n")}, nil
+	if strings.HasSuffix(c.Path, "ffprobe") {
+		return toolexec.Result{Stdout: []byte(probe)}, nil
+	}
+	if runErr != nil {
+		return toolexec.Result{}, runErr
+	}
+	if exit != 0 {
+		if stderr == "" {
+			stderr = "No such filter: 'ass'\n"
+		}
+		return toolexec.Result{ExitCode: exit, Stderr: []byte(stderr)}, nil
 	}
 	b, _ := os.ReadFile(filepath.Join(c.Dir, "s.ass"))
+	p.mu.Lock()
 	p.ass = string(b)
-	out := p.outFile
+	p.mu.Unlock()
+	out := outFile
 	if out == "" {
 		out = "out.png"
 	}
-	return toolexec.Result{}, os.WriteFile(filepath.Join(c.Dir, out), p.png, 0o600)
+	return toolexec.Result{}, os.WriteFile(filepath.Join(c.Dir, out), pngData, 0o600)
+}
+
+func (p *previewRunner) callCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.calls)
+}
+
+func (p *previewRunner) lastASS() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ass
 }
 
 func newPreviewRig(t *testing.T, pr *previewRunner) *rig {
@@ -303,7 +350,37 @@ func newPreviewRig(t *testing.T, pr *previewRunner) *rig {
 	return newRig(t, func(d *Deps) { d.Media = tool; d.Files = pathguard.Unrestricted() })
 }
 
-var testPNG = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 16)...)
+func makeValidPNG(w, h int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.Set(0, 0, color.RGBA{R: 32, G: 32, B: 32, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
+
+// makePNGHeaderOnly 製作帶有指定寬高與 bitDepth/colorType 的 IHDR（用於 PNG bomb 與截斷測試）。
+func makePNGHeaderOnly(w, h uint32, bitDepth, colorType byte) []byte {
+	var buf bytes.Buffer
+	buf.Write(pngMagic)
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:4], w)
+	binary.BigEndian.PutUint32(ihdr[4:8], h)
+	ihdr[8] = bitDepth
+	ihdr[9] = colorType
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], 13)
+	buf.Write(lenBuf[:])
+	buf.WriteString("IHDR")
+	buf.Write(ihdr)
+	crc := crc32.ChecksumIEEE(append([]byte("IHDR"), ihdr...))
+	binary.BigEndian.PutUint32(lenBuf[:], crc)
+	buf.Write(lenBuf[:])
+	return buf.Bytes()
+}
+
+var testPNG = makeValidPNG(1, 1)
 
 func TestPreviewFrame(t *testing.T) {
 	ctx := context.Background()
@@ -405,5 +482,339 @@ func TestPreviewVideoSelection(t *testing.T) {
 	}
 	if got := r.p.previewVideo(ctx, store.Item{Platform: "youtube", ExternalID: "abc123xxxxx"}); got != "" {
 		t.Errorf("線上影音：%q", got)
+	}
+}
+
+func TestPreviewSyntheticAndSamples(t *testing.T) {
+	ctx := context.Background()
+	pr := &previewRunner{png: testPNG}
+	r := newPreviewRig(t, pr)
+	style := subtitle.ASSStyle{
+		Primary:     subtitle.ASSLine{Size: 36, Color: "#FFFFFF", OutlineColor: "#000000", BackColor: "#00000080"},
+		Translation: subtitle.ASSLine{Size: 52, Color: "#FFFFFF", OutlineColor: "#000000", BackColor: "#00000080"},
+		Layout:      subtitle.ASSLayout{Show: subtitle.ShowBoth, Order: subtitle.OrderTranslationFirst, TranslationAt: subtitle.AtStacked, Alignment: 2, MarginV: 48, BorderStyle: 1},
+	}
+
+	// 無 item 預設合成畫布預覽（雙語、zh-Hant + en），第二次同鍵命中快取不重跑 ffmpeg。
+	res, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: style})
+	if err != nil {
+		t.Fatalf("無 item 預覽失敗：%v", err)
+	}
+	if res.FrameSource != "canvas" || res.CaptionSource != "sample" || !bytes.Equal(res.PNG, testPNG) {
+		t.Fatalf("回傳結果異常：source=%s captions=%s len=%d", res.FrameSource, res.CaptionSource, len(res.PNG))
+	}
+	if ass := pr.lastASS(); !strings.Contains(ass, "Style: Translation,Noto Sans CJK TC,52") || !strings.Contains(ass, "Style: Primary,Noto Sans,36") || !strings.Contains(ass, previewSampleMain) || !strings.Contains(ass, previewSampleOrig) {
+		t.Errorf("預設雙語 ASS 不符：\n%s", ass)
+	}
+	callsAfterFirst := pr.callCount()
+	res2, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: style})
+	if err != nil || !bytes.Equal(res2.PNG, testPNG) || res2.FrameSource != "canvas" || res2.CaptionSource != "sample" {
+		t.Fatalf("快取命中異常：%v", err)
+	}
+	if pr.callCount() != callsAfterFirst {
+		t.Errorf("快取命中不應重跑 ffmpeg：calls %d -> %d", callsAfterFirst, pr.callCount())
+	}
+
+	// 各語言對應字型與範例句（含裸 zh / zh-Hans / zh-Hant / zh-yue / yue / ja / ko / en）。
+	for _, tc := range []struct {
+		lang       string
+		sourceLang string
+		wantTFont  string
+		wantPFont  string
+		wantMain   string
+		wantOrig   string
+	}{
+		{"zh", "en", "Noto Sans CJK SC", "Noto Sans", "字幕样式预览", "Subtitle style preview"},
+		{"zh-Hans-CN", "ja", "Noto Sans CJK SC", "Noto Sans CJK JP", "字幕样式预览", "原文サンプル"},
+		{"zh-Hant-TW", "zh-Hant-HK", "Noto Sans CJK TC", "Noto Sans CJK TC", "字幕樣式預覽", "原文範例"},
+		{"zh-yue", "ko", "Noto Sans CJK TC", "Noto Sans CJK KR", "字幕樣式預覽", "원문 샘플"},
+		{"yue", "en", "Noto Sans CJK TC", "Noto Sans", "字幕樣式預覽", "Subtitle style preview"},
+		{"ja", "en", "Noto Sans CJK JP", "Noto Sans", "字幕スタイルのプレビュー", "Subtitle style preview"},
+		{"ko", "en", "Noto Sans CJK KR", "Noto Sans", "자막 스타일 미리보기", "Subtitle style preview"},
+	} {
+		// 每個子案例使用獨立快取，確保會寫出 s.ass 供驗證
+		r.p.previewCache = newPreviewCache()
+		_, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: style, Lang: tc.lang, SourceLang: tc.sourceLang})
+		if err != nil {
+			t.Fatalf("lang=%s source=%s: %v", tc.lang, tc.sourceLang, err)
+		}
+		ass := pr.lastASS()
+		if !strings.Contains(ass, "Style: Translation,"+tc.wantTFont+",") || !strings.Contains(ass, "Style: Primary,"+tc.wantPFont+",") {
+			t.Errorf("lang=%s source=%s 字型不符：\n%s", tc.lang, tc.sourceLang, ass)
+		}
+		if !strings.Contains(ass, tc.wantMain) || !strings.Contains(ass, tc.wantOrig) {
+			t.Errorf("lang=%s source=%s 範例句不符：\n%s", tc.lang, tc.sourceLang, ass)
+		}
+	}
+
+	// 單語模式 + ShowPrimary：套用有效語言至 Primary 層，且只輸出單語 Dialogue。
+	primaryOnly := style
+	primaryOnly.Layout.Show = subtitle.ShowPrimary
+	if _, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: primaryOnly, SourceLang: "ja", SampleMode: "single"}); err != nil {
+		t.Fatal(err)
+	}
+	if ass := pr.lastASS(); !strings.Contains(ass, "Style: Primary,Noto Sans CJK JP,") || !strings.Contains(ass, "字幕スタイルのプレビュー") {
+		t.Errorf("單語 ShowPrimary ASS 不符：\n%s", ass)
+	}
+
+	// 單語真實影音項目 + ShowPrimary：origLang 對齊 in.Main.Lang（與 OpenRender 一致）。
+	it := newRenderItem(t, r)
+	seedVariant(t, r, it, subtitle.VariantCorrected, "ja", "こんにちは。")
+	resItem, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Item: it.ID, Style: primaryOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resItem.CaptionSource != "item" || !strings.Contains(pr.lastASS(), "Style: Primary,Noto Sans CJK JP,") {
+		t.Errorf("真實單語影音 ShowPrimary 字型應為 JP：\n%s", pr.lastASS())
+	}
+
+	// 自訂文字正規化、ASS 覆寫碼跳脫與超限檢查。
+	if _, err := r.p.PreviewFrameResult(ctx, PreviewRequest{
+		Style:      style,
+		SampleMain: "  {\\b1}測試\u202e\r\n\n  第二行  ",
+		SampleOrig: "Orig\\N{tag}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ass := pr.lastASS()
+	if strings.Contains(ass, "{\\b1}") || strings.Contains(ass, "\u202e") || !strings.Contains(ass, "｛＼b1｝測試\\N第二行") {
+		t.Errorf("自訂文字未正確清理或跳脫：\n%s", ass)
+	}
+	if _, err := NormalizePreviewSampleText(strings.Repeat("字", 201)); !errors.Is(err, ErrInvalidSampleText) {
+		t.Errorf("超過 200 runes 應失敗：%v", err)
+	}
+	if _, err := NormalizePreviewSampleText("1\n2\n3\n4"); !errors.Is(err, ErrInvalidSampleText) {
+		t.Errorf("超過 3 行應失敗：%v", err)
+	}
+	if got, err := NormalizePreviewSampleText(" \r\n\t "); err != nil || got != "" {
+		t.Errorf("全空白應回退空字串：got=%q err=%v", got, err)
+	}
+}
+
+func TestPreviewReadPNGBoundsAndErrorCategories(t *testing.T) {
+	ctx := context.Background()
+	style := subtitle.ASSStyle{Layout: subtitle.ASSLayout{Alignment: 2}}
+
+	// 1) readPNG 邊界：截斷 PNG、寬度 > 8192、16-bit RGBA PNG bomb（4096x2048 × 8 = 64 MiB > 32 MiB）皆拒收；8-bit 1x1 通過。
+	tmp := t.TempDir()
+	writeTmp := func(name string, b []byte) string {
+		p := filepath.Join(tmp, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if _, err := readPNG(writeTmp("valid.png", testPNG)); err != nil {
+		t.Fatalf("合法 PNG 應通過：%v", err)
+	}
+	// 帶正確 PNG magic 與 IHDR 但沒有 IDAT/IEND 的截斷圖
+	if _, err := readPNG(writeTmp("trunc.png", makePNGHeaderOnly(10, 10, 8, 6))); err == nil {
+		t.Error("截斷 PNG 應被拒絕")
+	}
+	// 寬度超過 8192
+	if _, err := readPNG(writeTmp("wide.png", makePNGHeaderOnly(8193, 1, 8, 6))); err == nil {
+		t.Error("寬度 > 8192 應被拒絕")
+	}
+	// 16-bit RGBA (colorType=6, bitDepth=16): 4096x2048 = 8,388,608 px <= 32M px，但 8 bytes/px = 64 MiB > 32 MiB
+	if _, err := readPNG(writeTmp("bomb16.png", makePNGHeaderOnly(4096, 2048, 16, 6))); err == nil {
+		t.Error("16-bit RGBA PNG bomb（64 MiB 解碼緩衝）應被拒絕")
+	}
+	// 8-bit RGBA 8192x2048 = 16,777,216 px × 4 = 64 MiB > 32 MiB 亦拒絕
+	if _, err := readPNG(writeTmp("bomb8.png", makePNGHeaderOnly(8192, 2048, 8, 6))); err == nil {
+		t.Error("8-bit RGBA 64 MiB 解碼緩衝應被拒絕")
+	}
+
+	// 2) 502 四類淨化訊息與失敗不入快取
+	pr := &previewRunner{png: makePNGHeaderOnly(10, 10, 8, 6)}
+	r := newPreviewRig(t, pr)
+	var up *UpstreamError
+	if _, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: style}); !errors.As(err, &up) || up.Msg != "ffmpeg 沒有產生可用的預覽圖。" {
+		t.Fatalf("截斷 PNG 應回不可用預覽圖 502：%v", err)
+	}
+	// 修復輸出後重試應成功（確認前次失敗沒進快取）
+	pr.mu.Lock()
+	pr.png = testPNG
+	pr.mu.Unlock()
+	if res, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: style}); err != nil || !bytes.Equal(res.PNG, testPNG) {
+		t.Fatalf("前次失敗不應快取，重試應成功：%v", err)
+	}
+
+	// 多行 stderr 缺 libass vs 一般 ffmpeg 失敗 vs 缺 ffmpeg 執行檔
+	pr2 := &previewRunner{exit: 1, stderr: "[AVFilterGraph] No such filter: 'ass'\nError opening output files\n"}
+	r2 := newPreviewRig(t, pr2)
+	if _, err := r2.p.PreviewFrameResult(ctx, PreviewRequest{Style: style}); !errors.As(err, &up) || !strings.Contains(up.Msg, "libass") {
+		t.Errorf("多行缺 libass 訊息不符：%v", err)
+	}
+	pr2.mu.Lock()
+	pr2.stderr = "Invalid data found when processing input\n"
+	pr2.mu.Unlock()
+	if _, err := r2.p.PreviewFrameResult(ctx, PreviewRequest{Style: style, Background: "light"}); !errors.As(err, &up) || up.Msg != "ffmpeg 渲染預覽失敗，請檢查媒體檔或稍後再試。" {
+		t.Errorf("一般 ffmpeg 失敗訊息不符：%v", err)
+	}
+	noFFmpegTool := media.New(pr2, toolexec.Resolver{Config: map[string]string{"ffmpeg": filepath.Join(t.TempDir(), "missing-ffmpeg")}, Vars: map[string]string{}})
+	rNoFF := newRig(t, func(d *Deps) { d.Media = noFFmpegTool; d.Files = pathguard.Unrestricted() })
+	if _, err := rNoFF.p.PreviewFrameResult(ctx, PreviewRequest{Style: style, Background: "contrast"}); !errors.As(err, &up) || up.Msg != "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。" {
+		t.Errorf("缺 ffmpeg 訊息不符：%v", err)
+	}
+}
+
+func TestPreviewCacheLRUAndCoalescing(t *testing.T) {
+	// 1) LRU 容量、位元組淘汰與單筆 > maxEntryBytes 不入快取
+	c := newPreviewCacheWithLimits(2, 10, 6)
+	k1 := [32]byte{1}
+	k2 := [32]byte{2}
+	k3 := [32]byte{3}
+	kBig := [32]byte{4}
+	var calls atomic.Int32
+	mkRender := func(payload []byte) func(context.Context) (PreviewResult, error) {
+		return func(context.Context) (PreviewResult, error) {
+			calls.Add(1)
+			return PreviewResult{PNG: payload, FrameSource: "canvas", CaptionSource: "sample"}, nil
+		}
+	}
+	ctx := context.Background()
+	if _, err := c.getOrRender(ctx, k1, nil, mkRender([]byte("12345"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.getOrRender(ctx, k2, nil, mkRender([]byte("abcde"))); err != nil {
+		t.Fatal(err)
+	}
+	// 命中 k1 使 k1 成為 MRU，再插 k3（5 bytes）應淘汰 k2
+	if _, err := c.getOrRender(ctx, k1, nil, mkRender([]byte("12345"))); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("k1 應命中快取，calls=%d", calls.Load())
+	}
+	if _, err := c.getOrRender(ctx, k3, nil, mkRender([]byte("zzzzz"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.getOrRender(ctx, k2, nil, mkRender([]byte("abcde"))); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 4 {
+		t.Fatalf("k2 應已被淘汰並重算，calls=%d", calls.Load())
+	}
+	// 超過單筆上限（7 > 6）直接回傳不入快取
+	if _, err := c.getOrRender(ctx, kBig, nil, mkRender([]byte("1234567"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.getOrRender(ctx, kBig, nil, mkRender([]byte("1234567"))); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 6 {
+		t.Fatalf("超過單筆上限不應入快取，calls=%d", calls.Load())
+	}
+
+	// 2) 雙同鍵並行只跑 1 次 ffmpeg（屏障驗證）
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var runs atomic.Int32
+	pr := &previewRunner{
+		png: testPNG,
+		hook: func(ctx context.Context, c toolexec.Cmd) (toolexec.Result, error, bool) {
+			if runs.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			return toolexec.Result{}, os.WriteFile(filepath.Join(c.Dir, "out.png"), testPNG, 0o600), true
+		},
+	}
+	r := newPreviewRig(t, pr)
+	style := subtitle.ASSStyle{Layout: subtitle.ASSLayout{Alignment: 2}}
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: style})
+		errs <- err
+	}()
+	<-started
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err := r.p.PreviewFrameResult(ctx, PreviewRequest{Style: style})
+		errs <- err
+	}()
+	// 確保第二個請求已進入等待再釋放
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("並行同鍵失敗：%v", err)
+		}
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("雙同鍵並行應只跑 1 次 ffmpeg，實際 %d 次", runs.Load())
+	}
+
+	// 3) 最後等待者取消、舊 worker 尚未退出前新同鍵請求到達 → 立刻啟動新 flight 並成功
+	c2 := newPreviewCache()
+	slots := make(chan struct{}, 2)
+	key := [32]byte{9}
+	w1Started := make(chan struct{})
+	w1Exit := make(chan struct{})
+	var attempt atomic.Int32
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	err1Ch := make(chan error, 1)
+	go func() {
+		_, err := c2.getOrRender(ctx1, key, slots, func(rctx context.Context) (PreviewResult, error) {
+			attempt.Add(1)
+			close(w1Started)
+			<-rctx.Done()
+			// 刻意拖延舊 worker 退出，模擬取消後舊進程尚未收尾時新請求到達
+			<-w1Exit
+			return PreviewResult{}, rctx.Err()
+		})
+		err1Ch <- err
+	}()
+	<-w1Started
+	cancel1()
+	if err := <-err1Ch; !errors.Is(err, context.Canceled) {
+		t.Fatalf("ctx1 應回 Canceled：%v", err)
+	}
+	// 此時舊 worker 尚未退出（仍佔 1 個 slot），新同鍵請求應能立刻建 flight2 並成功
+	res, err := c2.getOrRender(context.Background(), key, slots, func(context.Context) (PreviewResult, error) {
+		attempt.Add(1)
+		return PreviewResult{PNG: testPNG, FrameSource: "canvas", CaptionSource: "sample"}, nil
+	})
+	if err != nil || !bytes.Equal(res.PNG, testPNG) {
+		t.Fatalf("flight2 應成功：%v", err)
+	}
+	close(w1Exit)
+	// 等待舊 worker 釋放 slot
+	deadline := time.Now().Add(time.Second)
+	for len(slots) != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(slots) != 0 {
+		t.Fatalf("舊 worker 退出後不應洩漏 slot：len=%d", len(slots))
+	}
+
+	// 4) 舊 worker 先完成刪鍵 → 新 flight2 插入 → 舊等待者執行取消清理時絕不誤刪 flight2
+	c3 := newPreviewCache()
+	key3 := [32]byte{10}
+	flight1 := &previewFlight{done: make(chan struct{}), waiters: 1, cancel: func() {}}
+	flight2 := &previewFlight{done: make(chan struct{}), waiters: 1, cancel: func() {}}
+	c3.mu.Lock()
+	c3.inflight[key3] = flight2
+	c3.mu.Unlock()
+	// 模擬舊 waiter 對已不在 map 中的 flight1 觸發 waiters-- 至 0
+	c3.mu.Lock()
+	flight1.waiters--
+	if flight1.waiters == 0 && !flight1.cancelled {
+		flight1.cancelled = true
+		if c3.inflight[key3] == flight1 {
+			delete(c3.inflight, key3)
+		}
+		flight1.cancel()
+	}
+	still := c3.inflight[key3]
+	c3.mu.Unlock()
+	if still != flight2 {
+		t.Fatalf("舊 flight1 的取消清理誤刪了新 flight2")
 	}
 }

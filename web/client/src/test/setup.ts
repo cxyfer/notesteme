@@ -1,5 +1,5 @@
 import { cleanup, configure } from "@testing-library/react";
-import { afterEach, beforeEach } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 
 import i18next from "i18next";
 
@@ -66,12 +66,23 @@ if (!("EventSource" in globalThis)) {
   (globalThis as unknown as { EventSource: unknown }).EventSource = SilentEventSource;
 }
 
+// jsdom 沒有實作 URL.createObjectURL / revokeObjectURL，全域提供可控替身並在每個測試前重置。
+let objectUrlCounter = 0;
+function installObjectUrlMocks() {
+  objectUrlCounter = 0;
+  URL.createObjectURL = vi.fn(() => `blob:test-preview-${++objectUrlCounter}`);
+  URL.revokeObjectURL = vi.fn();
+}
+installObjectUrlMocks();
+
 beforeEach(async () => {
+  installObjectUrlMocks();
   await i18next.changeLanguage("zh-Hant");
 });
 
 afterEach(() => {
   cleanup();
+  installObjectUrlMocks();
   document.cookie.split(";").forEach((c) => {
     const name = c.split("=")[0]?.trim();
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;

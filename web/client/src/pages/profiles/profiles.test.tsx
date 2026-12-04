@@ -566,4 +566,107 @@ describe("處理方案：編輯", () => {
       expect(opts.map((o) => o.value)).toEqual(["gemini-2.5-flash"]);
     });
   });
+
+  it("輸出步驟預覽彈窗：預設樣式套用零 diff、具名樣式套用寫入 PATCH、刪除前一卡跟隨原卡、刪除/切換目標/重設皆關閉（axe 無違規）", async () => {
+    const multiOut = profile("standard", {
+      version: 5,
+      config: {
+        language: { targets: ["ja"] },
+        outputs: [
+          { target: "sidecar", formats: ["srt"] },
+          { target: "folder", path: "/subs", formats: ["ass"], style: "legacy-style" },
+        ],
+      },
+    });
+    const api = profilesApi({
+      "GET /api/profiles/{id}": () => multiOut,
+      "GET /api/ass-styles": () => ({
+        styles: [
+          style("default", { builtin: true, primary_font_auto: true, translation_font_auto: true }),
+          style("large", { builtin: true, primary_font_auto: true, translation_font_auto: true }),
+        ],
+      }),
+      "POST /api/ass-styles/preview": () =>
+        new Response(new Blob(["png"], { type: "image/png" }), {
+          status: 200,
+          headers: {
+            "Content-Type": "image/png",
+            "X-Notesteme-Preview-Source": "canvas",
+            "X-Notesteme-Preview-Captions": "sample",
+          },
+        }),
+      "PATCH /api/profiles/{id}": () => ({ ...multiOut, version: 6 }),
+    });
+    await openStandard();
+
+    const publish = within(screen.getByRole("heading", { name: /輸出/ }).closest("li")!);
+    const previewBtns = publish.getAllByRole("button", { name: "預覽樣式" });
+    expect(previewBtns).toHaveLength(2);
+
+    // 1) 第一張卡片（未寫 style）開啟預覽後直接按「套用此樣式」→ 零 diff（儲存按鈕維持停用）
+    await userEvent.click(previewBtns[0]!);
+    const dlg1 = await screen.findByRole("dialog", { name: "樣式預覽：default" });
+    await waitFor(() => expect(api.calls("POST", "/api/ass-styles/preview")).toHaveLength(1));
+    expect(JSON.parse(String(api.calls("POST", "/api/ass-styles/preview")[0]!.init.body))).toEqual({
+      style: "default",
+      lang: "ja",
+    });
+    await expectNoA11yViolations(dlg1);
+    await userEvent.click(within(dlg1).getByRole("button", { name: "套用此樣式" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByRole("button", { name: "儲存變更" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+
+    // 2) 第二張卡片帶未知舊樣式 "legacy-style"，刪除第一張卡片後（透過底層 DOM 操作模擬）仍跟隨原卡並套用 "large"
+    await userEvent.click(publish.getAllByRole("button", { name: "預覽樣式" })[1]!);
+    const dlg2 = await screen.findByRole("dialog", { name: "樣式預覽：legacy-style" });
+    // 移除第一張卡片（輸出 1；對話框開啟時背景節點具 aria-hidden，須以 hidden: true 查詢）
+    fireEvent.click(publish.getByRole("button", { name: "移除輸出 1", hidden: true }));
+    // 彈窗保持開啟並仍對應原本的 folder 卡片
+    expect(screen.getByRole("dialog", { name: "樣式預覽：legacy-style" })).toBeTruthy();
+    await userEvent.selectOptions(within(dlg2).getByLabelText("預覽樣式"), "large");
+    await userEvent.click(within(dlg2).getByRole("button", { name: "套用此樣式" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await userEvent.click(screen.getByRole("button", { name: "儲存變更" }));
+    expect(await screen.findByText("已儲存（v6）")).toBeTruthy();
+    const patchBody = JSON.parse(
+      String(api.calls("PATCH", "/api/profiles/standard")[0]!.init.body),
+    );
+    expect(patchBody.config.outputs).toEqual([
+      { target: "folder", path: "/subs", formats: ["ass"], style: "large" },
+    ]);
+
+    // 3) 儲存後表單已以新 formKey 重新掛載，重新查詢輸出區並驗證切換目標／刪除目前卡／放棄重設皆自動關閉彈窗
+    const publishAfterSave = within(screen.getByRole("heading", { name: /輸出/ }).closest("li")!);
+    // 卡片 1 原本為 sidecar：切換 sidecar → folder 自動關閉彈窗
+    await userEvent.click(publishAfterSave.getAllByRole("button", { name: "預覽樣式" })[0]!);
+    await screen.findByRole("dialog");
+    fireEvent.change(publishAfterSave.getAllByLabelText("輸出目標")[0]!, {
+      target: { value: "folder" },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 卡片 1 切換 folder → vault 自動關閉彈窗
+    await userEvent.click(publishAfterSave.getAllByRole("button", { name: "預覽樣式" })[0]!);
+    await screen.findByRole("dialog");
+    fireEvent.change(publishAfterSave.getAllByLabelText("輸出目標")[0]!, {
+      target: { value: "vault" },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 刪除目前預覽的卡片（此時卡片 1 為 vault 無預覽鈕，第一個預覽鈕對應卡片 2）自動關閉彈窗
+    await userEvent.click(publishAfterSave.getAllByRole("button", { name: "預覽樣式" })[0]!);
+    await screen.findByRole("dialog");
+    fireEvent.click(publishAfterSave.getByRole("button", { name: "移除輸出 2", hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // 放棄修改（重設 formKey）自動關閉彈窗
+    await userEvent.click(publishAfterSave.getByRole("button", { name: "新增輸出" }));
+    await userEvent.click(publishAfterSave.getAllByRole("button", { name: "預覽樣式" })[0]!);
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "放棄修改", hidden: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
 });

@@ -107,3 +107,155 @@ for (const route of e2eRoutes()) {
     }
   });
 }
+
+function waitPreview502(page: Page, styleName: string) {
+  return page.waitForResponse((res) => {
+    if (res.request().method() !== "POST") return false;
+    if (!res.url().includes("/api/ass-styles/preview")) return false;
+    if (res.status() !== 502) return false;
+    try {
+      const payload = res.request().postDataJSON() as { style?: string } | null;
+      return payload?.style === styleName;
+    } catch {
+      return false;
+    }
+  });
+}
+
+async function checkPageAndDialogOverflow(page: Page, label: string, checkDialog: boolean) {
+  return page.evaluate(
+    ({ lbl, withDialog }) => {
+      const issues: string[] = [];
+      const pageExtra = document.documentElement.scrollWidth - window.innerWidth;
+      if (pageExtra > 0) issues.push(`${lbl} 整頁水平溢位 ${pageExtra}px`);
+      if (withDialog) {
+        const dlg = document.querySelector<HTMLElement>(".dialog");
+        if (!dlg) {
+          issues.push(`${lbl} 找不到 .dialog`);
+        } else {
+          const dlgExtra = dlg.scrollWidth - dlg.clientWidth;
+          if (dlgExtra > 0) issues.push(`${lbl} .dialog 水平溢位 ${dlgExtra}px`);
+        }
+      }
+      return issues;
+    },
+    { lbl: label, withDialog: checkDialog },
+  );
+}
+
+test.describe("ASS 樣式預覽降級與彈窗 a11y（Issue #51）", () => {
+  for (const vp of WIDTHS) {
+    test(`/styles 縮圖失敗態與預覽彈窗 ${vp.width}px 淺色與深色`, async ({ page }, info) => {
+      await page.setViewportSize(vp);
+      await page.emulateMedia({ colorScheme: "light" });
+
+      // 1) 在 goto 前註冊首次 style === "default" 502 等待，兼顧 1280px 立即觸發與 375px 捲入觸發
+      const thumb502 = waitPreview502(page, "default");
+      await page.goto("/styles");
+      await waitReady(page, /字幕樣式/);
+
+      const compareBtn = page.getByRole("button", { name: /放大預覽「default」樣式/ });
+      await compareBtn.scrollIntoViewIfNeeded();
+      await thumb502;
+      await expect(compareBtn.getByText(/預覽尚未可用/)).toBeVisible();
+
+      const reports: string[] = [];
+      reports.push(...(await checkPageAndDialogOverflow(page, `/styles ${vp.width}px`, false)));
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await settleTransitions(page);
+        const r = await axeCheck(page, info, {
+          route: "/styles (compare-502)",
+          width: vp.width,
+          theme,
+        });
+        if (r) reports.push(r);
+      }
+
+      // 2) 點擊 "default" 列表列「預覽」前註冊新鮮 502 等待（精準綁定 Modal 自身請求）
+      const builtinSection = page.locator("section", {
+        has: page.getByRole("heading", { name: "內建樣式" }),
+      });
+      const defaultRow = builtinSection.locator("li", {
+        has: page.getByRole("link", { name: "default", exact: true }),
+      });
+      const modal502 = waitPreview502(page, "default");
+      await defaultRow.getByRole("button", { name: "預覽" }).click();
+      await modal502;
+
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator(".callout")).toBeVisible();
+      await expect(dialog.locator(".style-preview__approx-bar")).toBeVisible();
+
+      reports.push(
+        ...(await checkPageAndDialogOverflow(page, `/styles modal ${vp.width}px`, true)),
+      );
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await settleTransitions(page);
+        const r = await axeCheck(page, info, {
+          route: "/styles (preview-modal-502)",
+          width: vp.width,
+          theme,
+        });
+        if (r) reports.push(r);
+      }
+
+      expect(reports, reports.join("\n\n")).toEqual([]);
+    });
+
+    test(`/styles/default 內嵌降級與放大彈窗 ${vp.width}px 淺色與深色`, async ({ page }, info) => {
+      await page.setViewportSize(vp);
+      await page.emulateMedia({ colorScheme: "light" });
+
+      // 1) 導覽前註冊內嵌預覽 502 等待
+      const inline502 = waitPreview502(page, "default");
+      await page.goto("/styles/default");
+      await waitReady(page, /^default$/);
+      await inline502;
+
+      await expect(page.locator(".style-preview__error .callout")).toBeVisible();
+      await expect(page.locator(".style-preview__approx-bar")).toBeVisible();
+
+      const reports: string[] = [];
+      reports.push(
+        ...(await checkPageAndDialogOverflow(page, `/styles/default ${vp.width}px`, false)),
+      );
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await settleTransitions(page);
+        const r = await axeCheck(page, info, {
+          route: "/styles/default (inline-502)",
+          width: vp.width,
+          theme,
+        });
+        if (r) reports.push(r);
+      }
+
+      // 2) 點擊「放大預覽」前註冊新鮮 502 等待
+      const expand502 = waitPreview502(page, "default");
+      await page.getByRole("button", { name: "放大預覽" }).click();
+      await expand502;
+
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator(".callout")).toBeVisible();
+      await expect(dialog.locator(".style-preview__approx-bar")).toBeVisible();
+
+      reports.push(
+        ...(await checkPageAndDialogOverflow(page, `/styles/default modal ${vp.width}px`, true)),
+      );
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await settleTransitions(page);
+        const r = await axeCheck(page, info, {
+          route: "/styles/default (expand-modal-502)",
+          width: vp.width,
+          theme,
+        });
+        if (r) reports.push(r);
+      }
+
+      expect(reports, reports.join("\n\n")).toEqual([]);
+    });
+  }
+});

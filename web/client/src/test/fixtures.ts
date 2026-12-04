@@ -13,6 +13,7 @@ import {
   subscriptionEntries,
 } from "./m4Fixtures";
 import { searchResult } from "./ui5Fixtures";
+import { style } from "./tuneFixtures";
 
 type Item = components["schemas"]["ListedItem"];
 type Detail = components["schemas"]["ItemDetail"];
@@ -180,6 +181,27 @@ export function defaultRoutes() {
     "GET /api/items/{id}/chunks": () => ({ chunks: [] }),
     "GET /api/items/{id}/note": () => noteBody(),
     "GET /api/profiles": () => ({ profiles: [] }),
+    "GET /api/ass-styles": () => ({
+      styles: [
+        style("default", { builtin: true, primary_font_auto: true, translation_font_auto: true }),
+        style("large", { builtin: true, primary_font_auto: true, translation_font_auto: true }),
+      ],
+    }),
+    "GET /api/ass-styles/{id}": (req: { params: Record<string, string> }) =>
+      style(req.params.id || "default", {
+        builtin: req.params.id === "default" || req.params.id === "large",
+        primary_font_auto: true,
+        translation_font_auto: true,
+      }),
+    "POST /api/ass-styles/preview": () =>
+      new Response(new Blob(["png"], { type: "image/png" }), {
+        status: 200,
+        headers: {
+          "Content-Type": "image/png",
+          "X-Notesteme-Preview-Source": "canvas",
+          "X-Notesteme-Preview-Captions": "sample",
+        },
+      }),
     // UI-4
     "GET /api/subscriptions": () => ({ subscriptions: [subscription("s1")] }),
     "GET /api/subscriptions/{id}": () => subscription("s1"),

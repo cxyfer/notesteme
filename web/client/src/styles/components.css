@@ -137,6 +137,9 @@
   max-height: calc(100dvh - 64px);
   overflow: auto;
 }
+.dialog--wide {
+  width: min(840px, calc(100vw - 32px));
+}
 .drawer {
   top: 0;
   right: 0;
@@ -268,6 +271,7 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-container);
   background: var(--surface-panel);
+  color: var(--text-primary);
   border-left: 3px solid var(--state-failed);
   max-width: 640px;
 }

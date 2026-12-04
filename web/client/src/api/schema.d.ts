@@ -65,7 +65,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** 用 ffmpeg + libass 把樣式渲染在影音指定時間的畫面上，回傳 PNG（OUT-R9） */
+    /** 用 ffmpeg + libass 渲染 ASS 樣式預覽並回傳 PNG；未指定 item 時於合成範例畫布渲染範例字幕（OUT-R9） */
     post: operations["ass-styles-preview"];
     delete?: never;
     options?: never;
@@ -3744,14 +3744,33 @@ export interface components {
       would_skip: components["schemas"]["PreviewSkip"][] | null;
     };
     PreviewInputBody: {
-      /** @description 畫面的時間，HH:MM:SS(.mmm) 或秒數，預設 0；也決定預覽用哪一句字幕 */
+      /**
+       * @description 無 item 時合成畫布比例，預設 16:9（1280×720）
+       * @enum {string}
+       */
+      aspect?: "16:9" | "9:16" | "4:3" | "21:9";
+      /** @description 畫面的時間，HH:MM:SS(.mmm) 或秒數，預設 0；僅指定 item 時套用，無 item 時仍驗證格式 */
       at?: string;
-      /** @description 影音的 ID 或短代號（例如 yt:abc123xxxxx） */
+      /**
+       * @description 合成畫布背景：dark（預設）、light、contrast（左右明暗對照）
+       * @enum {string}
+       */
+      background?: "dark" | "light" | "contrast";
+      /** @description 影音的 ID 或短代號（選填；省略時使用合成範例畫布與範例字幕） */
       item?: string;
-      /** @description 目標語言；沒有指定時用影音最近的譯文語言 */
+      /** @description 目標語言（譯文行預設字型與範例語言）；無 item 且省略時預設 zh-Hant */
       lang?: string;
-      /** @description 套用在樣式上的暫時修改（還沒儲存的調整）；不會寫入樣式 */
+      /** @description 套用在樣式上的暫時草稿修改；不會寫入樣式 */
       patch?: components["schemas"]["Patch"];
+      /**
+       * @description 範例字幕模式：bilingual（預設）或 single
+       * @enum {string}
+       */
+      sample_mode?: "bilingual" | "single";
+      /** @description 範例字幕覆寫文字 */
+      sample_text?: components["schemas"]["PreviewSampleText"];
+      /** @description 原文語言（原文行預設字型與範例語言）；無 item 且省略時預設 en */
+      source_lang?: string;
       /** @description 樣式名稱，預設 default */
       style?: string;
     };
@@ -3788,6 +3807,12 @@ export interface components {
       /** @description 影音的短代號，例如 yt:abc123xxxxx */
       ref: string;
       title: string;
+    };
+    PreviewSampleText: {
+      /** @description 自訂範例原文（雙語模式有效，正規化後最多 200 個字元、3 行）；留空時依語言使用內建範例 */
+      primary?: string;
+      /** @description 自訂範例譯文（正規化後最多 200 個字元、3 行）；留空時依語言使用內建範例 */
+      translation?: string;
     };
     PreviewSettings: {
       /** @description 尚未儲存的回補範圍；省略時用已存的設定 */
@@ -4295,8 +4320,12 @@ export interface components {
       name: string;
       /** @description 原文行 */
       primary: components["schemas"]["ASSLine"];
+      /** @description 原文行字型為自動（未明確指定，依語言套用預設字型） */
+      primary_font_auto?: boolean;
       /** @description 譯文行 */
       translation: components["schemas"]["ASSLine"];
+      /** @description 譯文行字型為自動（未明確指定，依語言套用預設字型） */
+      translation_font_auto?: boolean;
     };
     SubscriptionBackfill: {
       /**
@@ -4802,12 +4831,19 @@ export interface operations {
       };
     };
     responses: {
-      /** @description OK */
+      /** @description PNG 預覽圖 */
       200: {
         headers: {
+          "Cache-Control"?: string;
+          "Content-Disposition"?: string;
+          "X-Content-Type-Options"?: string;
+          "X-Notesteme-Preview-Captions": "item" | "sample";
+          "X-Notesteme-Preview-Source": "frame" | "canvas";
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          "image/png": string;
+        };
       };
       /** @description Error */
       default: {
