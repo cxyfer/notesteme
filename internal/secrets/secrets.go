@@ -3,7 +3,7 @@
 //
 // 做到「第一次啟動建立資料金鑰、之後啟動以 master key 解開」（master key 錯誤時拒絕啟動），
 // 以及以資料金鑰加解密單筆 secret（Keyring.Seal、Keyring.Open，見 seal.go）。
-// TODO(SEC-R6、SEC-R8、SEC-R9)：API key 只回末四碼、輪替 master key、reset。
+// API key 末四碼遮罩與設定見 services.go（SEC-R6）；輪替 master key 與 reset 見 rotate.go（SEC-R8、SEC-R9）。
 package secrets
 
 import (

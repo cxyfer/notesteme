@@ -9,8 +9,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/auth"
 )
 
-// 這個檔案是刪除預覽、永久刪除與清空垃圾桶（DEL-R3、R4、R6），由 DEL-B2 實作。
-// 骨架先讓 pipeline 回 *NotImplementedError，經 mapErr 回應 501。
+// 這個檔案是刪除預覽、永久刪除與清空垃圾桶（DEL-R3、R4、R6）。
 
 // PreviewOutput 是刪除預覽中的一個輸出檔：指定 delete_outputs 時，modified 為 false 的會被刪除，為 true 的保留。
 // 已經不存在的檔案不列。

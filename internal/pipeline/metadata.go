@@ -15,8 +15,7 @@ const liveRecheckDelay = 15 * time.Minute
 // runMetadata 以 yt-dlp -J 取得標題、片長、語言、公開狀態、頻道與章節。
 //
 // 原文語言採用平台中繼資料（SRC-R11，lang_source 為 metadata）；平台沒有提供時留空，
-// 由 transcript 步驟推斷（Bilibili 的 AI 字幕、本機字幕）或 ASR 回報的語言補上；
-// TODO(SRC-R11)：文字語言偵測尚未實作。
+// 由 transcript 步驟推斷（Bilibili 的 AI 字幕、本機字幕）、ASR 回報的語言，或 normalize 步驟的文字語言偵測（internal/langdetect，lang_source 為 detected）補上。
 //
 // 本機影音：檔案不存在或不在根目錄內是 permanent（GRD-R7）；影音還沒有 content_sha256 時在這裡計算並寫入（DEL-R11），
 // 並記下容器的種類（video 或 audio）。

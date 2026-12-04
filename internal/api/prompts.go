@@ -15,7 +15,7 @@ import (
 )
 
 // 這個檔案是 prompt 庫的 6 條路由（PRM-R1～R5、R8）：列出、建立、刪除、版本列表、新增版本、設為預設。
-// playground 與 compare 要呼叫 LLM，屬於 LLM 執行切片（S3），在 m2_stubs.go 維持 501。
+// 試跑（playground）與比較（compare）路由見 prompts_playground.go（PRM-R6、R7）。
 
 func (rt *routes) registerPrompts(api huma.API) {
 	registerScoped(api, huma.Operation{
