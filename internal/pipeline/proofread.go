@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/cxyfer/notesteme/internal/llm"
-	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 )
@@ -66,7 +65,7 @@ type prfJob struct {
 	paramsSHA string
 }
 
-// runProofreadLLM 是 proofread 走 api executor 的任務，依 payload 的 phase 分派。
+// runProofreadLLM 是 proofread 走 api 或 agent executor 的任務，依 payload 的 phase 分派。
 func (p *Pipeline) runProofreadLLM(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, pl llmPayload) (result, error) {
 	switch {
 	case t.ChunkIndex != nil:
@@ -87,7 +86,7 @@ func (p *Pipeline) runProofreadLLM(ctx context.Context, t store.Task, run store.
 		if err != nil {
 			return result{}, err
 		}
-		return p.prfAssemble(ctx, it, b, first.Targets, rows)
+		return p.prfAssemble(ctx, run, it, b, first.Targets, rows)
 	default:
 		return p.prfPlan(ctx, t, run, it, eff, pl.Chunks)
 	}
@@ -306,7 +305,7 @@ func (p *Pipeline) prfPlan(ctx context.Context, t store.Task, run store.StageRun
 	if len(targets) == 0 {
 		return result{
 			task: taskDone, advance: true,
-			stage:     &store.StageResult{Executor: ExecutorAPI, ImplVersion: p.implVersion(StageProofread)},
+			stage:     &store.StageResult{Executor: stageExecutor(run), ImplVersion: p.implVersion(StageProofread)},
 			state:     skippedState(SkipNotApplicable),
 			supersede: proofreadSupersede(removedProofreadLangs(b.draftArts, nil)),
 		}, nil
@@ -385,7 +384,7 @@ func (p *Pipeline) prfPlan(ctx context.Context, t store.Task, run store.StageRun
 		return nil
 	}
 	if len(pending) == 0 {
-		res, err := p.prfAssemble(ctx, it, b, targets, rows)
+		res, err := p.prfAssemble(ctx, run, it, b, targets, rows)
 		if err != nil {
 			return result{}, err
 		}
@@ -398,20 +397,7 @@ func (p *Pipeline) prfPlan(ctx context.Context, t store.Task, run store.StageRun
 		if err := insertRows(ctx, tx); err != nil {
 			return false, err
 		}
-		payload, err := json.Marshal(llmPayload{ItemID: it.ID, Phase: llmPhaseChunk})
-		if err != nil {
-			return false, err
-		}
-		for _, k := range pending {
-			idx := k
-			if _, err := tx.InsertTask(ctx, store.NewTask{
-				StageRunID: run.ID, Kind: run.Stage, Executor: queue.ExecutorBuiltin, ResourceClass: queue.ResourceLLM,
-				Priority: t.Priority, Payload: payload, ChunkIndex: &idx, MaxAttempts: queue.DefaultMaxAttempts,
-			}); err != nil {
-				return false, err
-			}
-		}
-		return true, nil
+		return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
 	}}, nil
 }
 
@@ -595,9 +581,9 @@ func collectProofreadChunk(opts llm.ProofreadOptions, sent []llm.ProofreadCue, r
 	return out
 }
 
-func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, targets []prfTarget, rows []store.LLMChunk) (result, error) {
+func (p *Pipeline) prfAssemble(ctx context.Context, run store.StageRun, it store.Item, b *prfBase, targets []prfTarget, rows []store.LLMChunk) (result, error) {
 	impl := p.implVersion(StageProofread)
-	stage := &store.StageResult{Executor: ExecutorAPI, ImplVersion: impl}
+	stage := &store.StageResult{Executor: stageExecutor(run), ImplVersion: impl}
 	var outs []*store.NewArtifact
 	discard := func() {
 		for _, a := range outs {
@@ -616,7 +602,7 @@ func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, t
 			}
 			continue
 		}
-		art, fellBack, n, err := p.prfAssembleTarget(ctx, it, b, tg, rows)
+		art, fellBack, hasAgent, n, err := p.prfAssembleTarget(ctx, it, b, tg, rows)
 		if err != nil {
 			discard()
 			return result{}, err
@@ -624,7 +610,7 @@ func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, t
 		if notice == "" {
 			notice = n
 		}
-		if fellBack {
+		if fellBack || hasAgent {
 			clean = false
 		}
 		outs = append(outs, art)
@@ -647,36 +633,38 @@ func (p *Pipeline) prfAssemble(ctx context.Context, it store.Item, b *prfBase, t
 	return res, nil
 }
 
-func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfBase, tg prfTarget, rows []store.LLMChunk) (art *store.NewArtifact, fellBack bool, notice string, err error) {
+func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfBase, tg prfTarget, rows []store.LLMChunk) (art *store.NewArtifact, fellBack, hasAgent bool, notice string, err error) {
 	job, err := p.prfJobFor(ctx, b, tg)
 	if err != nil {
-		return nil, false, "", err
+		return nil, false, false, "", err
 	}
 	if len(job.chunks) != tg.Chunks {
-		return nil, false, "", errPermanent(fmt.Sprintf("%s 的校對切分結果有 %d 個 chunk，記錄有 %d 個", tg.Lang, len(job.chunks), tg.Chunks))
+		return nil, false, false, "", errPermanent(fmt.Sprintf("%s 的校對切分結果有 %d 個 chunk，記錄有 %d 個", tg.Lang, len(job.chunks), tg.Chunks))
 	}
 	viaBatch := false
 	texts := make([]*trnCueOut, len(job.draftTr.Cues))
 	chunkOf := make([]int, len(job.draftTr.Cues))
 	records := make([]chunkRecord, 0, tg.Chunks)
+	var agentRows []store.LLMChunk // Agent 提交的 chunk（AGT-R10）
+	apiChunks := 0                 // 這次由 provider 產生的 chunk
 	for _, c := range job.chunks {
 		g := tg.Offset + c.Index
 		i := slices.IndexFunc(rows, func(r store.LLMChunk) bool { return r.Chunk == g })
 		if i < 0 {
-			return nil, false, "", errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", g))
+			return nil, false, false, "", errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", g))
 		}
 		row := rows[i]
 		if row.Status != store.ChunkDone && row.Status != store.ChunkFallback {
-			return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 還沒有結果", g))
+			return nil, false, false, "", errPermanent(fmt.Sprintf("chunk %d 還沒有結果", g))
 		}
 		var out trnChunkOutput
 		if err := json.Unmarshal(row.Output, &out); err != nil {
-			return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出不正確：%v", g, err))
+			return nil, false, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出不正確：%v", g, err))
 		}
 		for _, cue := range out.Cues {
 			k := cue.I - 1
 			if k < 0 || k >= len(texts) {
-				return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出有不存在的第 %d 句", g, cue.I))
+				return nil, false, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出有不存在的第 %d 句", g, cue.I))
 			}
 			if texts[k] == nil {
 				cp := cue
@@ -695,6 +683,12 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 		if notice == "" {
 			notice = n
 		}
+		if row.Status == store.ChunkDone && row.Executor == ExecutorAgent {
+			rec.Executor, rec.Agent, rec.ModelReported = ExecutorAgent, row.Agent, row.ModelReported
+			agentRows = append(agentRows, row)
+		} else if row.Status == store.ChunkDone && !row.Reused {
+			apiChunks++
+		}
 		records = append(records, rec)
 	}
 	limit := llm.ReadingSpeedLimit(tg.Lang)
@@ -702,7 +696,7 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 	fallbacks, warnings := []trnRecord{}, []trnRecord{}
 	for k, c := range job.draftTr.Cues {
 		if texts[k] == nil {
-			return nil, false, "", errPermanent(fmt.Sprintf("%s 的校對結果缺少第 %d 句", tg.Lang, k+1))
+			return nil, false, false, "", errPermanent(fmt.Sprintf("%s 的校對結果缺少第 %d 句", tg.Lang, k+1))
 		}
 		out := texts[k]
 		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: out.Text, Timing: c.Timing, Speaker: c.Speaker, Reflection: out.Reflection}
@@ -729,20 +723,24 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 			{"artifact": tg.DraftID, "variant": string(subtitle.VariantTranslated), "sha256": tg.DraftSHA},
 		},
 	}
+	if len(agentRows) > 0 {
+		agentProvenance(fields, agentRows, apiChunks > 0)
+	}
 	if viaBatch {
 		fields["batch"] = true
 	}
-	if len(fallbacks) == 0 {
+	if len(fallbacks) == 0 && len(agentRows) == 0 {
+		// 有退回或 Agent 提交的校對不寫快取鍵：下一次重跑要重新送出（LLM-R8、AGT-R10）。
 		fields["cache_key"] = tg.Key
 	}
 	prov, err := p.provenance(fields, nil)
 	if err != nil {
-		return nil, false, "", err
+		return nil, false, false, "", err
 	}
 	art, err = p.writeCuesArtifact(ctx, it.ID, subtitle.Transcript{
 		Lang: tg.Lang, Variant: subtitle.VariantProofread, Speakers: job.draftTr.Speakers, Cues: cues,
 	}, []string{b.sourceArt.ID, tg.DraftID}, prov)
-	return art, len(fallbacks) > 0, notice, err
+	return art, len(fallbacks) > 0, len(agentRows) > 0, notice, err
 }
 
 func proofreadSupersede(langs []string) *supersedeSet {

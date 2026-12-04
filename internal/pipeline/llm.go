@@ -83,7 +83,7 @@ type llmAssembled struct {
 
 // usesLLMEngine 回報步驟的任務是否走 LLM 引擎（plan、chunk、assemble 三種任務）：
 // 登記在 llmStages、executor 是 api 或 agent 的步驟。agent 時 plan 與 assemble 仍由內建 worker 執行，
-// 只有 chunk 任務交給 Agent 領取（AGT-R2）；translate 的 agent 還不支援（見 Handle）。
+// 只有 chunk 任務交給 Agent 領取（AGT-R2）。
 func usesLLMEngine(stage, executor string) bool {
 	_, ok := llmStages[stage]
 	return ok && (executor == ExecutorAPI || executor == ExecutorAgent)
@@ -706,42 +706,64 @@ func (p *Pipeline) llmPlan(ctx context.Context, t store.Task, run store.StageRun
 		if err := insertRows(ctx, tx); err != nil {
 			return false, err
 		}
-		payload, err := json.Marshal(llmPayload{ItemID: it.ID, Phase: llmPhaseChunk})
+		var kindFn func(int) string
+		if len(pending) > 1 && job.isNoteReduce(job.chunks[len(job.chunks)-1]) {
+			// note 的 reduce 等所有 map 都有結果才建立（finishNoteMapsTx，NOTE-R6）。
+			reduceIdx := job.chunks[len(job.chunks)-1].Index
+			kindFn = func(k int) string {
+				if k == reduceIdx {
+					return ""
+				}
+				return job.taskKind(k)
+			}
+		} else {
+			kindFn = job.taskKind
+		}
+		return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, kindFn)
+	}}, nil
+}
+
+// insertChunkTasksTx 在寫入交易中建立各 pending chunk 的任務；executor 為 agent 時設好領取期限並讓步驟等待 Agent（AGT-R1）。
+// kindFn 回傳空字串時略過該 chunk；kindFn 為 nil 時使用 run.Stage。回傳是否需要喚醒內建 worker。
+func (p *Pipeline) insertChunkTasksTx(ctx context.Context, tx *store.Repo, run store.StageRun, eff Effective, itemID string, priority int, pending []int, kindFn func(int) string) (bool, error) {
+	payload, err := json.Marshal(llmPayload{ItemID: itemID, Phase: llmPhaseChunk})
+	if err != nil {
+		return false, err
+	}
+	// agent：chunk 任務等 Agent 領取（AGT-R1、R2），有領取期限（agent.timeout，AGT-R9）；內建 worker 不領它們。
+	executor, deadline := queue.ExecutorBuiltin, (*time.Time)(nil)
+	if run.Executor == ExecutorAgent {
+		as, err := eff.Agent()
 		if err != nil {
 			return false, err
 		}
-		// agent：chunk 任務等 Agent 領取（AGT-R1、R2），有領取期限（agent.timeout，AGT-R9）；內建 worker 不領它們。
-		executor, deadline := queue.ExecutorBuiltin, (*time.Time)(nil)
-		if run.Executor == ExecutorAgent {
-			as, err := eff.Agent()
-			if err != nil {
-				return false, err
-			}
-			at := p.clock.Now().Add(as.Timeout)
-			executor, deadline = ExecutorAgent, &at
+		at := p.clock.Now().Add(as.Timeout)
+		executor, deadline = ExecutorAgent, &at
+	}
+	// 依 chunk 順序建立：同一個交易中建立時間相同，領取依 rowid，請求的順序才會依 chunk 編號。
+	for _, k := range pending {
+		idx := k
+		kind := run.Stage
+		if kindFn != nil {
+			kind = kindFn(k)
 		}
-		// 依 chunk 順序建立：同一個交易中建立時間相同，領取依 rowid，請求的順序才會依 chunk 編號。
-		for _, k := range pending {
-			idx := k
-			if job.isNoteReduce(job.chunks[len(job.chunks)-1]) && k == job.chunks[len(job.chunks)-1].Index && len(pending) > 1 {
-				// note 的 reduce 等所有 map 都有結果才建立（finishNoteMapsTx，NOTE-R6）。
-				continue
-			}
-			if _, err := tx.InsertTask(ctx, store.NewTask{
-				StageRunID: run.ID, Kind: job.taskKind(k), Executor: executor, ResourceClass: queue.ResourceLLM,
-				Priority: t.Priority, Payload: payload, ChunkIndex: &idx, MaxAttempts: queue.DefaultMaxAttempts,
-				DeadlineAt: deadline,
-			}); err != nil {
-				return false, err
-			}
+		if kind == "" {
+			continue
 		}
-		if executor == ExecutorAgent {
-			// 領取 plan 任務時步驟被標成 running；chunk 任務建立後步驟等 Agent 領取（AGT-R1）。
-			_, err := tx.AwaitAgentStage(ctx, run.ID)
+		if _, err := tx.InsertTask(ctx, store.NewTask{
+			StageRunID: run.ID, Kind: kind, Executor: executor, ResourceClass: queue.ResourceLLM,
+			Priority: priority, Payload: payload, ChunkIndex: &idx, MaxAttempts: queue.DefaultMaxAttempts,
+			DeadlineAt: deadline,
+		}); err != nil {
 			return false, err
 		}
-		return true, nil
-	}}, nil
+	}
+	if executor == ExecutorAgent {
+		// 領取 plan 任務時步驟被標成 running；chunk 任務建立後步驟等 Agent 領取（AGT-R1）。
+		_, err := tx.AwaitAgentStage(ctx, run.ID)
+		return false, err
+	}
+	return true, nil
 }
 
 // runChunks 回傳這次執行已有的 chunk（以編號為 key）。只有恢復 blocked 的步驟時才會有：

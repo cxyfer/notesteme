@@ -45,13 +45,19 @@ type agentState struct {
 
 // claimedTask 是 claim_tasks 回傳的一個任務中，提交時需要的部分。
 type claimedTask struct {
-	ID      string           `json:"task_id"`
-	Token   string           `json:"lease_token"`
-	Kind    string           `json:"kind"`
-	Chunk   int              `json:"chunk"`
-	Chunks  int              `json:"chunks"`
-	Context []map[string]any `json:"context"`
-	Cues    []map[string]any `json:"cues"`
+	ID     string `json:"task_id"`
+	Token  string `json:"lease_token"`
+	Kind   string `json:"kind"`
+	Chunk  int    `json:"chunk"`
+	Chunks int    `json:"chunks"`
+	Prompt struct {
+		System string `json:"system"`
+		User   string `json:"user"`
+	} `json:"prompt"`
+	Context          []map[string]any `json:"context"`
+	Cues             []map[string]any `json:"cues"`
+	ProofreadContext []map[string]any `json:"proofread_context"`
+	ProofreadCues    []map[string]any `json:"proofread_cues"`
 }
 
 // agentsState 是場景中的 Agent 與最近一次提交的結果。
@@ -171,8 +177,12 @@ func (a *agentState) drop(id string) {
 
 // submitTask 以 fixture 產生輸出並提交（和 fakellm 回答 API executor 的請求用同一份 fixture）。
 func (s *Scenario) submitTask(a *agentState, t claimedTask, fixture string) error {
+	ctxCues, cues := t.Context, t.Cues
+	if len(t.ProofreadCues) > 0 {
+		ctxCues, cues = t.ProofreadContext, t.ProofreadCues
+	}
 	sub, err := fakellm.RenderSubmission(s.World.FixturesDir, fixture, fakellm.GeneratorInput{
-		Stage: t.Kind, HasData: true, Chunk: t.Chunk, Chunks: t.Chunks, Context: t.Context, Cues: t.Cues,
+		Stage: t.Kind, HasData: true, Chunk: t.Chunk, Chunks: t.Chunks, Context: ctxCues, Cues: cues, Prefix: t.Prompt.System,
 	})
 	if err != nil {
 		return err

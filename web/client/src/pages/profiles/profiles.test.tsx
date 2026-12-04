@@ -438,7 +438,7 @@ describe("處理方案：編輯", () => {
     expect(api.calls("POST", "/api/profiles/standard/default")).toHaveLength(1);
   });
 
-  it("翻譯反思（reflect）與潤飾校對（proofread）設定：executor 只有 api／off，啟用後顯示 reflect 與 include_non_llm（axe 無違規）", async () => {
+  it("翻譯反思（reflect）與潤飾校對（proofread）設定：executor 支援 api／agent／off，啟用後顯示 reflect 與 include_non_llm（axe 無違規）", async () => {
     const api = profilesApi({
       "GET /api/prompts": () => ({
         prompts: [
@@ -459,7 +459,7 @@ describe("處理方案：編輯", () => {
 
     const proofread = within(screen.getByRole("heading", { name: /潤飾校對/ }).closest("li")!);
     const execSel = proofread.getByLabelText("執行方式") as HTMLSelectElement;
-    expect([...execSel.options].map((o) => o.value)).toEqual(["", "api", "off"]);
+    expect([...execSel.options].map((o) => o.value)).toEqual(["", "api", "agent", "off"]);
     expect(proofread.queryByLabelText("反思潤飾")).toBeNull();
     expect(proofread.queryByLabelText("包含非 LLM 產生的譯文")).toBeNull();
 

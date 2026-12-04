@@ -100,7 +100,7 @@ func StageExecutors(stage string) []string {
 	case StageTranslate:
 		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff, ExecutorOpenCC}
 	case StageProofread:
-		return []string{ExecutorAPI, ExecutorOff}
+		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
 	case StageChapters, StageNote, StageSummary:
 		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
 	case StageFrames:
