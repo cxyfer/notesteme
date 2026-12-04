@@ -119,6 +119,7 @@ var messages = map[string]translation{
 	"訂閱尚未啟用。":                    {"订阅尚未启用。", "Subscriptions are not enabled yet."},
 	"這個 provider 不提供測試連線。":       {"这个 provider 不提供连接测试。", "This provider does not offer a connection test."},
 	"測試連線失敗。":                    {"连接测试失败。", "The connection test failed."},
+	"取得模型清單失敗。":                  {"获取模型列表失败。", "Failed to fetch the model list."},
 	"更新被中斷，沒有做任何變更。":             {"更新被中断，没有做任何更改。", "The update was interrupted; nothing was changed."},
 	"yt-dlp 安裝失敗，詳見 server log。": {"yt-dlp 安装失败，详见 server log。", "Installing yt-dlp failed; see the server log."},
 	"這個術語候選已經決定過了。":              {"这个术语候选已经决定过了。", "This term candidate has already been decided."},

@@ -20,6 +20,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cxyfer/notesteme/internal/config"
@@ -110,6 +111,7 @@ type LLM interface {
 	IDs() []string
 	Provider(id string) (llm.ProviderConfig, bool)
 	PingRequest(ctx context.Context, id string) (*http.Request, error)
+	ModelsRequest(ctx context.Context, id string) (*http.Request, error)
 }
 
 // Pinger 組出內建字幕來源的測試請求（*groq.Client、*supadata.Client）。
@@ -140,8 +142,11 @@ type Catalog struct {
 	LookPath func(string) (string, error)
 	// Timeout 是測試連線的逾時；0 時用 TestTimeout。
 	Timeout time.Duration
-	// Now 量測延遲；nil 時用 time.Now。
+	// Now 量測延遲與模型快取過期時間；nil 時用 time.Now。
 	Now func() time.Time
+
+	modelsMu    sync.Mutex
+	modelsCache map[modelsCacheKey]modelsCacheEntry
 }
 
 // kindOrder 是同一個 id 出現在多個種類時，單一 id 的查詢順序：asr.providers 先（維持 GET /api/providers/{id} 原本的行為）、
@@ -199,12 +204,16 @@ func (c *Catalog) listKind(kind string) []Info {
 	return out
 }
 
-func (c *Catalog) info(in Info) Info {
+func (c *Catalog) deprecationsFor(id string) []Deprecation {
 	deps := c.Deprecations
 	if deps == nil {
 		deps = Deprecations
 	}
-	in.Deprecations = append([]Deprecation{}, deps[in.ID]...)
+	return deps[id]
+}
+
+func (c *Catalog) info(in Info) Info {
+	in.Deprecations = append([]Deprecation{}, c.deprecationsFor(in.ID)...)
 	return in
 }
 
@@ -312,46 +321,72 @@ func (c *Catalog) ping(ctx context.Context, id string, timeout time.Duration, p 
 
 // do 送出測試請求並依狀態碼分類。不跟隨轉址（標頭帶有 API key），回應只讀取有限的大小並丟棄。
 func (c *Catalog) do(ctx context.Context, id string, timeout time.Duration, req *http.Request) error {
+	_, err := c.doRequest(ctx, id, timeout, req, 0)
+	return err
+}
+
+// doRequest 送出 provider 請求（經 netguard client、不跟隨轉址），依狀態碼與連線錯誤做一致的遮蔽分類。
+// maxBody <= 0 時丟棄回應（最多讀 maxDrain）；maxBody > 0 時在 2xx 下讀取最多 maxBody 位元組，超過回 retryable。
+func (c *Catalog) doRequest(ctx context.Context, id string, timeout time.Duration, req *http.Request, maxBody int64) ([]byte, error) {
 	if c.HTTP == nil {
-		return &errclass.Error{Class: errclass.ClassPermanent, Source: id, Message: "沒有可用的對外連線。"}
+		return nil, &errclass.Error{Class: errclass.ClassPermanent, Source: id, Message: "沒有可用的對外連線。"}
 	}
 	hc := *c.HTTP
 	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := hc.Do(req.WithContext(ctx))
 	if err != nil {
-		e := &errclass.Error{Class: errclass.ClassRetryable, Source: id, Err: err}
-		switch {
-		case errors.Is(err, netguard.ErrBlockedAddress) || errors.Is(err, netguard.ErrUnsupportedScheme):
-			e.Message = fmt.Sprintf("連到 provider %s 的請求被對外連線的保護擋下：目的位址不在允許的範圍內。", id)
-		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			e.Message = fmt.Sprintf("provider %s 在 %d 秒內沒有回應。", id, int(math.Ceil(timeout.Seconds())))
-		default:
-			e.Message = fmt.Sprintf("無法連線到 provider %s。", id)
-		}
-		return e
+		return nil, c.classifyTransportErr(ctx, id, timeout, err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
 	code := resp.StatusCode
-	switch {
-	case code >= 200 && code < 300:
-		return nil
-	case code == http.StatusUnauthorized || code == http.StatusForbidden:
-		return &errclass.Error{
-			Class: errclass.ClassNeedsAction, Source: id, Detail: fmt.Sprintf("HTTP %d", code),
-			Message: fmt.Sprintf("provider %s 拒絕了 API key（HTTP %d）。", id, code), Actions: []string{ActionSetAPIKey},
-		}
-	case code == http.StatusTooManyRequests || code >= 500:
-		return &errclass.Error{
-			Class: errclass.ClassRetryable, Source: id, Detail: fmt.Sprintf("HTTP %d", code),
-			Message: fmt.Sprintf("provider %s 暫時無法使用（HTTP %d），請稍後再試。", id, code),
-		}
-	default:
-		return &errclass.Error{
-			Class: errclass.ClassRetryable, Source: id, Detail: fmt.Sprintf("HTTP %d", code),
-			Message: fmt.Sprintf("provider %s 拒絕了測試請求（HTTP %d），請確認設定檔的 base_url。", id, code),
+	if code < 200 || code >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+		switch {
+		case code == http.StatusUnauthorized || code == http.StatusForbidden:
+			return nil, &errclass.Error{
+				Class: errclass.ClassNeedsAction, Source: id, Detail: fmt.Sprintf("HTTP %d", code),
+				Message: fmt.Sprintf("provider %s 拒絕了 API key（HTTP %d）。", id, code), Actions: []string{ActionSetAPIKey},
+			}
+		case code == http.StatusTooManyRequests || code >= 500:
+			return nil, &errclass.Error{
+				Class: errclass.ClassRetryable, Source: id, Detail: fmt.Sprintf("HTTP %d", code),
+				Message: fmt.Sprintf("provider %s 暫時無法使用（HTTP %d），請稍後再試。", id, code),
+			}
+		default:
+			return nil, &errclass.Error{
+				Class: errclass.ClassRetryable, Source: id, Detail: fmt.Sprintf("HTTP %d", code),
+				Message: fmt.Sprintf("provider %s 拒絕了測試請求（HTTP %d），請確認設定檔的 base_url。", id, code),
+			}
 		}
 	}
+	if maxBody <= 0 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+		return nil, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return nil, c.classifyTransportErr(ctx, id, timeout, err)
+	}
+	if int64(len(body)) > maxBody {
+		return nil, &errclass.Error{
+			Class: errclass.ClassRetryable, Source: id, Detail: "response too large",
+			Message: "回應超過大小上限。",
+		}
+	}
+	return body, nil
+}
+
+func (c *Catalog) classifyTransportErr(ctx context.Context, id string, timeout time.Duration, err error) error {
+	e := &errclass.Error{Class: errclass.ClassRetryable, Source: id, Err: err}
+	switch {
+	case errors.Is(err, netguard.ErrBlockedAddress) || errors.Is(err, netguard.ErrUnsupportedScheme):
+		e.Message = fmt.Sprintf("連到 provider %s 的請求被對外連線的保護擋下：目的位址不在允許的範圍內。", id)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		e.Message = fmt.Sprintf("provider %s 在 %d 秒內沒有回應。", id, int(math.Ceil(timeout.Seconds())))
+	default:
+		e.Message = fmt.Sprintf("無法連線到 provider %s。", id)
+	}
+	return e
 }
 
 // testCommand 只檢查 command 的第一個元素是存在且可以執行的檔案，不執行它（SEC 待決問題）。

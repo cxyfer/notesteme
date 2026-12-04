@@ -76,6 +76,7 @@ func TestScopeMatrix(t *testing.T) {
 				{"GET", "/api/trash", "", auth.ScopeRead, auth.ScopeAdmin, 500},
 				{"GET", "/api/queue", "", auth.ScopeRead, auth.ScopeAdmin, 501},
 				{"GET", "/api/providers/p1", "", auth.ScopeRead, auth.ScopeAdmin, 501},
+				{"GET", "/api/providers/p1/models", "", auth.ScopeRead, auth.ScopeAdmin, 501},
 				// ingest
 				{"POST", "/api/items", `{"path":"/etc/passwd"}`, auth.ScopeIngest, auth.ScopeRead, 403},
 				{"POST", "/api/resolve", `{"url":"https://example.com"}`, auth.ScopeIngest, auth.ScopeRead, 500},

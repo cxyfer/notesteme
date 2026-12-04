@@ -1,0 +1,325 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cxyfer/notesteme/internal/config"
+	"github.com/cxyfer/notesteme/internal/llm"
+	"github.com/cxyfer/notesteme/internal/netguard"
+	"github.com/cxyfer/notesteme/internal/source/groq"
+	"github.com/cxyfer/notesteme/internal/source/mistral"
+	"github.com/cxyfer/notesteme/internal/source/supadata"
+)
+
+func TestModelsLLMProviders(t *testing.T) {
+	type seen struct{ method, path, query, xkey, auth, goog, version string }
+	var got []seen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, seen{
+			r.Method, r.URL.Path, r.URL.RawQuery,
+			r.Header.Get("x-api-key"), r.Header.Get("Authorization"), r.Header.Get("x-goog-api-key"), r.Header.Get("anthropic-version"),
+		})
+		switch r.URL.Path {
+		case "/v1/models":
+			if r.Header.Get("x-api-key") != "" {
+				_, _ = w.Write([]byte(`{"data":[
+					{"id":"claude-sonnet-4-20250514\n","display_name":"Claude\tSonnet 4\u0000"},
+					{"id":"claude-3-5-haiku","display_name":"Claude 3.5 Haiku"},
+					{"id":"claude-3-5-haiku","display_name":""},
+					{"id":"   ","display_name":"Empty ID"}
+				]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4.1-mini"},{"id":"gpt-4.1"},{"id":"gpt-4.1"}]}`))
+		case "/v1beta/models":
+			_, _ = w.Write([]byte(`{"models":[
+				{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash"},
+				{"name":"models/gemini-2.0-flash\r\n","displayName":"Gemini 2.0\u0007"}
+			]}`))
+		}
+	}))
+	defer srv.Close()
+
+	keys := map[string]string{
+		llm.KeyEnvVar("anthropic"): testKey,
+		llm.KeyEnvVar("openai"):    testKey,
+		llm.KeyEnvVar("gemini"):    testKey,
+		llm.KeyEnvVar("local"):     testKey,
+	}
+	c := &Catalog{
+		LLM:  newLLM(srv.URL, keys),
+		HTTP: srv.Client(),
+		Deprecations: map[string][]Deprecation{
+			"anthropic": {{Model: "claude-3-5-haiku", After: "2026-12-31"}},
+		},
+	}
+
+	anth, err := c.Models(context.Background(), "anthropic", KindLLM)
+	if err != nil {
+		t.Fatalf("anthropic: %v", err)
+	}
+	if anth.Provider != "anthropic" || anth.Kind != KindLLM || anth.Cached {
+		t.Fatalf("anthropic meta = %+v", anth)
+	}
+	if len(anth.Models) != 2 ||
+		anth.Models[0] != (ModelInfo{ID: "claude-3-5-haiku", DisplayName: "Claude 3.5 Haiku", Deprecated: true}) ||
+		anth.Models[1] != (ModelInfo{ID: "claude-sonnet-4-20250514", DisplayName: "ClaudeSonnet 4"}) {
+		t.Fatalf("anthropic models = %+v", anth.Models)
+	}
+
+	oai, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil {
+		t.Fatalf("openai: %v", err)
+	}
+	if len(oai.Models) != 2 || oai.Models[0].ID != "gpt-4.1" || oai.Models[1].ID != "gpt-4.1-mini" {
+		t.Fatalf("openai models = %+v", oai.Models)
+	}
+
+	gem, err := c.Models(context.Background(), "gemini", KindLLM)
+	if err != nil {
+		t.Fatalf("gemini: %v", err)
+	}
+	if len(gem.Models) != 2 ||
+		gem.Models[0] != (ModelInfo{ID: "gemini-2.0-flash", DisplayName: "Gemini 2.0"}) ||
+		gem.Models[1] != (ModelInfo{ID: "gemini-2.5-flash", DisplayName: "Gemini 2.5 Flash"}) {
+		t.Fatalf("gemini models = %+v", gem.Models)
+	}
+
+	want := []seen{
+		{"GET", "/v1/models", "limit=100", testKey, "", "", llm.AnthropicVersion},
+		{"GET", "/v1/models", "", "", "Bearer " + testKey, "", ""},
+		{"GET", "/v1beta/models", "pageSize=100", "", "", testKey, ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("requests = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("request %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestModelsASRAndNonRemoteProviders(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		switch r.URL.Path {
+		case "/openai/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-large-v3-turbo"}]}`))
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-1"}]}`))
+		case "/compat/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"faster-whisper-large"}]}`))
+		case "/mistral/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"voxtral-mini-transcribe-3"}]}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := &Catalog{
+		HTTP: srv.Client(),
+		ASR: map[string]config.ASRProvider{
+			"whisperx": {ID: "whisperx", Type: config.ASRTypeCommand, Command: []string{"whisperx"}},
+			"speaches": {ID: "speaches", Type: config.ASRTypeOpenAICompatible, BaseURL: srv.URL + "/compat"},
+			"voxtral":  {ID: "voxtral", Type: config.ASRTypeMistral, BaseURL: srv.URL + "/mistral/v1"},
+		},
+		Groq:     &groq.Client{BaseURL: srv.URL + "/openai/v1", APIKey: testKey},
+		Whisper1: &groq.Client{ID: groq.OpenAIWhisperID, Name: groq.OpenAIDisplayName, BaseURL: srv.URL + "/v1", APIKey: testKey},
+		Mistral:  map[string]Pinger{"voxtral": &mistral.Client{ID: "voxtral", BaseURL: srv.URL + "/mistral/v1", APIKey: testKey}},
+		OpenAICompatible: map[string]Pinger{
+			"speaches": &groq.Client{ID: "speaches", Name: "ASR provider speaches", BaseURL: srv.URL + "/compat", APIKey: testKey},
+		},
+		Supadata: &supadata.Client{BaseURL: srv.URL, APIKey: testKey},
+	}
+
+	for _, tc := range []struct {
+		id, kind, wantID string
+	}{
+		{"groq", KindASR, "whisper-large-v3-turbo"},
+		{"whisper-1", KindASR, "whisper-1"},
+		{"speaches", KindASR, "faster-whisper-large"},
+		{"voxtral", KindASR, "voxtral-mini-transcribe-3"},
+	} {
+		res, err := c.Models(context.Background(), tc.id, tc.kind)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.id, err)
+		}
+		if len(res.Models) != 1 || res.Models[0].ID != tc.wantID || res.Cached {
+			t.Errorf("%s: got %+v", tc.id, res)
+		}
+	}
+
+	// command 與 supadata 不送遠端請求，回傳空陣列。
+	beforeCalls := len(paths)
+	for _, tc := range []struct{ id, kind string }{
+		{"whisperx", KindASR},
+		{"supadata", KindTranscript},
+	} {
+		res, err := c.Models(context.Background(), tc.id, tc.kind)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.id, err)
+		}
+		if res.Provider != tc.id || res.Kind != tc.kind || res.Models == nil || len(res.Models) != 0 || res.Cached {
+			t.Errorf("%s: got %+v", tc.id, res)
+		}
+	}
+	if len(paths) != beforeCalls {
+		t.Errorf("command/supadata 不該發出 HTTP 請求，收到 %v", paths[beforeCalls:])
+	}
+}
+
+func TestModelsCacheTTLAndKeyInvalidation(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = fmt.Fprintf(w, `{"data":[{"id":"model-%d"}]}`, calls)
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	storedKey := "sk-key-1"
+	reg := llm.NewRegistry(map[string]llm.ProviderConfig{
+		"openai": {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/v1"},
+	}, nil)
+	reg.StoredKey = func(_ context.Context, _ string) (string, bool, error) {
+		if storedKey == "" {
+			return "", false, nil
+		}
+		return storedKey, true, nil
+	}
+
+	c := &Catalog{
+		LLM:  reg,
+		HTTP: srv.Client(),
+		Now:  func() time.Time { return now },
+	}
+
+	// 第一次請求：miss，回傳 cached=false。
+	res1, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || res1.Cached || res1.Models[0].ID != "model-1" || calls != 1 {
+		t.Fatalf("first: %+v err=%v calls=%d", res1, err, calls)
+	}
+	// 修改回傳 slice 不影響快取內容。
+	res1.Models[0].ID = "mutated"
+
+	// 4 分 59 秒後：hit，回傳 cached=true。
+	now = now.Add(4*time.Minute + 59*time.Second)
+	res2, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || !res2.Cached || res2.Models[0].ID != "model-1" || calls != 1 {
+		t.Fatalf("cached: %+v err=%v calls=%d", res2, err, calls)
+	}
+
+	// 滿 5 分鐘：過期，重新抓。
+	now = now.Add(1 * time.Second)
+	res3, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || res3.Cached || res3.Models[0].ID != "model-2" || calls != 2 {
+		t.Fatalf("expired: %+v err=%v calls=%d", res3, err, calls)
+	}
+
+	// 更換 API key：立即失效（即使還在 5 分鐘內）。
+	storedKey = "sk-key-2"
+	res4, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || res4.Cached || res4.Models[0].ID != "model-3" || calls != 3 {
+		t.Fatalf("key rotated: %+v err=%v calls=%d", res4, err, calls)
+	}
+
+	// 清除 API key：立即回傳 needs_action，不回傳舊快取。
+	storedKey = ""
+	_, err = c.Models(context.Background(), "openai", KindLLM)
+	needsAction(t, err)
+	if calls != 3 {
+		t.Errorf("缺 key 時不該發出請求，calls = %d", calls)
+	}
+}
+
+func TestModelsCap500AndErrors(t *testing.T) {
+	// 超過 500 個模型時按字母排序後截斷為 500 個。
+	items := make([]map[string]string, 0, 510)
+	for i := 509; i >= 0; i-- {
+		items = append(items, map[string]string{"id": fmt.Sprintf("m-%03d", i)})
+	}
+	payload, _ := json.Marshal(map[string]any{"data": items})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cap/models":
+			_, _ = w.Write(payload)
+		case "/huge/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"` + strings.Repeat("a", maxModelsBody+10) + `"}]}`))
+		case "/badjson/models":
+			_, _ = w.Write([]byte(`not-json ` + testKey))
+		case "/redirect/models":
+			w.Header().Set("Location", "http://"+r.Host+"/elsewhere")
+			w.WriteHeader(http.StatusFound)
+		case "/401/models":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"bad ` + testKey + `"}`))
+		case "/429/models":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "/500/models":
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	reg := llm.NewRegistry(map[string]llm.ProviderConfig{
+		"cap":      {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/cap"},
+		"huge":     {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/huge"},
+		"badjson":  {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/badjson"},
+		"redirect": {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/redirect"},
+		"unauth":   {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/401"},
+		"rate":     {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/429"},
+		"boom":     {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/500"},
+	}, nil)
+	reg.Env = map[string]string{
+		llm.KeyEnvVar("cap"):      testKey,
+		llm.KeyEnvVar("huge"):     testKey,
+		llm.KeyEnvVar("badjson"):  testKey,
+		llm.KeyEnvVar("redirect"): testKey,
+		llm.KeyEnvVar("unauth"):   testKey,
+		llm.KeyEnvVar("rate"):     testKey,
+		llm.KeyEnvVar("boom"):     testKey,
+	}
+	c := &Catalog{LLM: reg, HTTP: srv.Client()}
+
+	capped, err := c.Models(context.Background(), "cap", KindLLM)
+	if err != nil || len(capped.Models) != maxModels || capped.Models[0].ID != "m-000" || capped.Models[499].ID != "m-499" {
+		t.Fatalf("cap = len=%d err=%v", len(capped.Models), err)
+	}
+
+	for _, id := range []string{"huge", "badjson", "redirect", "rate", "boom"} {
+		_, err := c.Models(context.Background(), id, KindLLM)
+		ce := retryable(t, err)
+		if strings.Contains(err.Error(), testKey) || strings.Contains(ce.Message, srv.URL) {
+			t.Errorf("%s 洩漏敏感資訊：%v", id, err)
+		}
+	}
+
+	_, err = c.Models(context.Background(), "unauth", KindLLM)
+	ce := needsAction(t, err)
+	if ce.Message != "provider unauth 拒絕了 API key（HTTP 401）。" {
+		t.Errorf("401 message = %q", ce.Message)
+	}
+	if strings.Contains(err.Error(), testKey) {
+		t.Errorf("401 洩漏 key：%v", err)
+	}
+
+	if _, err := c.Models(context.Background(), "nope", ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("nope err = %v", err)
+	}
+
+	// netguard 封鎖私有位址。
+	cNetguard := &Catalog{LLM: newLLM(srv.URL, map[string]string{llm.KeyEnvVar("local"): testKey}), HTTP: netguard.NewClient(netguard.SystemDeps())}
+	_, err = cNetguard.Models(context.Background(), "local", KindLLM)
+	if ce := retryable(t, err); !strings.Contains(ce.Message, "對外連線的保護擋下") {
+		t.Errorf("netguard message = %q", ce.Message)
+	}
+}

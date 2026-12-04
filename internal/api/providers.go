@@ -57,6 +57,21 @@ type ProviderTestResult struct {
 	Message   string `json:"message"`
 }
 
+// ProviderModel 是 GET /api/providers/{id}/models 中的一個可用模型。
+type ProviderModel struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name,omitempty"`
+	Deprecated  bool   `json:"deprecated,omitempty"`
+}
+
+// ProviderModelsResult 是 GET /api/providers/{id}/models 的回應。
+type ProviderModelsResult struct {
+	Provider string          `json:"provider"`
+	Kind     string          `json:"kind" enum:"llm,asr,transcript"`
+	Models   []ProviderModel `json:"models"`
+	Cached   bool            `json:"cached"`
+}
+
 // ProviderRegistry 是 provider 目錄（SEC-R3、SEC-R11）：內建與設定檔定義的 provider。
 type ProviderRegistry interface {
 	// Get 回傳指定 id 的 provider；kind 為空時依固定順序（asr、llm、transcript）取第一個。不存在時 ok 為 false。
@@ -66,6 +81,9 @@ type ProviderRegistry interface {
 	// Test 測試連線。錯誤是 ErrProviderNotFound、ErrProviderNotTestable，或帶訊息的 *errclass.Error
 	// （needs_action → 409，其他 → 502）。
 	Test(ctx context.Context, id, kind string) (ProviderTestResult, error)
+	// Models 取得可用模型清單。錯誤是 ErrProviderNotFound，或帶訊息的 *errclass.Error
+	// （needs_action → 409，其他 → 502）。
+	Models(ctx context.Context, id, kind string) (ProviderModelsResult, error)
 }
 
 var (
@@ -96,6 +114,8 @@ type providerListOutput struct {
 
 type providerTestOutput struct{ Body ProviderTestResult }
 
+type providerModelsOutput struct{ Body ProviderModelsResult }
+
 func (rt *routes) registerProviders(api huma.API) {
 	registerScoped(api, huma.Operation{
 		OperationID: "providers-create", Method: http.MethodPost, Path: "/api/providers",
@@ -113,6 +133,10 @@ func (rt *routes) registerProviders(api huma.API) {
 		OperationID: "providers-test", Method: http.MethodPost, Path: "/api/providers/{id}/test",
 		Summary: "測試 provider 的連線：送一個帶認證、不產生費用的請求；command 只檢查指令，不執行（SEC-R11）",
 	}, auth.ScopeAdmin, rt.testProvider)
+	registerScoped(api, huma.Operation{
+		OperationID: "providers-models", Method: http.MethodGet, Path: "/api/providers/{id}/models",
+		Summary: "取得 provider 可用的模型清單（唯讀，短期快取，SEC-R11）",
+	}, auth.ScopeRead, rt.listProviderModels)
 }
 
 // createProvider 處理 POST /api/providers。
@@ -187,22 +211,46 @@ func (rt *routes) testProvider(ctx context.Context, in *providerGetInput) (*prov
 		res.OK = true
 		return &providerTestOutput{Body: res}, nil
 	}
+	return nil, rt.mapProviderError(ctx, "測試 provider 連線失敗", in.ID, "測試連線失敗。", err)
+}
+
+// listProviderModels 處理 GET /api/providers/{id}/models（SEC-R11）：
+// 回傳可用模型清單（無遠端清單的 provider 回空陣列）；缺 API key 或金鑰被拒為 409 needs_action，
+// 上游錯誤或逾時為 502 upstream_failed，訊息與 log 都不含 API key 與上游原文。
+func (rt *routes) listProviderModels(ctx context.Context, in *providerGetInput) (*providerModelsOutput, error) {
+	if err := requireScope(ctx, auth.ScopeRead); err != nil {
+		return nil, err
+	}
+	if rt.d.Providers == nil {
+		return nil, newError(http.StatusNotImplemented, CodeNotImplemented, "這個功能尚未實作。")
+	}
+	res, err := rt.d.Providers.Models(ctx, in.ID, in.Kind)
+	if err != nil {
+		return nil, rt.mapProviderError(ctx, "取得 provider 模型清單失敗", in.ID, "取得模型清單失敗。", err)
+	}
+	if res.Models == nil {
+		res.Models = []ProviderModel{}
+	}
+	return &providerModelsOutput{Body: res}, nil
+}
+
+func (rt *routes) mapProviderError(ctx context.Context, logMsg, id, msg string, err error) error {
 	switch {
 	case errors.Is(err, ErrProviderNotFound):
-		return nil, newError(http.StatusNotFound, CodeNotFound, "找不到指定的 provider。")
+		return newError(http.StatusNotFound, CodeNotFound, "找不到指定的 provider。")
 	case errors.Is(err, ErrProviderNotTestable):
-		return nil, newError(http.StatusNotImplemented, CodeNotImplemented, "這個 provider 不提供測試連線。")
+		return newError(http.StatusNotImplemented, CodeNotImplemented, "這個 provider 不提供測試連線。")
 	}
 	var ce *errclass.Error
 	if !errors.As(err, &ce) || ce.Message == "" {
-		rt.d.Log.LogAttrs(ctx, slog.LevelWarn, "測試 provider 連線失敗", slog.String("provider", in.ID))
-		return nil, newError(http.StatusBadGateway, CodeUpstream, "測試連線失敗。")
+		rt.d.Log.LogAttrs(ctx, slog.LevelWarn, logMsg, slog.String("provider", id))
+		return newError(http.StatusBadGateway, CodeUpstream, msg)
 	}
 	if ce.Class == errclass.ClassNeedsAction {
 		e := newError(http.StatusConflict, CodeNeedsAction, ce.Message)
 		e.Actions = ce.Actions
-		return nil, e
+		return e
 	}
-	rt.d.Log.LogAttrs(ctx, slog.LevelWarn, "測試 provider 連線失敗", slog.String("provider", in.ID), slog.String("class", string(ce.Class)), slog.String("detail", ce.Detail))
-	return nil, newError(http.StatusBadGateway, CodeUpstream, ce.Message)
+	rt.d.Log.LogAttrs(ctx, slog.LevelWarn, logMsg, slog.String("provider", id), slog.String("class", string(ce.Class)), slog.String("detail", ce.Detail))
+	return newError(http.StatusBadGateway, CodeUpstream, ce.Message)
 }

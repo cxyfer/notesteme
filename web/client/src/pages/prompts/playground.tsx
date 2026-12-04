@@ -6,7 +6,8 @@ import { useTranslation } from "react-i18next";
 import { DiffText, diffChars } from "@shared";
 
 import type { components } from "../../api/schema";
-import { ItemPicker, TextField } from "../../components";
+import { useProviderModels } from "../../api/useProviderModels";
+import { ItemPicker, ModelDatalist, TextField } from "../../components";
 import { currentLanguage, formatNumber, formatTimecode } from "../../i18n";
 import { KNOWN_PROVIDERS } from "../profiles/profileModel";
 import { supportsTargetLang } from "./promptModel";
@@ -65,6 +66,8 @@ export function RunParamsFields({
 }) {
   const { t } = useTranslation();
   const listId = useId();
+  const modelListId = useId();
+  const modelSuggestions = useProviderModels(params.provider);
   const set = (k: keyof RunParams) => (v: string) => onChange({ ...params, [k]: v });
   return (
     <div className="form-stack">
@@ -102,9 +105,11 @@ export function RunParamsFields({
         <TextField
           label={t("prompts.run.model")}
           value={params.model}
+          list={modelListId}
           onChange={(e) => set("model")(e.target.value.trim())}
           autoComplete="off"
         />
+        <ModelDatalist id={modelListId} models={modelSuggestions} />
       </div>
       {kind && supportsTargetLang(kind) && (
         <TextField

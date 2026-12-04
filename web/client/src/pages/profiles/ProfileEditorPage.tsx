@@ -19,10 +19,12 @@ import { isApiError } from "../../api/errors";
 import { useHooks, useVaults } from "../../api/outputCatalog";
 import { fieldErrorsOf, type FieldErrors } from "../../api/fieldErrors";
 import { queryKeys } from "../../api/queryKeys";
+import { useProviderModels } from "../../api/useProviderModels";
 import {
   Button,
   Dialog,
   ErrorCallout,
+  ModelDatalist,
   SelectField,
   Spinner,
   TextField,
@@ -578,9 +580,12 @@ function Step({
 function LlmStageFields({ stage, draft, update, errors, prompts }: StepCtx & { stage: LlmStage }) {
   const { t } = useTranslation();
   const listId = useId();
+  const modelListId = useId();
   const base = `stages.${stage}`;
   const written = isObject(getPath(draft, base));
   const exec = stageExecutor(draft, stage);
+  const provider = str(getPath(draft, `${base}.provider`));
+  const modelSuggestions = useProviderModels(exec === "api" ? provider : undefined);
   const ref = str(getPath(draft, `${base}.prompt`));
   const parsed = ref ? parsePromptRef(ref) : undefined;
   const candidates = prompts.filter((p) => p.kind === stage);
@@ -622,7 +627,7 @@ function LlmStageFields({ stage, draft, update, errors, prompts }: StepCtx & { s
         <>
           <TextField
             label={t("profiles.field.provider")}
-            value={str(getPath(draft, `${base}.provider`))}
+            value={provider}
             list={listId}
             onChange={(e) => update(`${base}.provider`, e.target.value.trim() || undefined)}
             error={errors[`${base}.provider`]}
@@ -636,10 +641,12 @@ function LlmStageFields({ stage, draft, update, errors, prompts }: StepCtx & { s
           <TextField
             label={t("profiles.field.model")}
             value={str(getPath(draft, `${base}.model`))}
+            list={modelListId}
             onChange={(e) => update(`${base}.model`, e.target.value.trim() || undefined)}
             error={errors[`${base}.model`]}
             autoComplete="off"
           />
+          <ModelDatalist id={modelListId} models={modelSuggestions} />
         </>
       )}
       {(exec === "api" || exec === "agent") && (

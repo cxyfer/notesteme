@@ -375,6 +375,7 @@ var domainFormats = []struct{ hant, hans, en string }{
 	{"prompt 引用「%s」格式不正確：%s", "prompt 引用「{0}」格式不正确：{1}", "The prompt reference \"{0}\" is malformed: {1}"},
 	{"provider %s 拒絕了 API key（HTTP %d）。", "provider {0} 拒绝了 API key（HTTP {1}）。", "Provider {0} rejected the API key (HTTP {1})."},
 	{"provider %s 拒絕了測試請求（HTTP %d），請確認設定檔的 base_url。", "provider {0} 拒绝了测试请求（HTTP {1}），请确认配置文件的 base_url。", "Provider {0} rejected the test request (HTTP {1}); check base_url in the config file."},
+	{"provider %s 回傳了無法解析的模型清單。", "provider {0} 返回了无法解析的模型列表。", "Provider {0} returned an unparseable model list."},
 	{"provider %s 暫時無法使用（HTTP %d），請稍後再試。", "provider {0} 暂时无法使用（HTTP {1}），请稍后再试。", "Provider {0} is temporarily unavailable (HTTP {1}). Try again later."},
 	{"q 最多 %d 個字元。", "q 最多 {0} 个字符。", "q can be at most {0} characters."},
 	{"read_button 最多 %d 位元組，而且必須是 UTF-8。", "read_button 最多 {0} 个字节，而且必须是 UTF-8。", "read_button can be at most {0} bytes and must be UTF-8."},

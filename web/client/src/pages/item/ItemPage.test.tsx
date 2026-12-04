@@ -862,6 +862,41 @@ describe("影音詳情：重新處理", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "從字幕重新處理" }));
     expect(await within(dialog).findByText("這部影音在垃圾桶中。還原後就能再使用。")).toBeTruthy();
   });
+
+  it("重跑對話框依選定 provider 提供模型 datalist 建議並允許自訂模型", async () => {
+    const api = itemApi({
+      routes: {
+        "GET /api/providers/{id}/models": (req) => ({
+          provider: req.params.id,
+          kind: "llm",
+          models: [{ id: "gpt-4.1-mini" }, { id: "gpt-4.1" }],
+          cached: false,
+        }),
+        "POST /api/items/{id}/rerun": () => detail(item(1), DONE_ALL),
+      },
+    });
+    await openItem();
+    await userEvent.click(screen.getByRole("button", { name: "重新處理…" }));
+    const dialog = await screen.findByRole("dialog", { name: "重新處理" });
+    await userEvent.selectOptions(within(dialog).getByLabelText("從哪個步驟開始"), "correct");
+    fireEvent.change(within(dialog).getByLabelText("Provider"), { target: { value: "openai" } });
+    const modelInput = within(dialog).getByLabelText("模型") as HTMLInputElement;
+    const listId = modelInput.getAttribute("list");
+    expect(listId).toBeTruthy();
+    await waitFor(() => {
+      const opts = [...document.getElementById(listId!)!.querySelectorAll("option")];
+      expect(opts.map((o) => o.value)).toEqual(["gpt-4.1-mini", "gpt-4.1"]);
+    });
+    fireEvent.change(modelInput, { target: { value: "custom-model-x" } });
+    await userEvent.click(within(dialog).getByRole("button", { name: "從校正重新處理" }));
+    await waitFor(() => expect(api.calls("POST", "/api/items/item-1/rerun")).toHaveLength(1));
+    expect(
+      JSON.parse(api.calls("POST", "/api/items/item-1/rerun")[0]!.init.body as string),
+    ).toEqual({
+      from: "correct",
+      overrides: { stages: { correct: { provider: "openai", model: "custom-model-x" } } },
+    });
+  });
 });
 
 describe("影音詳情：刪除、輸出與匯入", () => {
