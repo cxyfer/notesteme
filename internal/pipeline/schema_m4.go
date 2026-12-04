@@ -26,7 +26,7 @@ const (
 )
 
 // batchStages 是可以設定 batch 的步驟（BATCH-R1）。
-var batchStages = []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageChapters, StageNote}
+var batchStages = []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread, StageChapters, StageNote}
 
 // stages.summary 的範圍（DIG-R2）。
 const (

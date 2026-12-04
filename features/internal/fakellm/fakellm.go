@@ -527,8 +527,8 @@ type dataBlock struct {
 }
 
 // validate 檢查資料區塊的欄位（LLM-execution.md）：chunk 與 chunks 從 1 起算且 chunk 不超過 chunks（沒寫就是 0，同樣違規）；
-// cues[] 與 context[] 的每一項只能有 i 與 text，i 必須是正整數。
-func (d *dataBlock) validate() []string {
+// proofread 的 cues[] 含 {i, source, draft}、context[] 含 {i, source, text}，其餘步驟 cues[] 與 context[] 只能有 i 與 text。
+func (d *dataBlock) validate(stage string) []string {
 	var errs []string
 	if d.Chunks < 1 {
 		errs = append(errs, fmt.Sprintf("chunks 必須是從 1 起算的整數（得到 %d）", d.Chunks))
@@ -546,21 +546,31 @@ func (d *dataBlock) validate() []string {
 	if d.Cues == nil {
 		errs = append(errs, "cues 必須是陣列（缺少或是 null）")
 	}
-	errs = append(errs, validateEntries("context", d.Context)...)
-	return append(errs, validateEntries("cues", d.Cues)...)
+	if stage == "proofread" {
+		errs = append(errs, validateEntryFields("context", d.Context, "source", "text")...)
+		return append(errs, validateEntryFields("cues", d.Cues, "source", "draft")...)
+	}
+	errs = append(errs, validateEntryFields("context", d.Context, "text")...)
+	return append(errs, validateEntryFields("cues", d.Cues, "text")...)
 }
 
-// validateEntries 檢查一組 {i, text} 項目：只能有這兩個欄位，i 是正整數，text 是字串；name 是它在資料區塊中的欄位名（context 或 cues）。
-func validateEntries(name string, entries []map[string]any) []string {
+// validateEntryFields 檢查一組項目：只能有 i 與指定的字串欄位，i 是正整數；name 是它在資料區塊中的欄位名（context 或 cues）。
+func validateEntryFields(name string, entries []map[string]any, fields ...string) []string {
+	allowed := map[string]bool{"i": true}
+	for _, f := range fields {
+		allowed[f] = true
+	}
 	var errs []string
 	for j, c := range entries {
 		for k := range c {
-			if k != "i" && k != "text" {
-				errs = append(errs, fmt.Sprintf("%s[%d] 有契約以外的欄位 %q（只能有 i 與 text）", name, j, k))
+			if !allowed[k] {
+				errs = append(errs, fmt.Sprintf("%s[%d] 有契約以外的欄位 %q", name, j, k))
 			}
 		}
-		if _, ok := c["text"].(string); !ok {
-			errs = append(errs, fmt.Sprintf("%s[%d].text 必須是字串", name, j))
+		for _, f := range fields {
+			if _, ok := c[f].(string); !ok {
+				errs = append(errs, fmt.Sprintf("%s[%d].%s 必須是字串", name, j, f))
+			}
 		}
 		switch v := c["i"].(type) {
 		case json.Number:
@@ -739,7 +749,7 @@ func parseRequest(id string, body []byte) parsed {
 				continue
 			}
 			pr.data, pr.chunk, dataAt = &blk, blk.Chunk, offsets[i]+m[0]
-			pr.errs = append(pr.errs, blk.validate()...)
+			pr.errs = append(pr.errs, blk.validate(pr.stage)...)
 			break
 		}
 		if pr.data != nil {

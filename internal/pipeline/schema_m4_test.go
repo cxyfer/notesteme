@@ -17,7 +17,7 @@ func TestValidateLayer_M4Fields(t *testing.T) {
 		`{ "stages": { "summary": { "executor": "agent", "pause_after": true } } }`,
 		`{ "stages": { "summary": { "executor": "api", "provider": "anthropic", "model": "m", "language": "zh-Hant-TW", "pause_after": false, "max_duration": "10m", "max_input_tokens": 1000, "batch": "auto" } } }`,
 		`{ "stages": { "summary": { "executor": "api", "provider": "anthropic", "model": "m", "max_duration": "6h", "max_input_tokens": 200000 } } }`,
-		`{ "stages": { "segment": { "batch": "off" }, "correct": { "batch": "auto" }, "translate": { "batch": "off" } } }`,
+		`{ "stages": { "segment": { "batch": "off" }, "correct": { "batch": "auto" }, "translate": { "batch": "off" }, "proofread": { "batch": "auto" } } }`,
 		`{ "stages": { "chapters": { "executor": "off", "batch": "auto" }, "note": { "executor": "off", "batch": "off" } } }`,
 		`{ "language": { "better_source": "notify" } }`,
 		`{ "language": { "better_source": "rerun" } }`,

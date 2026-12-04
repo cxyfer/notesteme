@@ -19,7 +19,7 @@
 
 | ID | 規則 |
 |---|---|
-| BATCH-R1 | 處理方案的 `stages.<stage>.batch` 是 `auto` 或 `off`（預設 `off`），可以設在 `summary`、`segment`、`correct`、`translate`、`chapters`、`note`；其他值或其他步驟回 422 `invalid_request`，`errors[].path` 指到該欄位（例如 `stages.correct.batch`），訊息「batch 只能是 auto 或 off。」或「這個步驟不支援 batch。」。`auto` 只在以下條件都成立時使用 batch：任務的優先序是 `subscription` 或 `backfill`（手動新增與重跑是 `manual`，一律走一般 API）；`executor` 是 `api`；provider 的 `type` 是 `anthropic` 或 `openai`，而且沒有自訂 `base_url`（相容服務不一定支援 batch）。不符合時照一般 API 執行，不是錯誤。 |
+| BATCH-R1 | 處理方案的 `stages.<stage>.batch` 是 `auto` 或 `off`（預設 `off`），可以設在 `summary`、`segment`、`correct`、`translate`、`proofread`、`chapters`、`note`；其他值或其他步驟回 422 `invalid_request`，`errors[].path` 指到該欄位（例如 `stages.correct.batch`），訊息「batch 只能是 auto 或 off。」或「這個步驟不支援 batch。」。`auto` 只在以下條件都成立時使用 batch：任務的優先序是 `subscription` 或 `backfill`（手動新增與重跑是 `manual`，一律走一般 API）；`executor` 是 `api`；provider 的 `type` 是 `anthropic` 或 `openai`，而且沒有自訂 `base_url`（相容服務不一定支援 batch）。不符合時照一般 API 執行，不是錯誤。 |
 | BATCH-R2 | 送出：worker 領取到符合 BATCH-R1 的任務時，一次收集同一輪中所有可以領取、provider 與 model 相同的這類任務（最多 100 個），送出成一個 batch；這次送出占用 `llm` 資源類別一次（ADR-0021 第 6 點）。每個請求的內容與一般 API 完全相同（ADR-0019，含 prompt cache 的標記），`custom_id` 是任務 ID。Anthropic：`POST /v1/messages/batches`。OpenAI：先以 `POST /v1/files`（`purpose: batch`，JSONL）上傳，再 `POST /v1/batches`（`endpoint: /v1/chat/completions`、`completion_window: 24h`）。送出成功後寫入 `batches (id, provider, external_id, state, submitted_at, deadline_at, task_ids_json)`，任務的 `batch_id` 指向它。送出本身失敗時（429、5xx、連線錯誤）這些任務改走一般 API。 |
 | BATCH-R3 | 等待結果時，任務與步驟的狀態是 `waiting`，不占用並行上限；`deadline_at` 是送出後 24 小時。影音的訊息為「已送出 Batch API，等待結果，最晚 <deadline_at 的 UTC 時間，YYYY-MM-DD HH:MM> UTC。」。 |
 | BATCH-R4 | 輪詢：排程工作 `batch.poll`（`key` 是 `batches.id`，ADR-0021 第 1 點）每 5 分鐘查詢一次。結束後（Anthropic `processing_status: ended`；OpenAI `status: completed`）取回結果，依 `custom_id` 交給對應的任務：成功的結果照一般 API 的回應處理（LLM-R4、R9 的驗證；通過就完成這個 chunk）；驗證失敗時用一般 API 重試，計入 LLM-R5 的驗證重試次數。個別請求失敗（Anthropic 的 `errored`、`expired`、`canceled`；OpenAI error file 中的列）時，只有那個任務改走一般 API，其他任務不受影響。batch 被 provider 標為 `failed`、`expired`、`cancelled` 時，所有還沒有結果的任務改走一般 API。 |
@@ -85,3 +85,6 @@
   - `translate` 的譯文來源紀錄比照 `assembleLLM`：有任何 chunk 經過 batch 時頂層 `batch: true`；BATCH-R11 的提醒在步驟沒有其他訊息時成為步驟的訊息。
   - `summary` 不需要另外接線：它的 chunk 任務經 `llmChunk`，和 `correct` 走同一條 batch 路徑；DIG-R2 的超長判斷在 plan 任務，不會送進 batch。
   - 已知限制（與 `correct` 相同，不另外處理）：batch 等待中的步驟因 `budget_blocked` 停下再恢復時，chunk 任務以新的 payload 重建，改走一般 API 的原因與帶過去的 batch 結果不會保留，恢復後可能再送一次 batch。
+- `proofread` 的實作補充：
+  - `proofread` 納入 `batchStages`，chunk 任務由 `prfChunkWork.runOptions` 產生與一般 API 完全相同的請求（BATCH-R2）；支援混有其他步驟的 batch 送出、50% 折扣預留與實際結算（BATCH-R6、R7）、`provenance.batch`／`chunks.<n>` 紀錄（BATCH-R8）與 `BATCH-R11` 異主機結果網址提醒。
+  - 驗證失敗時：還有驗證重試額度（`max_validation_retries >= 1`）就退回一般 API 並附上 `RetryNote`（消耗 1 次重試額度）；重試額度為 0 時不重送一般 API，就地執行 `collectProofreadChunk` 只將未通過的句子退回初譯 `Draft`（通過的句子保留校對結果），來源紀錄記 `mode: batch`。

@@ -25,8 +25,8 @@
 
 ## 後續 TODO 清單
 
-1. **`proofread` 支援 Batch API**
-   - 讓 `stages.proofread` 納入 `batchStages`，支援 `batch: auto` 非同步批次送出、逾時降級與費用估算。
+1. ~~**`proofread` 支援 Batch API**~~（已完成）
+   - [x] 讓 `stages.proofread` 納入 `batchStages`，支援 `batch: auto` 非同步批次送出、逾時降級與費用估算。
 2. **`proofread`（及 `translate`）支援 MCP Agent 模式**
    - 開放 `executor: agent` 認領與回交 `proofread` 任務，並統一雙語校對輸入／輸出契約與驗證守衛。
 3. **Web UI「初譯 vs 校對」Diff 檢視與 `reflection` 面板**
