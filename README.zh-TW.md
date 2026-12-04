@@ -5,25 +5,25 @@
 
 [English](README.md) | **繁體中文**
 
-Notesteme 是自行架設的服務，把影音（YouTube、Bilibili、Podcast、本機檔案）轉成字幕與筆記。流程分成兩段：
+Notesteme 是自行架設的服務，把影音（YouTube、Bilibili、Podcast、本機檔案）與獨立字幕檔轉成潤飾字幕與筆記。流程分成兩段：
 
 - **確定性 workflow**：下載、取得字幕、轉錄、輸出。不需要 Agent，可以排程、重試、續跑。
-- **LLM 步驟**：斷句、校正、翻譯、選圖、寫筆記。可以用內建 API 執行，也可以透過 MCP 交給 Agent。
+- **LLM 步驟**：斷句、校正、翻譯、校對潤飾、選圖、寫筆記。可以用內建 API 執行，也可以透過 MCP 交給 Agent（含 `segment`、`correct`、`translate` 與 `proofread` 任務）。
 
 完整的目標、範圍與里程碑見 [`docs/plan.md`](docs/plan.md)。
 
 > [!NOTE]
-> **目前是 v0.2.0，屬於初期版本**：M1～M5 的後端、Client Web UI 與 Hub 已實作，自動化驗收場景在 CI 上執行；需要真實平台、真實 LLM 與 ASR 服務、實機的人工驗收尚未完成，API 與設定在 1.0 之前可能改變。進度與已知限制見 [`docs/handoff.md`](docs/handoff.md)。
+> **目前是 v0.2.1，屬於初期版本**：M1～M5 的後端、Client Web UI 與 Hub（含字幕翻譯、校對潤飾與 `sub:` 獨立字幕工作流，schema 39）已實作，自動化驗收場景在 CI 上執行；需要真實平台、真實 LLM 與 ASR 服務、實機的人工驗收尚未完成，API 與設定在 1.0 之前可能改變。進度與已知限制見 [`docs/handoff.md`](docs/handoff.md)。
 
 ## 功能
 
-- **匯入**：YouTube、Bilibili、Podcast RSS 與本機檔案（上傳或 inbox 資料夾）。平台字幕軌依你設定的語言順序挑選；沒有合適的時，依序嘗試 fallback 來源（Supadata、ASR），它們的結果要通過品質檢查（語言、純音樂、涵蓋率、重複句）才會採用。平台字幕軌不做品質檢查；付費來源的結果因涵蓋率或重複句被拒、又沒有其他來源可用時，仍會採用。失敗時會給出分類過的原因與修正方式。
-- **字幕**：取得平台字幕，沒有時用 ASR 轉錄。輸出 SRT、VTT、ASS（雙語、可設樣式）與 TXT，也可以把在外部編輯過的字幕匯入成新版本。時間戳取自來源，不由 LLM 產生。
-- **LLM 處理**：斷句、校正、句群翻譯與中文繁簡轉換（OpenCC）；prompt 可切換，模型可依步驟分別設定，並支援 prompt caching。
+- **匯入**：YouTube、Bilibili、Podcast RSS、本機影音（上傳或 inbox 資料夾）與獨立字幕檔（`.srt`、`.vtt`、`.ass`、`.ssa`，`sub:...` 項目），並支援事後補掛影音（`attach-media`）與時間軸對齊（位移或 `ffmpeg silencedetect`）。平台字幕軌依你設定的語言順序挑選；沒有合適的時，依序嘗試 fallback 來源（Supadata、ASR），它們的結果要通過品質檢查（語言、純音樂、涵蓋率、重複句）才會採用。平台字幕軌不做品質檢查；付費來源的結果因涵蓋率或重複句被拒、又沒有其他來源可用時，仍會採用。失敗時會給出分類過的原因與修正方式。
+- **字幕與 ASR**：取得平台字幕，沒有時透過內建 Groq、OpenAI `whisper-1`，或設定檔定義的 Mistral Voxtral、自訂 `openai-compatible` 與本機 `command` provider 進行 ASR 轉錄（支援透過 `/models` 動態查詢可用模型清單）。輸出 SRT、雙語 SRT、VTT、ASS（雙語、可設樣式）、TXT 與 cues JSON，也可以把在外部編輯過的字幕匯入成新版本。時間戳取自來源，不由 LLM 產生。
+- **LLM 處理**：斷句、校正、句群翻譯（選配單次呼叫 `reflect` 反思翻譯）、雙語對照校對（`proofread`）與中文繁簡轉換（OpenCC）；prompt 可切換（Playground 試跑與比較支援 `segment`、`correct`、`translate` 與 `proofread`），模型可依步驟分別設定，支援 Batch API（含 `proofread`）與 prompt caching。
 - **筆記**：自動章節、SponsorBlock 標記、關鍵畫面擷取與選圖、筆記模板，可輸出到 vault（檔案系統或 git）並觸發 hook。
 - **訂閱與維運**：頻道、播放清單與合集的訂閱與排程，OPML 與 Google Takeout 匯入，摘要與每日／每週彙整通知，成本估算與預算，Batch API，字幕全文搜尋，每日備份與還原。
-- **Web UI**：媒體庫、影音詳情、任務佇列、Prompt 庫、處理方案、字幕樣式、筆記模板、訂閱、成本與設定。支援繁體中文、簡體中文與英文，有淺色與深色主題，內嵌在 binary 裡。
-- **CLI 與 MCP**：CLI 涵蓋 Web UI 的大部分功能。MCP 是給 Agent 用的較窄子集：新增影音、查詢影音與字幕、匯入編輯過的字幕、關鍵畫面、筆記、搜尋、列出與建立訂閱、繼續暫停的影音，以及領取、延長、提交與釋放 LLM 任務；不能修改或刪除訂閱，也不能管理設定。MCP 提供 stdio（`notesteme mcp`）與 Streamable HTTP（`/mcp`，bearer token）兩種方式。
+- **Web UI**：媒體庫、影音詳情（含 `proofread-diff` 初譯／校對差異檢視、`reflection` 反思說明與獨立字幕補掛媒體對話框）、任務佇列、Prompt 庫、處理方案、字幕樣式、筆記模板、訂閱、成本與設定（提供 `/models` 模型下拉建議）。支援繁體中文、簡體中文與英文，有淺色與深色主題，內嵌在 binary 裡。
+- **CLI 與 MCP**：CLI 涵蓋 Web UI 的大部分功能。MCP 是給 Agent 用的較窄子集：新增影音、查詢影音與字幕、匯入編輯過的字幕、關鍵畫面、筆記、搜尋、列出與建立訂閱、繼續暫停的影音，以及領取、延長、提交與釋放 LLM 任務（`segment`、`correct`、`translate`、`proofread`、`chapters`、`note`、`note_map`、`summary`）；不能修改或刪除訂閱，也不能管理設定。MCP 提供 stdio（`notesteme mcp`）與 Streamable HTTP（`/mcp`，bearer token）兩種方式。
 - **Hub**：獨立的 `notesteme-hub` 服務，用來分享校對後的字幕與筆記，並保留完整的來源紀錄（模型、prompt 版本、語言）。提供 OAuth 登入、權限、投票與檢舉、下架申請與自己的 MCP，使用 Postgres 與 S3 相容儲存。Client 不需要 Hub 也能完整運作。
 - **部署**：`linux/amd64` 與 `linux/arm64` 的 Docker image，並附 Client（local 與 VPS profile）與 Hub 的 Compose 檔。
 
@@ -33,6 +33,7 @@ Notesteme 是自行架設的服務，把影音（YouTube、Bilibili、Podcast、
 | Bilibili | `yt-dlp`、選配 RSSHub | CC 字幕；AI 字幕需登入 cookie；ASR | yt-dlp |
 | Podcast RSS | RSS | `<podcast:transcript>`、ASR | 直接 HTTP 下載 |
 | 本機檔案 | inbox 資料夾、上傳 | 外掛字幕檔、內嵌字幕軌、ASR | 本機 |
+| 獨立字幕檔（`sub:...`） | inbox 資料夾、上傳、本機路徑 | `.srt`、`.vtt`、`.ass`、`.ssa` | 可事後補掛影音並對齊時間軸 |
 
 ## CLI
 
@@ -51,9 +52,9 @@ notesteme --help                         # 完整子命令與旗標
 |---|---|
 | `serve` | 啟動 server |
 | `ingest` | 新增影音（`--profile`、`--until`、`--wait`、`--timeout`） |
-| `items` | `ls`、`show`、`rerun --from <stage>`、`continue`、`rm`（`--purge`、`--delete-outputs`）、`restore` |
+| `items` | `ls`、`show`、`rerun [--from <stage>]`（省略 `--from` 自動從第一個 `pending` 步驟續跑）、`attach-media`（`--offset-ms`、`--align-silence`）、`continue`、`rm`（`--purge`、`--delete-outputs`）、`restore` |
 | `trash` | `ls`、`empty` |
-| `export` | 輸出字幕：`srt`、`vtt`、`txt`、`ass`，或匯出 `bundle`（`--lang`、`--variant`、`--style`、`--out`） |
+| `export` | 輸出字幕：`srt`、`bilingual-srt`、`vtt`、`txt`、`ass`、`cues-json`，或匯出 `bundle`（`--lang`、`--variant`、`--style`、`--out`） |
 | `import` | 匯入外部編輯過的字幕為 `edited` 版本，或匯入 bundle |
 | `frames`、`note` | 讀取關鍵畫面與產生的筆記 |
 | `search` | 字幕全文搜尋 |

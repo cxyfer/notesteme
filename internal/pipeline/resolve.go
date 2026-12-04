@@ -66,7 +66,7 @@ func (p *Pipeline) Resolve(ctx context.Context, raw string) (Resolution, error) 
 		if t.Platform == source.PlatformYouTube && t.Kind == source.KindVideo && p.yt != nil {
 			p.flagCookie(ctx, &res)
 		}
-		// TODO(ING-R9)：Bilibili 的 AI 字幕需要 cookie，等 Bilibili 的 Probe 實作後在這裡標示。
+		// ING-R9 的 Bilibili 部分：未登入時 yt-dlp 不列出字幕，Resolve 無法判斷有無 AI 字幕，由 transcript 步驟 blocked 時提示（見 ING 規格待決問題與 SRC-R8）。
 		return res, nil
 	}
 	u, err := podcast.CanonicalURL(raw)
