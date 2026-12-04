@@ -464,8 +464,16 @@ describe("服務與金鑰", () => {
       deprecations: [],
     };
     let putModelsBody: unknown;
+    let adminGetCount = 0;
     const api = settingsApi({
-      "GET /api/settings/providers": () => ({ providers: [...PROVIDERS, dbProvider] }),
+      "GET /api/settings/providers": () => {
+        adminGetCount += 1;
+        const currentDb =
+          adminGetCount >= 2
+            ? { ...dbProvider, base_url: "https://server-latest.example.com/v1", version: 5 }
+            : dbProvider;
+        return { providers: [...PROVIDERS, currentDb] };
+      },
       "PATCH /api/providers/{id}": () =>
         apiError(409, "conflict", "此設定已在其他地方被修改，請重新載入後再試。"),
       "PUT /api/providers/{id}/models": (req) => {
@@ -495,10 +503,12 @@ describe("服務與金鑰", () => {
     await userEvent.clear(urlInput);
     await userEvent.type(urlInput, "https://changed.example.com/v1");
     await userEvent.click(within(editDrawer).getByRole("button", { name: "儲存變更" }));
-    expect(
-      await within(editDrawer).findByRole("button", { name: "重新載入最新設定" }),
-    ).toBeTruthy();
+    const reloadBtn = await within(editDrawer).findByRole("button", { name: "重新載入最新設定" });
     expect(urlInput.value).toBe("https://changed.example.com/v1");
+    // 點擊「重新載入最新設定」必須強制略過 staleTime 重新抓取最新設定
+    await userEvent.click(reloadBtn);
+    await waitFor(() => expect(urlInput.value).toBe("https://server-latest.example.com/v1"));
+    expect(adminGetCount).toBeGreaterThanOrEqual(2);
     await userEvent.click(within(editDrawer).getByRole("button", { name: "關閉" }));
 
     // 2) builtin 設定模型範圍 + resetQueries

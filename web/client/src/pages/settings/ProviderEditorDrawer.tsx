@@ -92,6 +92,8 @@ export function ProviderEditorDrawer({ provider, onClose }: ProviderEditorDrawer
       const fresh = await qc.fetchQuery({
         queryKey: queryKeys.adminProviders,
         queryFn: () => api.get<"/api/settings/providers">("/api/settings/providers"),
+        // 衝突復原時強制略過 QueryClient 預設 30 秒 staleTime，確保取得最新 version 與設定
+        staleTime: 0,
       });
       const updated = (fresh.providers ?? []).find(
         (p) => p.id === provider.id && p.kind === provider.kind,
