@@ -246,9 +246,11 @@ func (p *Pipeline) prfJobFor(ctx context.Context, b *prfBase, tg prfTarget) (*pr
 	planCues := make([]llm.PlanCue, len(b.sourceTr.Cues))
 	for k, sc := range b.sourceTr.Cues {
 		dc := draftTr.Cues[k]
-		cues[k] = llm.ProofreadCue{I: k + 1, Source: sc.Text, Draft: dc.Text}
-		ctxCues[k] = llm.ProofreadContextCue{I: k + 1, Source: sc.Text, Text: dc.Text}
-		planCues[k] = llm.PlanCue{Start: time.Duration(sc.StartMS) * time.Millisecond, Text: sc.Text + " " + dc.Text}
+		srcText := subtitle.JoinCueLines(sc.Text)
+		draftText := subtitle.JoinCueLines(dc.Text)
+		cues[k] = llm.ProofreadCue{I: k + 1, Source: srcText, Draft: draftText}
+		ctxCues[k] = llm.ProofreadContextCue{I: k + 1, Source: srcText, Text: draftText}
+		planCues[k] = llm.PlanCue{Start: time.Duration(sc.StartMS) * time.Millisecond, Text: srcText + " " + draftText}
 	}
 	chunks := llm.PlanChunks(planCues, b.chapters, b.settings.Chunk)
 

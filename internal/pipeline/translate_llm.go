@@ -275,9 +275,11 @@ func (p *Pipeline) trnJobFor(ctx context.Context, b *trnBase, target trnTarget) 
 
 	job.srcTexts = make([]string, len(b.tr.Cues))
 	for k, c := range b.tr.Cues {
-		job.srcTexts[k] = c.Text
+		// 匯入的 edited 字幕未經過 normalize，可能含內部換行；送給 LLM 前壓成單行，避免換行干擾句界與切分標記。
+		src := subtitle.JoinCueLines(c.Text)
+		job.srcTexts[k] = src
 		if mode == llm.ModeLocalize {
-			if job.srcTexts[k], err = convertText(target.Table, c.Text); err != nil {
+			if job.srcTexts[k], err = convertText(target.Table, src); err != nil {
 				return nil, fmt.Errorf("轉換 cue %d（%s）：%w", k+1, target.Table, err)
 			}
 		}

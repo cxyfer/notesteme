@@ -412,3 +412,73 @@ func TestEndsAtWordBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinCueLinesAndCleanCueText(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "english multiline cue joins with space",
+			in:   "I have been working in large\nlanguage models for a while,",
+			want: "I have been working in large language models for a while,",
+		},
+		{
+			name: "cjk multiline cue joins without spurious ascii space",
+			in:   "我一直在從事大型語言\n模型的相關研究",
+			want: "我一直在從事大型語言模型的相關研究",
+		},
+		{
+			name: "cjk fullwidth punctuation joins without space",
+			in:   "今天我們談談，\n大型語言模型！",
+			want: "今天我們談談，大型語言模型！",
+		},
+		{
+			name: "mixed cjk and latin keeps space across line break",
+			in:   "我也在\nReflection AI 任職",
+			want: "我也在 Reflection AI 任職",
+		},
+		{
+			name: "crlf blank lines and extra spaces are collapsed",
+			in:   "  and I'm an   adjunct \r\n\r\n  professor at Stanford.  ",
+			want: "and I'm an adjunct professor at Stanford.",
+		},
+		{
+			name: "single line matches fields collapse",
+			in:   "  hello   world  ",
+			want: "hello world",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := JoinCueLines(tt.in); got != tt.want {
+				t.Errorf("JoinCueLines(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+
+	if got := CleanCueText("{\\an8}<i>今天我們\n來談大型語言模型</i>"); got != "今天我們來談大型語言模型" {
+		t.Errorf("CleanCueText CJK = %q", got)
+	}
+	if got := CleanCueText("<i>I have been working in large\nlanguage models for a while,</i>"); got != "I have been working in large language models for a while," {
+		t.Errorf("CleanCueText EN = %q", got)
+	}
+}
+
+func TestNormalizeMultilineSRTPreservesAllLines(t *testing.T) {
+	const srt = "20\n00:00:44,240 --> 00:00:46,700\nI have been working in large\nlanguage models for a while,\n\n" +
+		"21\n00:00:46,700 --> 00:00:48,500\nand I'm an adjunct\nprofessor at Stanford.\n\n" +
+		"22\n00:00:48,500 --> 00:00:52,840\nAnd I'm also in research at a\nstartup called Reflection AI.\n"
+
+	parsed, err := ParseSRT([]byte(srt))
+	if err != nil {
+		t.Fatalf("ParseSRT: %v", err)
+	}
+	got := Normalize(parsed)
+	checkCues(t, got, []row{
+		{start: "00:00:44.240", end: "00:00:46.700", text: "I have been working in large language models for a while,"},
+		{start: "00:00:46.700", end: "00:00:48.500", text: "and I'm an adjunct professor at Stanford."},
+		{start: "00:00:48.500", end: "00:00:52.840", text: "And I'm also in research at a startup called Reflection AI."},
+	})
+}

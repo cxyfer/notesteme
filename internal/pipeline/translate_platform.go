@@ -125,7 +125,7 @@ func (p *Pipeline) trnPlatform(ctx context.Context, it store.Item, b *trnBase, t
 	for k, c := range b.tr.Cues {
 		text := texts[k]
 		if text == "" {
-			text = c.Text
+			text = subtitle.JoinCueLines(c.Text)
 			fallbacks = append(fallbacks, trnRecord{Cue: k + 1, Reason: reasonNoOverlap})
 		}
 		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: text, Timing: c.Timing, Speaker: c.Speaker}
@@ -160,7 +160,8 @@ func alignByOverlap(orig, tgt []subtitle.Cue, sep string) []string {
 	copy(sorted, tgt)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].StartMS < sorted[j].StartMS })
 	for _, t := range sorted {
-		text := strings.TrimSpace(t.Text)
+		// 平台下載的目標語言字幕軌未經 normalize，可能含多行或 HTML／ASS 格式標籤；先清理再對齊。
+		text := subtitle.CleanCueText(t.Text)
 		if t.EndMS <= t.StartMS || text == "" {
 			continue
 		}

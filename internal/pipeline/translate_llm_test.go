@@ -629,3 +629,111 @@ func (c *trnReflectiveClient) Complete(_ context.Context, req llm.Request) (llm.
 	b, _ := json.Marshal(map[string]any{"cues": out})
 	return llm.Response{Output: b}, nil
 }
+
+// 匯入的多行 SRT（VariantEdited，未經過 normalize）送進 translate 與 proofread 時，
+// 必須保留每一行的完整內容並壓成單行再送給 LLM，不可截斷或讓原始換行干擾句界。
+func TestTranslateAndProofreadFlattenMultilineEditedSRT(t *testing.T) {
+	ctx := context.Background()
+	const multilineSRT = "20\n00:00:44,240 --> 00:00:46,700\nI have been working in large\nlanguage models for a while,\n\n" +
+		"21\n00:00:46,700 --> 00:00:48,500\nand I'm an adjunct\nprofessor at Stanford.\n\n" +
+		"22\n00:00:48,500 --> 00:00:52,840\nAnd I'm also in research at a\nstartup called Reflection AI.\n"
+
+	var trnSeen []llm.Cue
+	fakeTrn := &trnLLM{answer: func(_ int, r trnReq) []llm.Cue {
+		trnSeen = append(trnSeen, r.cues...)
+		return []llm.Cue{
+			{I: 1, Text: "我從事大型語言模型相關工作已經有一段時間了，" + llm.SplitMarker + "同時也在史丹佛大學擔任兼任教授。"},
+			{I: 3, Text: "此外，我也在一家名為 Reflection AI 的新創公司從事研究工作。"},
+		}
+	}}
+	r, it := newTrnRig(t, fakeTrn, nil, "placeholder one.", "placeholder two.", "placeholder three.")
+	if _, err := r.p.ImportSubtitle(ctx, ImportRequest{
+		ItemID: it.ID,
+		Data:   []byte(multilineSRT),
+		Format: subtitle.ImportSRT,
+		Lang:   "en",
+		Name:   "edited.srt",
+	}); err != nil {
+		t.Fatalf("ImportSubtitle: %v", err)
+	}
+
+	rerunTrn(t, r, it, "zh-Hant-TW")
+	if st := latestStage(t, r, it.ID, StageTranslate); st.Status != store.StatusDone {
+		t.Fatalf("translate = %+v", st)
+	}
+	wantUnit1 := "I have been working in large language models for a while," + llm.SplitMarker + "and I'm an adjunct professor at Stanford."
+	wantUnit2 := "And I'm also in research at a startup called Reflection AI."
+	if len(trnSeen) != 2 || trnSeen[0].Text != wantUnit1 || trnSeen[1].Text != wantUnit2 {
+		t.Fatalf("translate 送出的多行字幕未正確合併：got %+v", trnSeen)
+	}
+
+	fakePrf := &prfLLM{}
+	r.p.llm.NewClient = func(llm.ProviderConfig, string) llm.Client { return fakePrf }
+	r.p.prompts = fakeStagePrompts{kind: StageProofread, body: "校對 {{source_lang}} -> {{target_lang}}"}
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{
+		From:      StageProofread,
+		Overrides: stagesOver(StageProofread, map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "reflect": true}),
+	}); err != nil {
+		t.Fatalf("proofread Rerun: %v", err)
+	}
+	r.run()
+	if st := latestStage(t, r, it.ID, StageProofread); st.Status != store.StatusDone {
+		t.Fatalf("proofread = %+v", st)
+	}
+	var prfSeen []llm.ProofreadCue
+	for _, req := range fakePrf.reqs {
+		var data struct {
+			Cues []llm.ProofreadCue `json:"cues"`
+		}
+		raw := req.Data[len(llm.DataOpen) : len(req.Data)-len(llm.DataClose)]
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			t.Fatalf("decode proofread req: %v", err)
+		}
+		prfSeen = append(prfSeen, data.Cues...)
+	}
+	wantSources := []string{
+		"I have been working in large language models for a while,",
+		"and I'm an adjunct professor at Stanford.",
+		"And I'm also in research at a startup called Reflection AI.",
+	}
+	if len(prfSeen) != len(wantSources) {
+		t.Fatalf("proofread 句數 = %d，預期 %d：%+v", len(prfSeen), len(wantSources), prfSeen)
+	}
+	for i, want := range wantSources {
+		if prfSeen[i].Source != want {
+			t.Errorf("proofread cue %d source = %q，預期 %q", i+1, prfSeen[i].Source, want)
+		}
+		if strings.Contains(prfSeen[i].Draft, "\n") {
+			t.Errorf("proofread cue %d draft 不應含換行：%q", i+1, prfSeen[i].Draft)
+		}
+	}
+}
+
+// TRN-R11：平台目標語言字幕軌未經 normalize，alignByOverlap 必須清理格式標籤並完整合併多行內容。
+func TestAlignByOverlapCleansMultilineAndTags(t *testing.T) {
+	cue := func(start, end int64, text string) subtitle.Cue {
+		return subtitle.Cue{StartMS: start, EndMS: end, Text: text}
+	}
+	orig := []subtitle.Cue{
+		cue(0, 2500, "I have been working in large language models for a while,"),
+		cue(2500, 5000, "and I'm an adjunct professor at Stanford."),
+	}
+	tgtZH := []subtitle.Cue{
+		cue(0, 2500, "<i>我一直在從事\n大型語言模型研究，</i>"),
+		cue(2500, 5000, "{\\an8}同時也是\nStanford 兼任教授。"),
+	}
+	if got := alignByOverlap(orig, tgtZH, ""); !slices.Equal(got, []string{"我一直在從事大型語言模型研究，", "同時也是 Stanford 兼任教授。"}) {
+		t.Errorf("中文多行平台字幕 = %q", got)
+	}
+
+	tgtEN := []subtitle.Cue{
+		cue(0, 2500, "<i>I have been working in large\nlanguage models for a while,</i>"),
+		cue(2500, 5000, "and I'm an adjunct\nprofessor at Stanford."),
+	}
+	if got := alignByOverlap(orig, tgtEN, " "); !slices.Equal(got, []string{
+		"I have been working in large language models for a while,",
+		"and I'm an adjunct professor at Stanford.",
+	}) {
+		t.Errorf("英文多行平台字幕 = %q", got)
+	}
+}
