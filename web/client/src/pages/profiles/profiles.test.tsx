@@ -491,4 +491,79 @@ describe("處理方案：編輯", () => {
       },
     });
   });
+
+  it("各步驟模型欄位依選定 provider 提供 datalist 建議並保留自由輸入", async () => {
+    const api = profilesApi({
+      "GET /api/providers/{id}/models": (req) => ({
+        provider: req.params.id,
+        kind: "llm",
+        models:
+          req.params.id === "anthropic"
+            ? [
+                { id: "claude-sonnet-4-20250514", display_name: "Claude Sonnet 4" },
+                { id: "claude-old", deprecated: true },
+              ]
+            : [{ id: "gpt-4.1" }],
+        cached: false,
+      }),
+      "PATCH /api/profiles/{id}": () => ({ ...standard, version: 6 }),
+    });
+    await openStandard();
+    const correct = within(screen.getByRole("heading", { name: /校正/ }).closest("li")!);
+    const modelInput = correct.getByLabelText("模型") as HTMLInputElement;
+    const listId = modelInput.getAttribute("list");
+    expect(listId).toBeTruthy();
+    await waitFor(() => {
+      const datalist = document.getElementById(listId!)!;
+      const opts = [...datalist.querySelectorAll("option")];
+      expect(opts.map((o) => o.value)).toEqual(["claude-sonnet-4-20250514", "claude-old"]);
+      expect(opts[0]?.getAttribute("label")).toBe("Claude Sonnet 4");
+      expect(opts[1]?.getAttribute("label")).toContain("已停用");
+    });
+
+    // 切換步驟的執行方式為 api 與 provider（例如潤飾校對），一樣取得對應模型的建議並支援自訂輸入。
+    const proofread = within(screen.getByRole("heading", { name: /潤飾校對/ }).closest("li")!);
+    await userEvent.selectOptions(proofread.getByLabelText("執行方式"), "api");
+    fireEvent.change(proofread.getByLabelText("Provider"), { target: { value: "openai" } });
+    const prModel = proofread.getByLabelText("模型") as HTMLInputElement;
+    const prList = prModel.getAttribute("list");
+    await waitFor(() => {
+      const opts = [...document.getElementById(prList!)!.querySelectorAll("option")];
+      expect(opts.map((o) => o.value)).toEqual(["gpt-4.1"]);
+    });
+    fireEvent.change(prModel, { target: { value: "custom-local-model" } });
+    await userEvent.click(screen.getByRole("button", { name: "儲存變更" }));
+    expect(await screen.findByText("已儲存（v6）")).toBeTruthy();
+    const body = JSON.parse(String(api.calls("PATCH", "/api/profiles/standard")[0]!.init.body));
+    expect(body.config.stages.proofread.model).toBe("custom-local-model");
+  });
+
+  it("筆記步驟未指定 engine 時依全域設定判斷是否允許 Gemini 模型建議", async () => {
+    const api = profilesApi({
+      "GET /api/settings/{section}": () => ({ note: { engine: "pipeline" } }),
+      "GET /api/providers/{id}/models": () => ({
+        provider: "gemini",
+        provider_type: "gemini",
+        kind: "llm",
+        models: [{ id: "gemini-2.5-flash" }],
+        cached: false,
+      }),
+    });
+    await openStandard();
+    const note = within(screen.getByRole("heading", { name: /筆記/ }).closest("li")!);
+    await userEvent.selectOptions(note.getByLabelText("執行方式"), "api");
+    fireEvent.change(note.getByLabelText("Provider"), { target: { value: "gemini" } });
+    // 繼承全域 pipeline 時不可提供 Gemini 建議。
+    await waitFor(() => expect(api.calls("GET", "/api/settings/stages")).toHaveLength(1));
+    expect(api.calls("GET", "/api/providers/gemini/models")).toHaveLength(0);
+
+    // 改選筆記的寫法為 gemini 時才取得 Gemini 模型清單。
+    await userEvent.selectOptions(note.getByLabelText("筆記的寫法"), "gemini");
+    const noteModel = note.getByLabelText("模型") as HTMLInputElement;
+    const noteList = noteModel.getAttribute("list");
+    await waitFor(() => {
+      const opts = [...document.getElementById(noteList!)!.querySelectorAll("option")];
+      expect(opts.map((o) => o.value)).toEqual(["gemini-2.5-flash"]);
+    });
+  });
 });

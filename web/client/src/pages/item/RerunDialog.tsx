@@ -14,7 +14,8 @@ import { api, apiPath } from "../../api/client";
 import { describeError } from "../../api/describeError";
 import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
-import { Button, Dialog, ErrorCallout, TextField, useToast } from "../../components";
+import { useProviderModels } from "../../api/useProviderModels";
+import { Button, Dialog, ErrorCallout, ModelDatalist, TextField, useToast } from "../../components";
 import { formatUsd } from "../../i18n";
 import { STAGES } from "../library/filters";
 
@@ -124,6 +125,7 @@ function RerunForm({
   const [promptVersion, setPromptVersion] = useState("");
   const [chunksText, setChunksText] = useState(initialChunks ?? "");
   const isLlm = (LLM_STAGES as readonly string[]).includes(from);
+  const modelSuggestions = useProviderModels(isLlm ? provider : undefined);
   const chunks = isLlm ? parseChunks(chunksText) : [];
   // 預估只適用於「同一個起點、做到最後、沒有改任何設定」
   const untouched = !until && !profile && !provider && !model && !prompt && !chunksText.trim();
@@ -278,9 +280,11 @@ function RerunForm({
           <TextField
             label={t("item.rerun.model")}
             value={model}
+            list={`${id}-models`}
             onChange={(e) => setModel(e.target.value)}
             autoComplete="off"
           />
+          <ModelDatalist id={`${id}-models`} models={modelSuggestions} />
           <div className="field">
             <label className="field__label" htmlFor={`${id}-prompt`}>
               {t("item.rerun.prompt")}

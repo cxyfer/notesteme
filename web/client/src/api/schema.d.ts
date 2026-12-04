@@ -1295,6 +1295,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/providers/{id}/models": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** 取得 provider 可用的模型清單（唯讀，短期快取，SEC-R11） */
+    get: operations["providers-models"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/providers/{id}/test": {
     parameters: {
       query?: never;
@@ -3825,6 +3842,19 @@ export interface components {
     };
     ProviderListOutputBody: {
       providers: components["schemas"]["ProviderInfo"][] | null;
+    };
+    ProviderModel: {
+      deprecated?: boolean;
+      display_name?: string;
+      id: string;
+    };
+    ProviderModelsResult: {
+      cached: boolean;
+      /** @enum {string} */
+      kind: "llm" | "asr" | "transcript";
+      models: components["schemas"]["ProviderModel"][] | null;
+      provider: string;
+      provider_type?: string;
     };
     ProviderTestResult: {
       /** Format: int64 */
@@ -7782,6 +7812,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ProviderInfo"];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
+  "providers-models": {
+    parameters: {
+      query?: {
+        /** @description 同一個 id 有多種 provider 時指定種類；省略時依 asr、llm、transcript 的順序 */
+        kind?: "llm" | "asr" | "transcript";
+      };
+      header?: never;
+      path: {
+        /** @description provider 的 id */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProviderModelsResult"];
         };
       };
       /** @description Error */

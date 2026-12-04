@@ -46,7 +46,30 @@ func (f fakeProviders) Test(_ context.Context, id, _ string) (ProviderTestResult
 	return ProviderTestResult{LatencyMS: 42, Message: "連線成功。"}, nil
 }
 
-// testedProviders 讓測試連線回傳指定的錯誤。
+func (f fakeProviders) Models(_ context.Context, id, kind string) (ProviderModelsResult, error) {
+	info, ok := f[id]
+	if !ok {
+		return ProviderModelsResult{}, ErrProviderNotFound
+	}
+	resolvedKind := info.Kind
+	if resolvedKind == "" {
+		resolvedKind = kind
+	}
+	if resolvedKind == "" {
+		resolvedKind = "llm"
+	}
+	return ProviderModelsResult{
+		Provider: id,
+		Kind:     resolvedKind,
+		Models: []ProviderModel{
+			{ID: "model-a", DisplayName: "Model A"},
+			{ID: "model-b", Deprecated: true},
+		},
+		Cached: false,
+	}, nil
+}
+
+// testedProviders 讓測試連線與模型清單回傳指定的錯誤。
 type testedProviders struct {
 	fakeProviders
 	err error
@@ -54,6 +77,10 @@ type testedProviders struct {
 
 func (t testedProviders) Test(context.Context, string, string) (ProviderTestResult, error) {
 	return ProviderTestResult{}, t.err
+}
+
+func (t testedProviders) Models(context.Context, string, string) (ProviderModelsResult, error) {
+	return ProviderModelsResult{}, t.err
 }
 
 // newProviderServer 建立有 Providers 的測試 server，並回傳已登入的 session 與 CSRF。
@@ -246,6 +273,62 @@ func TestTestProvider(t *testing.T) {
 	} {
 		s, mod := newProviderServer(t, testedProviders{base, c.err})
 		rec := s.do("POST", "/api/providers/anthropic/test", "", mod)
+		e := decodeError(t, rec.Body.Bytes())
+		if rec.Code != c.status || e.Code != c.code || e.Message != c.msg || strings.Join(e.Actions, ",") != strings.Join(c.actions, ",") {
+			t.Errorf("%s：%d %s", c.name, rec.Code, rec.Body)
+		}
+		if strings.Contains(rec.Body.String(), "sk-123") {
+			t.Errorf("%s：回應含有錯誤原文", c.name)
+		}
+	}
+}
+
+func TestListProviderModels(t *testing.T) {
+	base := fakeProviders{
+		"anthropic": {ID: "anthropic", Type: "anthropic", Kind: "llm"},
+	}
+	s, mod := newProviderServer(t, base)
+	rec := s.do("GET", "/api/providers/anthropic/models?kind=llm", "", mod)
+	if rec.Code != 200 {
+		t.Fatalf("status = %d\n%s", rec.Code, rec.Body)
+	}
+	var res ProviderModelsResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if res.Provider != "anthropic" || res.Kind != "llm" || res.Cached || len(res.Models) != 2 {
+		t.Fatalf("models = %+v", res)
+	}
+	if res.Models[0].ID != "model-a" || res.Models[0].DisplayName != "Model A" || !res.Models[1].Deprecated {
+		t.Errorf("models[0..1] = %+v", res.Models)
+	}
+
+	if rec := s.do("GET", "/api/providers/nope/models", "", mod); rec.Code != 404 {
+		t.Errorf("找不到：status = %d", rec.Code)
+	}
+	if rec := s.do("GET", "/api/providers/anthropic/models", "", nil); rec.Code != 401 {
+		t.Errorf("沒有登入：status = %d，預期 401", rec.Code)
+	}
+	if rec := s.do("GET", "/api/providers/anthropic/models?kind=invalid", "", mod); rec.Code != 422 {
+		t.Errorf("無效 kind：status = %d，預期 422", rec.Code)
+	}
+
+	for _, c := range []struct {
+		name    string
+		err     error
+		status  int
+		code    string
+		msg     string
+		actions []string
+	}{
+		{"缺 API key", &errclass.Error{Class: errclass.ClassNeedsAction, Message: "LLM provider anthropic 沒有設定 API key。", Actions: []string{"設定 API key"}},
+			409, CodeNeedsAction, "LLM provider anthropic 沒有設定 API key。", []string{"設定 API key"}},
+		{"provider 失敗", &errclass.Error{Class: errclass.ClassRetryable, Detail: "HTTP 503", Message: "provider anthropic 暫時無法使用（HTTP 503），請稍後再試。"},
+			502, CodeUpstream, "provider anthropic 暫時無法使用（HTTP 503），請稍後再試。", nil},
+		{"其他錯誤不回顯內容", errors.New("secret-detail sk-123"), 502, CodeUpstream, "取得模型清單失敗。", nil},
+	} {
+		s, mod := newProviderServer(t, testedProviders{base, c.err})
+		rec := s.do("GET", "/api/providers/anthropic/models", "", mod)
 		e := decodeError(t, rec.Body.Bytes())
 		if rec.Code != c.status || e.Code != c.code || e.Message != c.msg || strings.Join(e.Actions, ",") != strings.Join(c.actions, ",") {
 			t.Errorf("%s：%d %s", c.name, rec.Code, rec.Body)

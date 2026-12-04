@@ -570,3 +570,8 @@ func (c *Client) PingRequest(ctx context.Context) (*http.Request, error) {
 	req.Header.Set("Accept", "application/json")
 	return req, nil
 }
+
+// ModelsRequest 組出取得可用模型清單的請求（GET <base>/models），沿用 PingRequest 的認證與錯誤分類。
+func (c *Client) ModelsRequest(ctx context.Context) (*http.Request, error) {
+	return c.PingRequest(ctx)
+}

@@ -454,4 +454,39 @@ describe("Prompt 庫：編輯", () => {
     expect(within(dialog).getByText("切分第二句")).toBeTruthy();
     expect(within(dialog).getByText("切分第三句")).toBeTruthy();
   });
+
+  it("試跑與比較版本依 provider 填入模型建議並保留自訂輸入", async () => {
+    promptsApi({
+      "GET /api/providers/{id}/models": (req) => ({
+        provider: req.params.id,
+        kind: "llm",
+        models: [{ id: "claude-sonnet-4-20250514", display_name: "Claude Sonnet 4" }],
+        cached: false,
+      }),
+    });
+    await openEditor();
+    const panel = within(screen.getByRole("heading", { name: "試跑" }).closest("section")!);
+    fireEvent.change(panel.getByLabelText("Provider"), { target: { value: "anthropic" } });
+    const modelInput = panel.getByLabelText("模型") as HTMLInputElement;
+    const listId = modelInput.getAttribute("list");
+    expect(listId).toBeTruthy();
+    await waitFor(() => {
+      const opts = [...document.getElementById(listId!)!.querySelectorAll("option")];
+      expect(opts.map((o) => o.value)).toEqual(["claude-sonnet-4-20250514"]);
+    });
+
+    // 比較版本的試跑表單也同步帶入相同建議。
+    await userEvent.click(screen.getByRole("button", { name: "比較版本" }));
+    const dialog = await screen.findByRole("dialog", { name: "比較 my-correct 的版本" });
+    await userEvent.click(within(dialog).getByLabelText("也用同一段字幕試跑兩個版本"));
+    const cmpModel = within(dialog).getByLabelText("模型") as HTMLInputElement;
+    const cmpListId = cmpModel.getAttribute("list");
+    expect(cmpListId).toBeTruthy();
+    await waitFor(() => {
+      const opts = [...document.getElementById(cmpListId!)!.querySelectorAll("option")];
+      expect(opts.map((o) => o.value)).toEqual(["claude-sonnet-4-20250514"]);
+    });
+    fireEvent.change(cmpModel, { target: { value: "my-custom-model" } });
+    expect(cmpModel.value).toBe("my-custom-model");
+  });
 });

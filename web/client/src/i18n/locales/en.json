@@ -181,7 +181,8 @@
     "saving": "Saving…",
     "setAsDefault": "Set as default",
     "setAsDefaultDone": "Set as default",
-    "more": "More"
+    "more": "More",
+    "deprecatedModel": "{{label}} (deprecated)"
   },
   "platform": {
     "youtube": "YouTube",

@@ -80,6 +80,9 @@ export const queryKeys = {
   notifiers: ["notifiers"] as const,
   // 設定頁「服務與金鑰」的 provider 目錄（SEC-R11）
   providers: ["providers"] as const,
+  providerModelsAll: ["provider-models"] as const,
+  providerModels: (id: string, kind: "llm" | "asr" | "transcript" = "llm") =>
+    [...queryKeys.providerModelsAll, id, kind] as const,
   notifications: ["notifications"] as const,
   vaults: ["vaults"] as const,
   hooks: ["hooks"] as const,

@@ -179,7 +179,8 @@
     "saving": "保存中…",
     "setAsDefault": "设为默认",
     "setAsDefaultDone": "已设为默认",
-    "more": "更多"
+    "more": "更多",
+    "deprecatedModel": "{{label}}（已停用）"
   },
   "platform": {
     "youtube": "YouTube",

@@ -104,6 +104,7 @@ function ProvidersPanel() {
 
 function ProviderCatalogRow({ provider: p }: { provider: ProviderInfo }) {
   const { t } = useTranslation();
+  const qc = useQueryClient();
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<ProviderTestResult | null>(null);
   const [error, setError] = useState<unknown>();
@@ -123,6 +124,9 @@ function ProviderCatalogRow({ provider: p }: { provider: ProviderInfo }) {
       );
     } catch (err) {
       setError(err);
+      if (isApiError(err) && err.code === "needs_action") {
+        void qc.resetQueries({ queryKey: queryKeys.providerModelsAll });
+      }
     } finally {
       setPending(false);
     }
@@ -195,6 +199,7 @@ function ProviderRow({ id, last4 }: { id: ProviderId; last4?: string }) {
         body: { providers: { [id]: { api_key: apiKey } } },
       })) as ServiceSettings;
       qc.setQueryData(queryKeys.settings("services"), out);
+      void qc.resetQueries({ queryKey: queryKeys.providerModelsAll });
       return true;
     } catch (err) {
       setError(err);

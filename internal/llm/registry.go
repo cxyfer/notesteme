@@ -163,6 +163,17 @@ func (r *Registry) apiKey(ctx context.Context, id string) (string, error) {
 // 帶認證但不產生費用（anthropic：GET /v1/models?limit=1；openai 相容：GET <base>/models；gemini：GET /v1beta/models?pageSize=1）。
 // provider 不存在時是 permanent，沒有 API key 時與 Client 相同是 needs_action。請求還沒送出；呼叫端負責逾時與 netguard。
 func (r *Registry) PingRequest(ctx context.Context, id string) (*http.Request, error) {
+	return r.listModelsRequest(ctx, id, 1)
+}
+
+// ModelsRequest 組出取得可用模型清單的請求（anthropic：GET /v1/models?limit=100；
+// openai 相容：GET <base>/models；gemini：GET /v1beta/models?pageSize=100）。
+// provider 不存在時是 permanent，沒有 API key 時與 Client 相同是 needs_action。
+func (r *Registry) ModelsRequest(ctx context.Context, id string) (*http.Request, error) {
+	return r.listModelsRequest(ctx, id, 100)
+}
+
+func (r *Registry) listModelsRequest(ctx context.Context, id string, limit int) (*http.Request, error) {
 	cfg, ok := r.providers[id]
 	if !ok {
 		return nil, &errclass.Error{
@@ -178,9 +189,9 @@ func (r *Registry) PingRequest(ctx context.Context, id string) (*http.Request, e
 	var url string
 	switch cfg.Type {
 	case TypeAnthropic:
-		url = base + "/v1/models?limit=1"
+		url = fmt.Sprintf("%s/v1/models?limit=%d", base, limit)
 	case TypeGemini:
-		url = base + "/v1beta/models?pageSize=1"
+		url = fmt.Sprintf("%s/v1beta/models?pageSize=%d", base, limit)
 	default:
 		url = base + "/models"
 	}

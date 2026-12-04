@@ -53,6 +53,9 @@ func (rt *routes) putServicesSettings(ctx context.Context, body *map[string]any)
 		rt.d.Log.ErrorContext(ctx, "更新服務設定失敗", "error", err)
 		return nil, asError(err)
 	}
+	if inv, ok := rt.d.Providers.(interface{ InvalidateModels() }); ok {
+		inv.InvalidateModels()
+	}
 	return &settingsOutput{Body: serviceSettingsMap(ss)}, nil
 }
 

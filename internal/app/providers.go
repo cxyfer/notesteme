@@ -74,15 +74,47 @@ func (r catalogRegistry) List(context.Context) []api.ProviderInfo {
 
 func (r catalogRegistry) Test(ctx context.Context, id, kind string) (api.ProviderTestResult, error) {
 	res, err := r.c.Test(ctx, id, kind)
-	switch {
-	case errors.Is(err, providers.ErrNotFound):
-		return api.ProviderTestResult{}, api.ErrProviderNotFound
-	case errors.Is(err, providers.ErrNotTestable):
-		return api.ProviderTestResult{}, api.ErrProviderNotTestable
-	case err != nil:
-		return api.ProviderTestResult{}, err
+	if err != nil {
+		return api.ProviderTestResult{}, mapCatalogErr(err)
 	}
 	return api.ProviderTestResult{OK: true, LatencyMS: res.Latency.Milliseconds(), Message: res.Message}, nil
+}
+
+func (r catalogRegistry) InvalidateModels() {
+	r.c.InvalidateModels("")
+}
+
+func (r catalogRegistry) Models(ctx context.Context, id, kind string) (api.ProviderModelsResult, error) {
+	res, err := r.c.Models(ctx, id, kind)
+	if err != nil {
+		return api.ProviderModelsResult{}, mapCatalogErr(err)
+	}
+	models := make([]api.ProviderModel, 0, len(res.Models))
+	for _, m := range res.Models {
+		models = append(models, api.ProviderModel{
+			ID:          m.ID,
+			DisplayName: m.DisplayName,
+			Deprecated:  m.Deprecated,
+		})
+	}
+	return api.ProviderModelsResult{
+		Provider:     res.Provider,
+		ProviderType: res.ProviderType,
+		Kind:         res.Kind,
+		Models:       models,
+		Cached:       res.Cached,
+	}, nil
+}
+
+func mapCatalogErr(err error) error {
+	switch {
+	case errors.Is(err, providers.ErrNotFound):
+		return api.ErrProviderNotFound
+	case errors.Is(err, providers.ErrNotTestable):
+		return api.ErrProviderNotTestable
+	default:
+		return err
+	}
 }
 
 func apiProviderInfo(in providers.Info) api.ProviderInfo {
