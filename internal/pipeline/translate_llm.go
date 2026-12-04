@@ -305,6 +305,10 @@ func (p *Pipeline) trnJobFor(ctx context.Context, b *trnBase, target trnTarget) 
 		"chunk": b.settings.Chunk, "glossary": formattedGlossary, "stage": b.extras, "target": target.Lang, "mode": mode,
 		"reflect": reflect, "ratio": b.ratio, "similarity": job.opts.MinSimilarity, "max_group": llm.MaxGroupCues,
 	}
+	if reflect {
+		// 區分過去捨棄 reflection 的快取產出與 chunk（讓同設定重跑時能重新產出 reflection）。
+		params["reflect_output"] = true
+	}
 	if mode == llm.ModeLocalize {
 		params["table"], params["opencc_data"] = target.Table, zhconv.DataVersion
 	}

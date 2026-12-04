@@ -256,6 +256,10 @@ func (p *Pipeline) prfJobFor(ctx context.Context, b *prfBase, tg prfTarget) (*pr
 		"reflect": b.reflect, "include_non_llm": b.includeNonLLM, "min_similarity": b.minSimilarity,
 		"ratio": b.ratio, "draft_sha": tg.DraftSHA,
 	}
+	if b.reflect {
+		// 區分過去捨棄 reflection 的快取產出與 chunk（讓同設定重跑時能重新產出 reflection）。
+		params["reflect_output"] = true
+	}
 	return &prfJob{
 		target: tg, draftTr: draftTr, opts: opts, spec: spec, cues: cues, context: ctxCues,
 		chunks: chunks, fixed: fixed, fixedSHA: fixedSHA, paramsSHA: paramsSHA(params),

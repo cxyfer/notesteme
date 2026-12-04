@@ -144,3 +144,88 @@ func (f fakeStagePrompts) ResolvePrompt(_ context.Context, ref string) (Resolved
 	id, _ := splitPromptRef(ref)
 	return ResolvedPrompt{ID: id, Kind: f.kind, Version: 1, SHA256: "sha-" + f.kind, Body: f.body}, nil
 }
+
+func TestReflectOutputCacheKeyInvalidation(t *testing.T) {
+	ctx := context.Background()
+	r, it := newTrnRig(t, &trnLLM{}, nil, "We use Prompt Caching.")
+	seedVariant(t, r, it, subtitle.VariantNormalized, "en", "We use Prompt Caching.")
+	r.p.llm.NewClient = func(llm.ProviderConfig, string) llm.Client { return &trnReflectiveClient{} }
+	r.p.prompts = fakeStagePrompts{kind: StageTranslate, body: "譯 {{source_lang}} -> {{target_lang}}"}
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{
+		From: StageTranslate,
+		Overrides: map[string]any{
+			"language": map[string]any{"targets": []string{"zh-Hant-TW"}},
+			"stages": map[string]any{
+				"segment":   map[string]any{"executor": "off"},
+				"correct":   map[string]any{"executor": "off"},
+				"translate": map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "reflect": true},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	trnRun := latestStage(t, r, it.ID, StageTranslate)
+	trnSnap, err := r.st.Read().Snapshot(ctx, trnRun.ConfigSnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trnEff, err := ParseEffective(trnSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, err := r.p.trnPrepare(ctx, it, trnEff, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tj, err := r.p.trnJobFor(ctx, tb, trnTarget{Lang: "zh-Hant-TW", Kind: TargetTranslate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyTrnSHA := paramsSHA(map[string]any{
+		"chunk": tb.settings.Chunk, "glossary": "", "stage": tb.extras, "target": "zh-Hant-TW", "mode": llm.ModeTranslate,
+		"reflect": true, "ratio": tb.ratio, "similarity": tj.opts.MinSimilarity, "max_group": llm.MaxGroupCues,
+	})
+	if tj.paramsSHA == legacyTrnSHA {
+		t.Errorf("translate reflect=true 的 paramsSHA 必須區分過去捨棄 reflection 的快取鍵：%s", tj.paramsSHA)
+	}
+
+	r.p.llm.NewClient = func(llm.ProviderConfig, string) llm.Client { return &prfLLM{} }
+	r.p.prompts = fakeStagePrompts{kind: StageProofread, body: "校 {{source_lang}} -> {{target_lang}}"}
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{
+		From:      StageProofread,
+		Overrides: stagesOver(StageProofread, map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "reflect": true}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	prfRun := latestStage(t, r, it.ID, StageProofread)
+	prfSnap, err := r.st.Read().Snapshot(ctx, prfRun.ConfigSnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prfEff, err := ParseEffective(prfSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb, err := r.p.prfPrepare(ctx, it, prfEff, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tgs := r.p.prfTargets(ctx, pb)
+	if len(tgs) != 1 {
+		t.Fatalf("prfTargets = %+v", tgs)
+	}
+	pj, err := r.p.prfJobFor(ctx, pb, tgs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPrfSHA := paramsSHA(map[string]any{
+		"chunk": pb.settings.Chunk, "glossary": "", "stage": pb.extras, "target": tgs[0].Lang,
+		"reflect": true, "include_non_llm": pb.includeNonLLM, "min_similarity": pb.minSimilarity,
+		"ratio": pb.ratio, "draft_sha": tgs[0].DraftSHA,
+	})
+	if pj.paramsSHA == legacyPrfSHA {
+		t.Errorf("proofread reflect=true 的 paramsSHA 必須區分過去捨棄 reflection 的快取鍵：%s", pj.paramsSHA)
+	}
+}

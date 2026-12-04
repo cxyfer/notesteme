@@ -575,6 +575,39 @@ describe("影音詳情：字幕句列表", () => {
     expect(await screen.findByText("尚未校對")).toBeTruthy();
   });
 
+  it("校對差異模式：proofread 或 translated 讀取失敗時顯示錯誤與重試（不被空陣列吞掉）", async () => {
+    let failProofread = true;
+    let failDraft = false;
+    itemApi({
+      stages: [...DONE_ALL, stage("proofread", "done", { executor: "api" })],
+      routes: {
+        "GET /api/items/{id}/cues": (req) => {
+          const v = req.url.searchParams.get("variant");
+          if (v === "proofread" && failProofread) {
+            return apiError(500, "internal", "proofread 讀取失敗");
+          }
+          if (v === "translated" && failDraft) {
+            return apiError(500, "internal", "translated 讀取失敗");
+          }
+          if (v === "proofread")
+            return { variant: "proofread", lang: "en", cues: [cue(1, 0, 2, "New line 1")] };
+          if (v === "translated")
+            return { variant: "translated", lang: "en", cues: [cue(1, 0, 2, "Old line 1")] };
+          return { variant: v ?? "corrected", lang: "zh-Hant", cues: CORRECTED };
+        },
+      },
+    });
+    await openItem("/items/item-1?mode=proofread-diff");
+    expect(await screen.findByText("proofread 讀取失敗")).toBeTruthy();
+    failProofread = false;
+    failDraft = true;
+    await userEvent.click(screen.getByRole("button", { name: "重試" }));
+    expect(await screen.findByText("translated 讀取失敗")).toBeTruthy();
+    failDraft = false;
+    await userEvent.click(screen.getByRole("button", { name: "重試" }));
+    expect(await screen.findByText("line 1")).toBeTruthy();
+  });
+
   it("reflection 面板：在譯文、潤飾譯文、校對差異與對照模式提供無障礙展開切換，且只當純文字渲染（axe 無違規）", async () => {
     const xss = "<script>alert(1)</script><b>調整語序</b>";
     const proofreadWithRefl = [

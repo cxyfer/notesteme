@@ -238,6 +238,7 @@ export function CueList({
       return diffRows(base.data, primary.data ?? null, correctDone, "correct");
     }
     if (isProofreadDiff) {
+      if (primary.error || (draftEnabled && draft.error)) return undefined;
       if (!primary.isPlaceholderData && proofreadDone && !primary.data) return [];
       if (draft.isPending) return undefined;
       if (!draft.data) return primary.data ? singleRows(primary.data) : [];
@@ -264,11 +265,14 @@ export function CueList({
     correctedMissing,
     parallelFallback,
     primary.data,
+    primary.error,
     primary.isPending,
     primary.isPlaceholderData,
     fallbackTranslated.data,
     fallbackTranslated.isPending,
+    draftEnabled,
     draft.data,
+    draft.error,
     draft.isPending,
     base.data,
     base.isPending,
