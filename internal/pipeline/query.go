@@ -269,6 +269,7 @@ func (p *Pipeline) CuesWithItem(ctx context.Context, itemID string, q CuesQuery)
 type CuesStream struct {
 	Header subtitle.Transcript
 	path   string
+	artSHA string
 	f      *os.File
 	q      CuesQuery
 }
@@ -393,7 +394,7 @@ func (p *Pipeline) openCuesStream(ctx context.Context, a store.Artifact, q CuesQ
 					_ = f.Close()
 					return nil, &streamDecodeError{rerr}
 				}
-				return &CuesStream{Header: cr.Header, path: path, f: f, q: q}, nil
+				return &CuesStream{Header: cr.Header, path: path, artSHA: a.SHA256, f: f, q: q}, nil
 			}
 			_ = f.Close()
 		}
@@ -424,21 +425,35 @@ func verifyOpenedSHA256(f *os.File, want string) error {
 
 // pickTranscript 依 q 選出要讀的字幕產出（OUT-R2 的變體順序、語言規則）。
 func (p *Pipeline) pickTranscript(ctx context.Context, itemID string, q CuesQuery) (store.Item, store.Artifact, error) {
+	it, _, chosen, err := p.snapshotAndPickTranscript(ctx, itemID, q)
+	return it, chosen, err
+}
+
+// snapshotAndPickTranscript 在同一組 CurrentArtifacts 快照中取得 item、全部字幕產出與主要目標產出。
+func (p *Pipeline) snapshotAndPickTranscript(ctx context.Context, itemID string, q CuesQuery) (store.Item, []store.Artifact, store.Artifact, error) {
+	if q.Variant != "" && !subtitle.Variant(q.Variant).Valid() {
+		return store.Item{}, nil, store.Artifact{}, invalidf("variant 必須是 source、normalized、segmented、corrected、translated、proofread 或 edited。")
+	}
 	r := p.st.Read()
 	it, err := r.ItemByID(ctx, itemID)
 	if err != nil {
-		return store.Item{}, store.Artifact{}, err
+		return store.Item{}, nil, store.Artifact{}, err
 	}
 	if it.DeletedAt != nil {
-		return store.Item{}, store.Artifact{}, &InTrashError{ItemID: it.ID}
+		return store.Item{}, nil, store.Artifact{}, &InTrashError{ItemID: it.ID}
 	}
-	if q.Variant != "" && !subtitle.Variant(q.Variant).Valid() {
-		return store.Item{}, store.Artifact{}, invalidf("variant 必須是 source、normalized、segmented、corrected、translated、proofread 或 edited。")
-	}
-	arts, err := r.CurrentArtifacts(ctx, itemID, "transcript")
+	allArts, err := r.CurrentArtifacts(ctx, itemID, "transcript")
 	if err != nil {
-		return store.Item{}, store.Artifact{}, err
+		return store.Item{}, nil, store.Artifact{}, err
 	}
+	chosen, err := pickTranscriptFrom(it, allArts, q)
+	if err != nil {
+		return store.Item{}, nil, store.Artifact{}, err
+	}
+	return it, allArts, chosen, nil
+}
+
+func pickTranscriptFrom(it store.Item, arts []store.Artifact, q CuesQuery) (store.Artifact, error) {
 	// 先依語言篩選，再選變體：沒指定變體時，用篩選後還有的變體中最完整的。
 	if q.Lang != "" {
 		arts = filterArtifacts(arts, func(a store.Artifact) bool { return sameLang(a.Lang, q.Lang) })
@@ -451,13 +466,13 @@ func (p *Pipeline) pickTranscript(ctx context.Context, itemID string, q CuesQuer
 		}
 		v, ok := subtitle.PickVariant(have)
 		if !ok {
-			return store.Item{}, store.Artifact{}, ErrNoTranscript
+			return store.Artifact{}, ErrNoTranscript
 		}
 		variant = v
 	}
 	arts = filterArtifacts(arts, func(a store.Artifact) bool { return a.Variant == string(variant) })
 	if len(arts) == 0 {
-		return store.Item{}, store.Artifact{}, ErrNoTranscript
+		return store.Artifact{}, ErrNoTranscript
 	}
 	chosen := arts[len(arts)-1] // 最近產生的
 	if q.Lang == "" && it.OriginalLang != "" {
@@ -467,7 +482,7 @@ func (p *Pipeline) pickTranscript(ctx context.Context, itemID string, q CuesQuer
 			}
 		}
 	}
-	return it, chosen, nil
+	return chosen, nil
 }
 
 func filterArtifacts(in []store.Artifact, keep func(store.Artifact) bool) []store.Artifact {

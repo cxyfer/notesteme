@@ -118,13 +118,28 @@ func producerStage(a store.Artifact) string {
 // 重跑失敗時只記 log：產出已標記，之後手動重跑不會再命中這份快取。
 func (p *Pipeline) handleCorrupt(ctx context.Context, a store.Artifact) error {
 	ce := &CorruptArtifactError{ArtifactID: a.ID}
-	var marked bool
+	var marked, rotated bool
 	if err := p.st.Tx(ctx, func(r *store.Repo) error {
-		var err error
+		cur, err := r.Artifact(ctx, a.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			rotated = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// 僅當資料庫中的 path 與 sha256 仍與失敗的那一版相符時才標記損毀，避免與並行 retime 輪替競爭。
+		if cur.Path != a.Path || cur.SHA256 != a.SHA256 {
+			rotated = true
+			return nil
+		}
 		marked, err = r.MarkArtifactCorrupt(ctx, a.ID)
 		return err
 	}); err != nil {
 		return err
+	}
+	if rotated {
+		return ce
 	}
 	stage := producerStage(a)
 	if stage == "" {

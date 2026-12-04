@@ -206,39 +206,53 @@ func (p *Pipeline) OpenRender(ctx context.Context, itemID string, q CuesQuery) (
 }
 
 // openRenderStream 是 OpenRender 選字幕的部分（規則同 RenderInput）。標頭解碼失敗時回傳 *streamDecodeError（退回整份載入）。
+// 從同一份 CurrentArtifacts 快照挑選主字幕與原文，若開啟期間發生並行輪替則重試一次，避免雙語配對跨版混用。
 func (p *Pipeline) openRenderStream(ctx context.Context, itemID string, q CuesQuery) (*RenderStream, error) {
 	q, err := p.renderQuery(ctx, itemID, q)
 	if err != nil {
 		return nil, err
 	}
-	it, chosen, err := p.pickTranscript(ctx, itemID, q)
-	if err != nil {
-		return nil, err
-	}
-	main, err := p.openCuesStream(ctx, chosen, q)
-	if err != nil {
-		return nil, err
-	}
-	rs := &RenderStream{Item: it, main: main, MainLang: main.Header.Lang, OrigLang: main.Header.Lang}
-	if it.OriginalLang != "" && langtag.SameBase(main.Header.Lang, it.OriginalLang) {
+	for attempt := range 2 {
+		it, arts, chosen, err := p.snapshotAndPickTranscript(ctx, itemID, q)
+		if err != nil {
+			return nil, err
+		}
+		main, err := p.openCuesStream(ctx, chosen, q)
+		if err != nil {
+			return nil, err
+		}
+		if main.artSHA != chosen.SHA256 {
+			_ = main.Close()
+			if attempt == 0 {
+				continue
+			}
+			return nil, &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+		}
+		rs := &RenderStream{Item: it, main: main, MainLang: main.Header.Lang, OrigLang: main.Header.Lang}
+		if it.OriginalLang != "" && langtag.SameBase(main.Header.Lang, it.OriginalLang) {
+			return rs, nil
+		}
+		origArt, ok := pickOriginal(arts, it.OriginalLang, main.Header.Lang)
+		if !ok {
+			return rs, nil
+		}
+		orig, err := p.openCuesStream(ctx, origArt, q)
+		if err != nil {
+			_ = main.Close()
+			return nil, err
+		}
+		if orig.artSHA != origArt.SHA256 {
+			_ = orig.Close()
+			_ = main.Close()
+			if attempt == 0 {
+				continue
+			}
+			return nil, &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+		}
+		rs.orig, rs.OrigLang = orig, orig.Header.Lang
 		return rs, nil
 	}
-	arts, err := p.st.Read().CurrentArtifacts(ctx, itemID, "transcript")
-	if err != nil {
-		_ = main.Close()
-		return nil, err
-	}
-	origArt, ok := pickOriginal(arts, it.OriginalLang, main.Header.Lang)
-	if !ok {
-		return rs, nil
-	}
-	orig, err := p.openCuesStream(ctx, origArt, q)
-	if err != nil {
-		_ = main.Close()
-		return nil, err
-	}
-	rs.orig, rs.OrigLang = orig, orig.Header.Lang
-	return rs, nil
+	return nil, &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
 }
 
 // pickOriginal 在現行產出中挑雙語的原文：非 translated、語言與 mainLang 的主語言不同，變體依 OUT-R2 的順序；

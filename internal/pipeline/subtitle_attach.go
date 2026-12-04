@@ -93,9 +93,10 @@ func attachedMediaEqual(a, b AttachedMedia) bool {
 
 // RetimeOp 記錄一次在純字幕項目上執行的時間軸調整，供備份還原重建 source 字幕時重播（OPS-R1）。
 type RetimeOp struct {
-	OffsetMS     int64           `json:"offset_ms,omitempty"`
-	AlignSilence bool            `json:"align_silence,omitempty"`
-	Silences     []media.Silence `json:"silences,omitempty"`
+	OffsetMS         int64           `json:"offset_ms,omitempty"`
+	AlignSilence     bool            `json:"align_silence,omitempty"`
+	Silences         []media.Silence `json:"silences,omitempty"`
+	SilencesCaptured bool            `json:"silences_captured,omitempty"`
 }
 
 func readRetimeOps(metadata json.RawMessage) []RetimeOp {
@@ -413,7 +414,7 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 	}
 
 	var prevUploadPath, origSourcePath string
-	if err := p.st.Tx(ctx, func(r *store.Repo) error {
+	if err := p.st.TxDurable(ctx, func(r *store.Repo) error {
 		cur, err := r.ItemByID(ctx, itemID)
 		if err != nil {
 			return err
@@ -453,9 +454,10 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 		durS := am.DurationS
 		if plan != nil {
 			ops := append(readRetimeOps(cur.Metadata), RetimeOp{
-				OffsetMS:     plan.offsetMS,
-				AlignSilence: plan.alignSilence,
-				Silences:     plan.silences,
+				OffsetMS:         plan.offsetMS,
+				AlignSilence:     plan.alignSilence,
+				Silences:         plan.silences,
+				SilencesCaptured: plan.alignSilence,
 			})
 			metaJSON, err = withRetimeOps(metaJSON, ops)
 			if err != nil {
@@ -530,7 +532,7 @@ func (p *Pipeline) RetimeSubtitles(ctx context.Context, req RetimeRequest) (Reti
 	}
 	defer plan.cleanupOnAbort()
 
-	if err := p.st.Tx(ctx, func(r *store.Repo) error {
+	if err := p.st.TxDurable(ctx, func(r *store.Repo) error {
 		curItem, err := r.ItemByID(ctx, it.ID)
 		if err != nil {
 			return err
@@ -598,7 +600,11 @@ type retimePlan struct {
 	silences      []media.Silence
 	durS          *int
 	prep          []preparedRetimeArt
+	supPrep       *preparedRetimeArt
 	chap          *preparedChaptersArt
+	hadChap       bool
+	wantChapID    string
+	wantChapSHA   string
 	wantSHAs      map[string]string
 	checkAttached bool
 	wantAM        AttachedMedia
@@ -613,6 +619,9 @@ func (pl *retimePlan) cleanupOnAbort() {
 		if pr.newPath != "" {
 			_ = os.Remove(pr.newPath)
 		}
+	}
+	if pl.supPrep != nil && pl.supPrep.newPath != "" {
+		_ = os.Remove(pl.supPrep.newPath)
 	}
 	if pl.chap != nil && pl.chap.newPath != "" {
 		_ = os.Remove(pl.chap.newPath)
@@ -629,6 +638,9 @@ func (pl *retimePlan) commitCleanup() {
 		if pr.oldPath != "" && pr.oldPath != pr.newPath {
 			_ = os.Remove(pr.oldPath)
 		}
+	}
+	if pl.supPrep != nil && pl.supPrep.oldPath != "" && pl.supPrep.oldPath != pl.supPrep.newPath {
+		_ = os.Remove(pl.supPrep.oldPath)
 	}
 	if pl.chap != nil && pl.chap.oldPath != "" && pl.chap.oldPath != pl.chap.newPath {
 		_ = os.Remove(pl.chap.oldPath)
@@ -699,7 +711,7 @@ func replayRetimeOps(ctx context.Context, files *pathguard.Guard, mediaTool *med
 	}
 	var totalPosOffset int64
 	for _, op := range ops {
-		if op.AlignSilence && len(op.Silences) == 0 {
+		if op.AlignSilence && !op.SilencesCaptured && len(op.Silences) == 0 {
 			needFallback = true
 		}
 		if op.OffsetMS > 0 {
@@ -716,7 +728,7 @@ func replayRetimeOps(ctx context.Context, files *pathguard.Guard, mediaTool *med
 	out := cues
 	for _, op := range ops {
 		sil := op.Silences
-		if op.AlignSilence && len(sil) == 0 {
+		if op.AlignSilence && !op.SilencesCaptured && len(sil) == 0 {
 			sil = fallbackSilences
 		}
 		out = retimeCues(out, op.OffsetMS, op.AlignSilence && len(sil) > 0, sil)
@@ -732,14 +744,20 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 	if len(arts) == 0 {
 		return nil, ErrNoTranscript
 	}
+	chapArt, hasChap, err := p.currentChaptersArtifact(ctx, it.ID)
+	if err != nil {
+		return nil, err
+	}
 
 	type loadedArt struct {
 		art store.Artifact
 		tr  subtitle.Transcript
 	}
 	loaded := make([]loadedArt, 0, len(arts))
+	currentIDs := make(map[string]bool, len(arts))
 	var maxPreSilenceEndMS int64
 	for _, a := range arts {
+		currentIDs[a.ID] = true
 		tr, err := p.readTranscriptArtifact(ctx, a)
 		if err != nil {
 			return nil, err
@@ -748,6 +766,44 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 			maxPreSilenceEndMS = max(maxPreSilenceEndMS, max(0, c.EndMS+offsetMS))
 		}
 		loaded = append(loaded, loadedArt{art: a, tr: tr})
+	}
+
+	// 若現行 LLM chapters 的父字幕已被取代，將該父字幕一併納入重對齊計畫，確保連續 retime 時仍能累積位移。
+	var (
+		chapDoc    Chapters
+		hasLLMChap bool
+		supLoaded  *loadedArt
+	)
+	if hasChap {
+		doc, ok, derr := p.ItemChapters(ctx, it.ID)
+		if derr == nil && ok && doc.Origin == ChapterOriginLLM && len(doc.Chapters) > 0 {
+			chapDoc = doc
+			hasLLMChap = true
+			hasCurrentParent := false
+			for _, pid := range chapArt.Parents {
+				if currentIDs[pid] {
+					hasCurrentParent = true
+					break
+				}
+			}
+			if !hasCurrentParent {
+				for _, pid := range chapArt.Parents {
+					pArt, perr := p.st.Read().Artifact(ctx, pid)
+					if perr != nil || pArt.Kind != "transcript" || pArt.ItemID != it.ID {
+						continue
+					}
+					pTr, trErr := p.readTranscriptArtifact(ctx, pArt)
+					if trErr != nil || len(pTr.Cues) == 0 {
+						continue
+					}
+					for _, c := range pTr.Cues {
+						maxPreSilenceEndMS = max(maxPreSilenceEndMS, max(0, c.EndMS+offsetMS))
+					}
+					supLoaded = &loadedArt{art: pArt, tr: pTr}
+					break
+				}
+			}
+		}
 	}
 
 	var (
@@ -792,6 +848,9 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 		alignSilence:  alignSilence,
 		silences:      silences,
 		prep:          make([]preparedRetimeArt, 0, len(loaded)),
+		hadChap:       hasChap,
+		wantChapID:    chapArt.ID,
+		wantChapSHA:   chapArt.SHA256,
 		wantSHAs:      make(map[string]string, len(loaded)),
 		checkAttached: checkAttached,
 		wantAM:        wantAM,
@@ -824,73 +883,77 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 		})
 		plan.wantSHAs[la.art.ID] = la.art.SHA256
 	}
+	if supLoaded != nil {
+		tr := supLoaded.tr
+		tr.Cues = retimeCues(tr.Cues, offsetMS, alignSilence, silences)
+		retimedByID[supLoaded.art.ID] = tr.Cues
+		newID := supLoaded.art.ID + "-rt-" + store.NewID()
+		newRel, sha, size, werr := writeArtifactFile(p.dataDir, it.ID, newID, func(w io.Writer) error {
+			return subtitle.RenderCuesJSON(w, tr)
+		})
+		if werr != nil {
+			plan.cleanupOnAbort()
+			return nil, werr
+		}
+		plan.supPrep = &preparedRetimeArt{
+			art:     supLoaded.art,
+			oldPath: filepath.Join(p.dataDir, filepath.FromSlash(supLoaded.art.Path)),
+			newRel:  newRel,
+			newPath: filepath.Join(p.dataDir, filepath.FromSlash(newRel)),
+			newSHA:  sha,
+			newSize: size,
+			timings: cueTimings(tr.Cues),
+		}
+	}
 	plan.durS = probeDurationPtr(float64(maxRetimedEndMS) / 1000)
 
 	// 同步 LLM 章節（CHAP-R5）：依 cue 句號對齊新字幕起點並寫成新不可變檔案。
-	if chapArt, hasChap, cerr := p.currentChaptersArtifact(ctx, it.ID); cerr != nil {
-		plan.cleanupOnAbort()
-		return nil, cerr
-	} else if hasChap {
-		doc, ok, derr := p.ItemChapters(ctx, it.ID)
-		if derr == nil && ok && doc.Origin == ChapterOriginLLM && len(doc.Chapters) > 0 {
-			cues := p.resolveChaptersCues(ctx, chapArt.Parents, retimedByID, offsetMS, alignSilence, silences)
-			if len(cues) > 0 {
-				for i := range doc.Chapters {
-					if q := doc.Chapters[i].Cue; q >= 1 && q <= len(cues) {
-						doc.Chapters[i].StartMS = cues[q-1].StartMS
-					}
-					doc.Chapters[i].EndMS = 0
+	if hasLLMChap {
+		var cues []subtitle.Cue
+		for _, pid := range chapArt.Parents {
+			if found, ok := retimedByID[pid]; ok && len(found) > 0 {
+				cues = found
+				break
+			}
+		}
+		if len(cues) > 0 {
+			for i := range chapDoc.Chapters {
+				if q := chapDoc.Chapters[i].Cue; q >= 1 && q <= len(cues) {
+					chapDoc.Chapters[i].StartMS = cues[q-1].StartMS
 				}
-				durMS := maxRetimedEndMS
-				if mediaDurS != nil && *mediaDurS > 0 && int64(*mediaDurS)*1000 > durMS {
-					durMS = int64(*mediaDurS) * 1000
-				}
-				lastEnd := cues[len(cues)-1].EndMS
-				fillChapterEnds(doc.Chapters, durMS, lastEnd)
-				body, merr := json.Marshal(doc)
-				if merr != nil {
-					plan.cleanupOnAbort()
-					return nil, merr
-				}
-				chapNewID := chapArt.ID + "-rt-" + store.NewID()
-				newRel, sha, size, werr := writeArtifactFile(p.dataDir, it.ID, chapNewID, func(w io.Writer) error {
-					_, e := w.Write(body)
-					return e
-				})
-				if werr != nil {
-					plan.cleanupOnAbort()
-					return nil, werr
-				}
-				plan.chap = &preparedChaptersArt{
-					art:     chapArt,
-					oldPath: filepath.Join(p.dataDir, filepath.FromSlash(chapArt.Path)),
-					newRel:  newRel,
-					newPath: filepath.Join(p.dataDir, filepath.FromSlash(newRel)),
-					newSHA:  sha,
-					newSize: size,
-				}
+				chapDoc.Chapters[i].EndMS = 0
+			}
+			durMS := maxRetimedEndMS
+			if mediaDurS != nil && *mediaDurS > 0 && int64(*mediaDurS)*1000 > durMS {
+				durMS = int64(*mediaDurS) * 1000
+			}
+			lastEnd := cues[len(cues)-1].EndMS
+			fillChapterEnds(chapDoc.Chapters, durMS, lastEnd)
+			body, merr := json.Marshal(chapDoc)
+			if merr != nil {
+				plan.cleanupOnAbort()
+				return nil, merr
+			}
+			chapNewID := chapArt.ID + "-rt-" + store.NewID()
+			newRel, sha, size, werr := writeArtifactFile(p.dataDir, it.ID, chapNewID, func(w io.Writer) error {
+				_, e := w.Write(body)
+				return e
+			})
+			if werr != nil {
+				plan.cleanupOnAbort()
+				return nil, werr
+			}
+			plan.chap = &preparedChaptersArt{
+				art:     chapArt,
+				oldPath: filepath.Join(p.dataDir, filepath.FromSlash(chapArt.Path)),
+				newRel:  newRel,
+				newPath: filepath.Join(p.dataDir, filepath.FromSlash(newRel)),
+				newSHA:  sha,
+				newSize: size,
 			}
 		}
 	}
 	return plan, nil
-}
-
-func (p *Pipeline) resolveChaptersCues(ctx context.Context, parents []string, byID map[string][]subtitle.Cue, offsetMS int64, alignSilence bool, silences []media.Silence) []subtitle.Cue {
-	for _, pid := range parents {
-		if cues, ok := byID[pid]; ok && len(cues) > 0 {
-			return cues
-		}
-		art, err := p.st.Read().Artifact(ctx, pid)
-		if err != nil || art.Kind != "transcript" {
-			continue
-		}
-		tr, err := p.readTranscriptArtifact(ctx, art)
-		if err != nil || len(tr.Cues) == 0 {
-			continue
-		}
-		return retimeCues(tr.Cues, offsetMS, alignSilence, silences)
-	}
-	return nil
 }
 
 var retimeBlockedStages = []string{
@@ -953,15 +1016,31 @@ func applyRetimeTx(ctx context.Context, r *store.Repo, curItem store.Item, plan 
 	}
 
 	now := r.Now()
+	chaps, err := r.CurrentArtifacts(ctx, curItem.ID, KindChapters)
+	if err != nil {
+		return err
+	}
 	if plan.chap != nil {
-		chaps, err := r.CurrentArtifacts(ctx, curItem.ID, KindChapters)
-		if err != nil {
-			return err
-		}
 		if len(chaps) == 0 || chaps[len(chaps)-1].ID != plan.chap.art.ID || chaps[len(chaps)-1].SHA256 != plan.chap.art.SHA256 {
 			return &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
 		}
 		if err := r.UpdateRetimedArtifactFile(ctx, plan.chap.art.ID, plan.chap.newRel, plan.chap.newSHA, plan.chap.newSize, now); err != nil {
+			return err
+		}
+	} else if !plan.hadChap {
+		if len(chaps) > 0 {
+			return &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+		}
+	} else if len(chaps) == 0 || chaps[len(chaps)-1].ID != plan.wantChapID || chaps[len(chaps)-1].SHA256 != plan.wantChapSHA {
+		return &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+	}
+
+	if plan.supPrep != nil {
+		curSup, err := r.Artifact(ctx, plan.supPrep.art.ID)
+		if err != nil || curSup.ItemID != curItem.ID || curSup.SHA256 != plan.supPrep.art.SHA256 {
+			return &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+		}
+		if err := r.UpdateTranscriptMetrics(ctx, plan.supPrep.art.ID, plan.supPrep.newRel, plan.supPrep.newSHA, plan.supPrep.newSize, plan.supPrep.timings, now); err != nil {
 			return err
 		}
 	}
@@ -984,9 +1063,10 @@ func applyRetimeTx(ctx context.Context, r *store.Repo, curItem store.Item, plan 
 
 	if !skipMetaWrite {
 		ops := append(readRetimeOps(curItem.Metadata), RetimeOp{
-			OffsetMS:     plan.offsetMS,
-			AlignSilence: plan.alignSilence,
-			Silences:     plan.silences,
+			OffsetMS:         plan.offsetMS,
+			AlignSilence:     plan.alignSilence,
+			Silences:         plan.silences,
+			SilencesCaptured: plan.alignSilence,
 		})
 		metaJSON, err := withRetimeOps(curItem.Metadata, ops)
 		if err != nil {

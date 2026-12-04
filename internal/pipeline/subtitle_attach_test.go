@@ -1245,4 +1245,137 @@ func TestChaptersSyncUsesParentFallbackAndAttachedDurationOnly(t *testing.T) {
 	if gotChaps.Chapters[1].StartMS != 9500 || gotChaps.Chapters[1].EndMS != 11500 {
 		t.Errorf("第二章未依末句結尾 11500ms 更新（可能誤用殘留 DurationS）：%+v", gotChaps.Chapters[1])
 	}
+
+	// 連續第二次 retime（+1500ms）後，已被取代的父字幕應隨之累積位移，第二章須為 11000..13000ms。
+	off2 := int64(1500)
+	if _, err := r.p.RetimeSubtitles(ctx, RetimeRequest{ItemID: res.Item.ID, OffsetMS: &off2}); err != nil {
+		t.Fatalf("second RetimeSubtitles: %v", err)
+	}
+	gotChaps2, ok, err := r.p.ItemChapters(ctx, res.Item.ID)
+	if err != nil || !ok || len(gotChaps2.Chapters) != 2 {
+		t.Fatalf("ItemChapters after second retime ok=%v err=%v", ok, err)
+	}
+	if gotChaps2.Chapters[0].StartMS != 0 || gotChaps2.Chapters[0].EndMS != 11000 {
+		t.Errorf("第二次 retime 第一章錯誤：%+v", gotChaps2.Chapters[0])
+	}
+	if gotChaps2.Chapters[1].StartMS != 11000 || gotChaps2.Chapters[1].EndMS != 13000 {
+		t.Errorf("第二次 retime 第二章未累積（預期 11000..13000）：%+v", gotChaps2.Chapters[1])
+	}
+}
+
+func TestRound4ZeroSilencesHandleCorruptAndConcurrentChap(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	subDir := filepath.Join(r.dir, "subtitles")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.p.files = pathguard.New([]string{subDir}).With(filepath.Join(r.dir, "uploads"))
+	r.p.media = newAttachMediaTool(t, attachSilenceRunner{
+		probeKind: "audio",
+		durationS: "30.0",
+		silences:  "", // 偵測結果為 0 段靜音
+	})
+
+	subPath := filepath.Join(subDir, "zerosil.en.srt")
+	if err := os.WriteFile(subPath, []byte("1\n00:00:02,000 --> 00:00:03,800\none\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.p.IngestPath(ctx, subPath, LocalOptions{Until: StageTranscript})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+
+	audPath := filepath.Join(subDir, "quiet.m4a")
+	if err := os.WriteFile(audPath, []byte("AUDIO-quiet"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.AttachLocalMedia(ctx, AttachLocalMediaRequest{ItemID: res.Item.ID, Path: audPath}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.RetimeSubtitles(ctx, RetimeRequest{ItemID: res.Item.ID, AlignSilence: true}); err != nil {
+		t.Fatalf("AlignSilence zero silences: %v", err)
+	}
+	itZero, err := r.st.Read().ItemByID(ctx, res.Item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := readRetimeOps(itZero.Metadata)
+	if len(ops) != 1 || !ops[0].AlignSilence || !ops[0].SilencesCaptured || len(ops[0].Silences) != 0 {
+		t.Fatalf("0 段靜音時應記錄 SilencesCaptured=true，實際：%+v", ops)
+	}
+	// 換用有靜音的 mediaTool 重播舊 ops，不得重新呼叫 ffmpeg 偵測靜音。
+	noisyTool := newAttachMediaTool(t, attachSilenceRunner{
+		probeKind: "audio",
+		durationS: "30.0",
+		silences:  "[silencedetect @ 0x1] silence_start: 0.0\n[silencedetect @ 0x1] silence_end: 1.8\n",
+	})
+	origCues := []subtitle.Cue{{Index: 1, StartMS: 2000, EndMS: 3800, Text: "one", Timing: subtitle.TimingSource}}
+	replayed := replayRetimeOps(ctx, r.p.files, noisyTool, r.p.dataDir, itZero, origCues, ops)
+	if len(replayed) != 1 || replayed[0].StartMS != 2000 || replayed[0].EndMS != 3800 {
+		t.Errorf("SilencesCaptured=true 且 0 段靜音時不應重測，實際：%+v", replayed)
+	}
+
+	// handleCorrupt 在寫交易內檢查到產出已被並行 retime 輪替時，不應標記新版為損毀。
+	arts, err := r.st.Read().CurrentArtifacts(ctx, res.Item.ID, "transcript")
+	if err != nil || len(arts) == 0 {
+		t.Fatalf("CurrentArtifacts err=%v", err)
+	}
+	oldSnap := arts[0]
+	off := int64(300)
+	if _, err := r.p.RetimeSubtitles(ctx, RetimeRequest{ItemID: res.Item.ID, OffsetMS: &off}); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.p.handleCorrupt(ctx, oldSnap)
+	afterSnap, err := r.st.Read().Artifact(ctx, oldSnap.ID)
+	if err != nil || afterSnap.CorruptAt != nil {
+		t.Errorf("並行輪替後 handleCorrupt 不應標記為損毀：CorruptAt=%v err=%v", afterSnap.CorruptAt, err)
+	}
+
+	// openOutput 回傳的 renderedOutput.Close 可重複呼叫且不洩漏 FD。
+	out, err := r.p.openOutput(ctx, res.Item.ID, subtitle.FormatSRT, "", "")
+	if err != nil {
+		t.Fatalf("openOutput: %v", err)
+	}
+	if err := out.Close(); err != nil {
+		t.Errorf("first out.Close: %v", err)
+	}
+	if err := out.Close(); err != nil {
+		t.Errorf("second out.Close: %v", err)
+	}
+
+	// prepareRetime 時無 chapters、但 commit 前 chapters 出現時，applyRetimeTx 應回 CodeRetimeConflict。
+	itNow, err := r.st.Read().ItemByID(ctx, res.Item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offPlan := int64(200)
+	plan, err := r.p.prepareRetime(ctx, itNow, offPlan, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.cleanupOnAbort()
+	chapBody, _ := json.Marshal(Chapters{Origin: ChapterOriginLLM, Chapters: []Chapter{{Title: "A", StartMS: 0, EndMS: 4000, Cue: 1}}})
+	chapNew, err := r.p.newChaptersArtifact(res.Item.ID, chapBody, []string{oldSnap.ID}, json.RawMessage(`{"stage":"chapters","origin":"llm"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.Tx(ctx, func(tx *store.Repo) error {
+		_, err := tx.InsertArtifact(ctx, *chapNew)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err = r.st.Tx(ctx, func(tx *store.Repo) error {
+		cur, err := tx.ItemByID(ctx, res.Item.ID)
+		if err != nil {
+			return err
+		}
+		return applyRetimeTx(ctx, tx, cur, plan, false)
+	})
+	var ts *TaskStateError
+	if !errors.As(err, &ts) || ts.Code != CodeRetimeConflict {
+		t.Errorf("chapters 並行出現時 applyRetimeTx 應回 CodeRetimeConflict，實際：%v", err)
+	}
 }
