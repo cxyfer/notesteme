@@ -368,7 +368,7 @@ Prompt 庫 › 校正 › correct-default
 - 每個 LLM 步驟都可以選擇 API 處理、交給 Agent 或不執行。
 - 被頻道訂閱使用的處理方案，在修改前會提示有哪些訂閱會受到影響。
 - **API**：`GET/POST/PATCH /api/profiles`
-- **實作狀態（2026-11-25）**：關鍵畫面與筆記步驟、修改前提示受影響的訂閱、字幕來源的後備（線框的「Supadata › Groq」）、輸出的「使用者修改過時的處理方式」都已完成；sponsorblock、chapters 不在線框中，表單不顯示。見 [README 10.28](README.md#1028-pagesmd-第-714-節的缺口2026-11-25)。翻譯步驟支援「反思潤飾」（`reflect`）勾選框；翻譯之後包含「潤飾校對」（`proofread`）步驟，執行方式為 `api` 或 `off`（預設 `off`），啟用後可設定 provider、model、prompt、「反思潤飾」（`reflect`）與「包含非 LLM 產生的譯文」（`include_non_llm`）。
+- **實作狀態（2026-11-25）**：關鍵畫面與筆記步驟、修改前提示受影響的訂閱、字幕來源的後備（線框的「Supadata › Groq」）、輸出的「使用者修改過時的處理方式」都已完成；sponsorblock、chapters 不在線框中，表單不顯示。見 [README 10.28](README.md#1028-pagesmd-第-714-節的缺口2026-11-25)。翻譯步驟支援「反思潤飾」（`reflect`）選擇欄位（沿用全域設定／啟用／停用）；翻譯之後包含「潤飾校對」（`proofread`）步驟，執行方式為 `api` 或 `off`（預設 `off`），啟用後可設定 provider、model、prompt、「反思潤飾」（`reflect`）與「包含非 LLM 產生的譯文」（`include_non_llm`）。
 
 ## 9. 字幕樣式
 

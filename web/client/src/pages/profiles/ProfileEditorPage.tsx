@@ -360,11 +360,10 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
             error={errors[P.variantStrategy]}
           />
           {translateWritten && (
-            <CheckboxField
+            <TriBoolField
               label={t("profiles.field.reflect")}
               hint={t("profiles.field.translateReflectHint")}
               path={P.translateReflect}
-              defaultChecked={false}
               {...ctx}
             />
           )}
@@ -372,19 +371,17 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
         <Step n={5} title={t("stage.proofread")} off={stageExecutor(draft, "proofread") === "off"}>
           <LlmStageFields stage="proofread" {...ctx} />
           {proofreadWritten && (
-            <div className="form-stack">
-              <CheckboxField
+            <div className="form-grid">
+              <TriBoolField
                 label={t("profiles.field.reflect")}
                 hint={t("profiles.field.proofreadReflectHint")}
                 path={P.proofreadReflect}
-                defaultChecked={true}
                 {...ctx}
               />
-              <CheckboxField
+              <TriBoolField
                 label={t("profiles.field.includeNonLLM")}
                 hint={t("profiles.field.includeNonLLMHint")}
                 path={P.proofreadIncludeNonLLM}
-                defaultChecked={false}
                 {...ctx}
               />
             </div>
@@ -739,43 +736,36 @@ function NoteFields({ draft, update, errors, templates }: StepCtx) {
   );
 }
 
-function CheckboxField({
+/** 沿用全域設定／啟用／停用的三態布林欄位（PRF-R1）。 */
+function TriBoolField({
   label,
   hint,
   path,
-  defaultChecked,
   draft,
   update,
   errors,
-}: StepCtx & {
+}: Pick<StepCtx, "draft" | "update" | "errors"> & {
   label: string;
   hint?: string;
   path: string;
-  defaultChecked: boolean;
 }) {
-  const id = useId();
+  const { t } = useTranslation();
   const v = getPath(draft, path);
-  const checked = typeof v === "boolean" ? v : defaultChecked;
-  const err = errors[path];
   return (
-    <div className="field">
-      <label className="check check-row">
-        <input
-          type="checkbox"
-          checked={checked}
-          aria-invalid={err ? true : undefined}
-          aria-describedby={hint ? `${id}-hint` : undefined}
-          onChange={(e) => update(path, e.target.checked)}
-        />
-        <span>{label}</span>
-      </label>
-      {hint && (
-        <span id={`${id}-hint`} className="field__hint">
-          {hint}
-        </span>
-      )}
-      {err && <span className="field__error">{err}</span>}
-    </div>
+    <SelectField
+      label={label}
+      hint={hint}
+      value={v === true ? TRI.yes : v === false ? TRI.no : TRI.inherit}
+      onChange={(e) =>
+        update(path, e.target.value === TRI.inherit ? undefined : e.target.value === TRI.yes)
+      }
+      options={[
+        { value: TRI.inherit, label: t("profiles.inherit") },
+        { value: TRI.yes, label: t("profiles.enabled") },
+        { value: TRI.no, label: t("profiles.disabled") },
+      ]}
+      error={errors[path]}
+    />
   );
 }
 

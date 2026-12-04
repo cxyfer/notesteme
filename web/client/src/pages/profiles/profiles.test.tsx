@@ -453,29 +453,27 @@ describe("處理方案：編輯", () => {
     expect(within(flow).getByText("潤飾校對")).toBeTruthy();
 
     const translate = within(screen.getByRole("heading", { name: /翻譯/ }).closest("li")!);
-    const trReflect = translate.getByRole("checkbox", { name: "反思潤飾" }) as HTMLInputElement;
-    expect(trReflect.checked).toBe(false);
-    await userEvent.click(trReflect);
+    const trReflect = translate.getByLabelText("反思潤飾") as HTMLSelectElement;
+    expect(trReflect.value).toBe("");
+    await userEvent.selectOptions(trReflect, "yes");
 
     const proofread = within(screen.getByRole("heading", { name: /潤飾校對/ }).closest("li")!);
     const execSel = proofread.getByLabelText("執行方式") as HTMLSelectElement;
     expect([...execSel.options].map((o) => o.value)).toEqual(["", "api", "off"]);
-    expect(proofread.queryByRole("checkbox", { name: "反思潤飾" })).toBeNull();
-    expect(proofread.queryByRole("checkbox", { name: "包含非 LLM 產生的譯文" })).toBeNull();
+    expect(proofread.queryByLabelText("反思潤飾")).toBeNull();
+    expect(proofread.queryByLabelText("包含非 LLM 產生的譯文")).toBeNull();
 
     await userEvent.selectOptions(execSel, "api");
     fireEvent.change(proofread.getByLabelText("Provider"), { target: { value: "openai" } });
     fireEvent.change(proofread.getByLabelText("模型"), { target: { value: "gpt-4o" } });
     await userEvent.selectOptions(proofread.getByLabelText("Prompt"), "proofread-default");
 
-    const prReflect = proofread.getByRole("checkbox", { name: "反思潤飾" }) as HTMLInputElement;
-    const includeNonLLM = proofread.getByRole("checkbox", {
-      name: "包含非 LLM 產生的譯文",
-    }) as HTMLInputElement;
-    expect(prReflect.checked).toBe(true);
-    expect(includeNonLLM.checked).toBe(false);
-    await userEvent.click(prReflect);
-    await userEvent.click(includeNonLLM);
+    const prReflect = proofread.getByLabelText("反思潤飾") as HTMLSelectElement;
+    const includeNonLLM = proofread.getByLabelText("包含非 LLM 產生的譯文") as HTMLSelectElement;
+    expect(prReflect.value).toBe("");
+    expect(includeNonLLM.value).toBe("");
+    await userEvent.selectOptions(prReflect, "no");
+    await userEvent.selectOptions(includeNonLLM, "yes");
     await expectNoA11yViolations(container);
 
     await userEvent.click(screen.getByRole("button", { name: "儲存變更" }));

@@ -570,6 +570,32 @@ func TestTranslateReflectiveBilingualGlossaryAndSummary(t *testing.T) {
 	if strings.Contains(seenPrefixes[1], `"summary"`) {
 		t.Errorf("summary 停用後不該繼續注入過期摘要：%s", seenPrefixes[1])
 	}
+
+	// 多句合成一個 sentence unit（Count > 1）切分回各 cue 時，第一句仍應保留 reflection。
+	seedVariant(t, r, it, subtitle.VariantNormalized, "en", "We use Prompt", "Caching in Go.")
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{
+		From: StageTranslate,
+		Overrides: map[string]any{
+			"language": map[string]any{"targets": []string{"zh-Hant-TW"}},
+			"stages": map[string]any{
+				"translate": map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "reflect": true},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	if st3 := latestStage(t, r, it.ID, StageTranslate); st3.Status != store.StatusDone {
+		t.Fatalf("跨 cue 句群反思翻譯 translate = %+v", st3)
+	}
+	_, trGroup := translated(t, r, it.ID, "zh-Hant-TW")
+	if len(trGroup.Cues) != 2 ||
+		trGroup.Cues[0].Text != "我們在 Go 中" ||
+		trGroup.Cues[1].Text != "使用提示快取。" ||
+		trGroup.Cues[0].Reflection != "依詞彙表改為提示快取並順暢語氣。" ||
+		trGroup.Cues[1].Reflection != "" {
+		t.Errorf("跨 cue 句群 reflection 保留不符：%+v", trGroup.Cues)
+	}
 }
 
 type trnReflectiveClient struct {
@@ -589,11 +615,15 @@ func (c *trnReflectiveClient) Complete(_ context.Context, req llm.Request) (llm.
 	}
 	out := make([]map[string]any, len(data.Cues))
 	for idx, cue := range data.Cues {
+		text := "我們在 Go 中使用提示快取。"
+		if strings.Contains(cue.Text, llm.SplitMarker) {
+			text = "我們在 Go 中 " + llm.SplitMarker + " 使用提示快取。"
+		}
 		out[idx] = map[string]any{
 			"i":                   cue.I,
 			"initial_translation": "初譯：" + cue.Text,
 			"reflection":          "依詞彙表改為提示快取並順暢語氣。",
-			"text":                "我們在 Go 中使用提示快取。",
+			"text":                text,
 		}
 	}
 	b, _ := json.Marshal(map[string]any{"cues": out})

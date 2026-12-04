@@ -840,7 +840,7 @@ func collectTranslateUnits(opts llm.TranslateOptions, srcTexts []string, units [
 	take := func(u llm.Unit, text, reflection string) {
 		if u.Count == 1 {
 			out := trnCueOut{I: u.First + 1, Text: strings.TrimSpace(text)}
-			if j.opts.Reflect {
+			if opts.Reflect {
 				out.Reflection = reflection
 			}
 			results[u.First] = out
@@ -852,7 +852,12 @@ func collectTranslateUnits(opts llm.TranslateOptions, srcTexts []string, units [
 			return
 		}
 		for n, part := range parts {
-			results[u.First+n] = trnCueOut{I: u.First + n + 1, Text: part}
+			out := trnCueOut{I: u.First + n + 1, Text: part}
+			// 整句群共用一筆 reflection；放在該句群第一句，避免連續 cue 重複同一段反思。
+			if n == 0 && opts.Reflect {
+				out.Reflection = reflection
+			}
+			results[u.First+n] = out
 		}
 	}
 	raw := res.Output
