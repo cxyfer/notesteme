@@ -545,9 +545,13 @@ func parseItemsAttachMedia(args []string) (*plan, error) {
 			return 0, err
 		}
 		endpoint := "/api/items/" + url.PathEscape(id) + "/media"
+		be := s.be
+		if doAlign || doUpload {
+			be = s.be.withHeaderTimeout(attachMediaTimeout)
+		}
 		var raw []byte
 		if doUpload {
-			raw, err = s.uploadAttachMedia(ctx, endpoint, absPath, hasOffset, offsetVal, doAlign)
+			raw, err = s.uploadAttachMedia(ctx, be, endpoint, absPath, hasOffset, offsetVal, doAlign)
 		} else {
 			body := map[string]any{}
 			if isURL {
@@ -561,7 +565,7 @@ func parseItemsAttachMedia(args []string) (*plan, error) {
 			if doAlign {
 				body["align_silence"] = true
 			}
-			raw, _, err = s.be.call(ctx, http.MethodPost, endpoint, body)
+			raw, _, err = be.call(ctx, http.MethodPost, endpoint, body)
 		}
 		if err != nil {
 			return 0, err
@@ -570,7 +574,7 @@ func parseItemsAttachMedia(args []string) (*plan, error) {
 	}}, nil
 }
 
-func (s *session) uploadAttachMedia(ctx context.Context, endpoint, path string, hasOffset bool, offsetMS int64, alignSilence bool) ([]byte, error) {
+func (s *session) uploadAttachMedia(ctx context.Context, be *backend, endpoint, path string, hasOffset bool, offsetMS int64, alignSilence bool) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("無法開啟 %s：%w", path, errUnwrapPath(err))
@@ -620,7 +624,7 @@ func (s *session) uploadAttachMedia(ctx context.Context, endpoint, path string, 
 			return
 		}
 	}()
-	raw, _, err := s.be.callStream(ctx, http.MethodPost, endpoint, contentType, pr)
+	raw, _, err := be.callStream(ctx, http.MethodPost, endpoint, contentType, pr)
 	_ = pr.Close()
 	return raw, err
 }

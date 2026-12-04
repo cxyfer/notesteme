@@ -104,4 +104,17 @@ func TestItemsAttachMediaPathURLAndUpload(t *testing.T) {
 			t.Errorf("%v：code = %d，預期 2", args, r.Code)
 		}
 	}
+
+	// 5. withHeaderTimeout 會建立較長 ResponseHeaderTimeout 而不更動原 Transport。
+	be, err := openRemote(&globals{server: url, token: "tok"}, app.Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := be.withHeaderTimeout(attachMediaTimeout)
+	if got := be.hc.Transport.(*http.Transport).ResponseHeaderTimeout; got != remoteHeaderTimeout {
+		t.Errorf("原 Transport timeout 被修改：%v", got)
+	}
+	if got := long.hc.Transport.(*http.Transport).ResponseHeaderTimeout; got != attachMediaTimeout {
+		t.Errorf("長請求 timeout = %v，預期 %v", got, attachMediaTimeout)
+	}
 }

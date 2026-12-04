@@ -859,6 +859,7 @@ func TestRotatedArtifactReadersAndSegmentCacheKey(t *testing.T) {
 		t.Fatalf("openCuesStream 輪替重讀失敗：%v", err)
 	}
 	_ = cs.Header
+	_ = cs.Close()
 	curArt, err := r.p.st.Read().Artifact(ctx, oldSnap.ID)
 	if err != nil || curArt.CorruptAt != nil {
 		t.Errorf("不應誤判損毀：CorruptAt = %v, err=%v", curArt.CorruptAt, err)
@@ -892,5 +893,356 @@ func TestRotatedArtifactReadersAndSegmentCacheKey(t *testing.T) {
 	}
 	if jobAfter.chunkParamsSHA != jobBefore.chunkParamsSHA {
 		t.Errorf("chunkParamsSHA 應保持一致：%q vs %q", jobBefore.chunkParamsSHA, jobAfter.chunkParamsSHA)
+	}
+}
+
+func TestRound3RetimeAllowsIdlePendingAndBlocksActiveFrames(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	subDir := filepath.Join(r.dir, "subtitles")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := fakemedia.New(t)
+	r.p.media = tool
+	r.p.files = pathguard.New([]string{subDir}).With(filepath.Join(r.dir, "uploads"))
+
+	subPath := filepath.Join(subDir, "idle.en.srt")
+	if err := os.WriteFile(subPath, []byte("1\n00:00:01,000 --> 00:00:03,000\nhello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.p.IngestPath(ctx, subPath, LocalOptions{Until: StageTranscript})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+
+	// 模擬 --until transcript 後下游殘留 0 任務的 pending stage_run：不應阻擋 RetimeSubtitles。
+	runs, err := r.st.Read().StageRunsByItem(ctx, res.Item.ID)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("StageRunsByItem err=%v len=%d", err, len(runs))
+	}
+	cfgID := runs[0].ConfigSnapshotID
+	if err := r.st.Tx(ctx, func(tx *store.Repo) error {
+		_, err := tx.InsertStageRun(ctx, store.NewStageRun{
+			ItemID:           res.Item.ID,
+			Stage:            StageTranslate,
+			Lang:             "zh-Hant",
+			Variant:          "zh-Hant",
+			Status:           store.StatusPending,
+			ConfigSnapshotID: cfgID,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	off := int64(400)
+	if _, err := r.p.RetimeSubtitles(ctx, RetimeRequest{ItemID: res.Item.ID, OffsetMS: &off}); err != nil {
+		t.Fatalf("有閒置 pending stage_run 時應允許 retime，但失敗：%v", err)
+	}
+	itAfter, err := r.st.Read().ItemByID(ctx, res.Item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(itAfter.Metadata) == 0 || len(readRetimeOps(itAfter.Metadata)) != 1 {
+		t.Errorf("retime_ops 未寫入：%s", itAfter.Metadata)
+	}
+
+	// 先掛第一段媒體，再建立帶未完成任務的 pending frames stage_run，更換媒體應回 409。
+	vid1 := filepath.Join(subDir, "v1.mp4")
+	vid2 := filepath.Join(subDir, "v2.mp4")
+	if err := os.WriteFile(vid1, []byte("VIDEO-1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(vid2, []byte("VIDEO-2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.AttachLocalMedia(ctx, AttachLocalMediaRequest{ItemID: res.Item.ID, Path: vid1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.Tx(ctx, func(tx *store.Repo) error {
+		fr, err := tx.InsertStageRun(ctx, store.NewStageRun{
+			ItemID:           res.Item.ID,
+			Stage:            StageFrames,
+			Lang:             "",
+			Variant:          "",
+			Status:           store.StatusPending,
+			ConfigSnapshotID: cfgID,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.InsertTask(ctx, store.NewTask{
+			StageRunID:    fr.ID,
+			Kind:          "stage",
+			Executor:      ExecutorLocal,
+			ResourceClass: "cpu",
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = r.p.AttachLocalMedia(ctx, AttachLocalMediaRequest{ItemID: res.Item.ID, Path: vid2})
+	var ts *TaskStateError
+	if !errors.As(err, &ts) || ts.Code != CodeRetimeStageActive {
+		t.Fatalf("frames 有未完成任務時更換媒體應回 CodeRetimeStageActive，實際：%v", err)
+	}
+}
+
+func TestOpenCuesStreamHoldsOpenFDAndClearsCacheKeys(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	subDir := filepath.Join(r.dir, "subtitles")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.p.files = pathguard.New([]string{subDir}).With(filepath.Join(r.dir, "uploads"))
+
+	subPath := filepath.Join(subDir, "fd.en.srt")
+	if err := os.WriteFile(subPath, []byte("1\n00:00:01,000 --> 00:00:02,000\nfirst\n\n2\n00:00:03,000 --> 00:00:04,000\nsecond\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.p.IngestPath(ctx, subPath, LocalOptions{Until: StageTranscript})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+
+	arts, err := r.st.Read().CurrentArtifacts(ctx, res.Item.ID, "transcript")
+	if err != nil || len(arts) == 0 {
+		t.Fatalf("CurrentArtifacts err=%v len=%d", err, len(arts))
+	}
+	srcArt := arts[0]
+
+	// 設定 transcript stage_runs.cache_key，確認 RetimeSubtitles 後會清除以免與時間軸脫節。
+	runs, err := r.st.Read().StageRunsByItem(ctx, res.Item.ID)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("StageRunsByItem err=%v", err)
+	}
+	var trRunID string
+	for _, sr := range runs {
+		if sr.Stage == StageTranscript {
+			trRunID = sr.ID
+			break
+		}
+	}
+	if trRunID == "" {
+		t.Fatalf("找不到 transcript stage_run：%+v", runs)
+	}
+	if err := r.st.Write().SetStageResult(ctx, trRunID, store.StageResult{
+		Executor:    ExecutorLocal,
+		CacheKey:    "stale-cache-key",
+		ImplVersion: 1,
+		ArtifactID:  srcArt.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 先執行 RetimeSubtitles 並確認 transcript stage_runs.cache_key 已清除，再驗證 openCuesStream 持有已開啟 FD 不受後續 unlink 影響。
+	off := int64(250)
+	if _, err := r.p.RetimeSubtitles(ctx, RetimeRequest{ItemID: res.Item.ID, OffsetMS: &off}); err != nil {
+		t.Fatalf("RetimeSubtitles: %v", err)
+	}
+	runsAfter, err := r.st.Read().StageRunsByItem(ctx, res.Item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sr := range runsAfter {
+		if sr.Stage == StageTranscript && sr.CacheKey != "" {
+			t.Errorf("stage %s cache_key 未清除：%q", sr.Stage, sr.CacheKey)
+		}
+	}
+
+	artsAfter, err := r.st.Read().CurrentArtifacts(ctx, res.Item.ID, "transcript")
+	if err != nil || len(artsAfter) == 0 {
+		t.Fatalf("CurrentArtifacts after retime err=%v len=%d", err, len(artsAfter))
+	}
+	retimedArt := artsAfter[0]
+
+	// openCuesStream 開啟並驗證 SHA256 後應持有已開啟的 FD：即使之後檔案被 unlink 仍可完整讀取 cues。
+	cs, err := r.p.openCuesStream(ctx, retimedArt, CuesQuery{ToMS: -1})
+	if err != nil {
+		t.Fatalf("openCuesStream: %v", err)
+	}
+	defer cs.Close()
+	if err := os.Remove(filepath.Join(r.dir, retimedArt.Path)); err != nil {
+		t.Fatal(err)
+	}
+	var gotTexts []string
+	if err := cs.Each(func(c subtitle.Cue) error {
+		gotTexts = append(gotTexts, c.Text)
+		return nil
+	}); err != nil {
+		t.Fatalf("unlink 後 cs.Each 失敗：%v", err)
+	}
+	if len(gotTexts) != 2 || gotTexts[0] != "first" || gotTexts[1] != "second" {
+		t.Errorf("unlink 後讀取內容不符：%v", gotTexts)
+	}
+}
+
+func TestRetimeOpSilencesSnapshotAndSHA256Guard(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	subDir := filepath.Join(r.dir, "subtitles")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.p.files = pathguard.New([]string{subDir}).With(filepath.Join(r.dir, "uploads"))
+	r.p.media = newAttachMediaTool(t, attachSilenceRunner{
+		probeKind: "audio",
+		durationS: "30.0",
+		silences: "[silencedetect @ 0x1] silence_start: 0.0\n[silencedetect @ 0x1] silence_end: 1.8\n" +
+			"[silencedetect @ 0x1] silence_start: 3.9\n[silencedetect @ 0x1] silence_end: 4.5\n",
+	})
+
+	subPath := filepath.Join(subDir, "sil.en.srt")
+	if err := os.WriteFile(subPath, []byte("1\n00:00:02,000 --> 00:00:03,800\none\n\n2\n00:00:04,600 --> 00:00:05,200\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.p.IngestPath(ctx, subPath, LocalOptions{Until: StageTranscript})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+
+	audPath := filepath.Join(subDir, "sil.m4a")
+	if err := os.WriteFile(audPath, []byte("AUDIO-sil"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.AttachLocalMedia(ctx, AttachLocalMediaRequest{ItemID: res.Item.ID, Path: audPath}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.RetimeSubtitles(ctx, RetimeRequest{ItemID: res.Item.ID, AlignSilence: true}); err != nil {
+		t.Fatalf("AlignSilence: %v", err)
+	}
+	itAligned, err := r.st.Read().ItemByID(ctx, res.Item.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := readRetimeOps(itAligned.Metadata)
+	if len(ops) != 1 || !ops[0].AlignSilence || len(ops[0].Silences) != 2 {
+		t.Fatalf("retime_ops 應保存 silences 快照，實際：%+v", ops)
+	}
+
+	// 改掛 YouTube 媒體（無本機音檔可供 ffmpeg 重測），重播 retime_ops 仍應套用當時的 silences 快照。
+	dur30 := 30
+	r.yt.info = youtube.Info{ID: "yt123456789", Title: "YT", DurationS: &dur30}
+	detYT, err := r.p.AttachURLMedia(ctx, AttachURLMediaRequest{ItemID: res.Item.ID, URL: "https://www.youtube.com/watch?v=yt123456789"})
+	if err != nil {
+		t.Fatalf("AttachURLMedia: %v", err)
+	}
+	adapter := subtitleAdapter{files: r.p.files, media: nil, dataDir: r.p.dataDir}
+	replayed, err := adapter.fetchCues(ctx, detYT.Item, transcript.Track{}, "")
+	if err != nil {
+		t.Fatalf("fetchCues: %v", err)
+	}
+	if len(replayed) != 2 || replayed[0].StartMS != 1800 || replayed[0].EndMS != 3900 || replayed[1].StartMS != 4500 {
+		t.Errorf("更換為 YouTube 後未重播 silences 快照：%#v", replayed)
+	}
+
+	// 若原始 .srt 內容（SHA256）已變更，fetchCues 應略過舊的 retime_ops，避免重複套用偏移。
+	if err := os.WriteFile(subPath, []byte("1\n00:00:09,000 --> 00:00:10,000\nreplaced\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := adapter.fetchCues(ctx, detYT.Item, transcript.Track{}, "")
+	if err != nil {
+		t.Fatalf("fetchCues after file change: %v", err)
+	}
+	if len(fresh) != 1 || fresh[0].StartMS != 9000 || fresh[0].EndMS != 10000 {
+		t.Errorf("原檔變更後不應重播舊 retime_ops：%#v", fresh)
+	}
+}
+
+func TestChaptersSyncUsesParentFallbackAndAttachedDurationOnly(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	subDir := filepath.Join(r.dir, "subtitles")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.p.files = pathguard.New([]string{subDir}).With(filepath.Join(r.dir, "uploads"))
+
+	subPath := filepath.Join(subDir, "chap.en.srt")
+	if err := os.WriteFile(subPath, []byte("1\n00:00:01,000 --> 00:00:03,000\nintro\n\n2\n00:00:10,000 --> 00:00:12,000\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.p.IngestPath(ctx, subPath, LocalOptions{Until: StageTranscript})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+
+	arts, err := r.st.Read().CurrentArtifacts(ctx, res.Item.ID, "transcript")
+	if err != nil || len(arts) == 0 {
+		t.Fatalf("CurrentArtifacts err=%v", err)
+	}
+	curSrc := arts[0]
+
+	// 建立一版已 superseded 的 transcript，並讓現行 chapters 的 Parents 指向該 superseded 版本；
+	// 同時寫入一個殘留的 item DurationS（100s），驗證沒有 attached_media 時最後一章 EndMS 依重對齊後的末句結尾而非殘留時長。
+	staleDur := 100
+	supCues := []subtitle.Cue{
+		{Index: 1, StartMS: 1000, EndMS: 3000, Text: "intro", Timing: subtitle.TimingSource},
+		{Index: 2, StartMS: 10000, EndMS: 12000, Text: "body", Timing: subtitle.TimingSource},
+	}
+	supNew, err := r.p.newCuesArtifact(res.Item.ID, subtitle.Transcript{
+		Variant: subtitle.VariantSource, Lang: "en", Cues: supCues,
+	}, nil, json.RawMessage(`{"stage":"transcript"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapBody, err := json.Marshal(Chapters{
+		Origin: ChapterOriginLLM,
+		Chapters: []Chapter{
+			{Title: "Intro", StartMS: 1000, EndMS: 10000, Cue: 1},
+			{Title: "Body", StartMS: 10000, EndMS: 100000, Cue: 2},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.Tx(ctx, func(tx *store.Repo) error {
+		if err := tx.UpdateItemMeta(ctx, res.Item.ID, store.ItemMeta{DurationS: &staleDur}); err != nil {
+			return err
+		}
+		supArt, err := tx.InsertArtifact(ctx, *supNew)
+		if err != nil {
+			return err
+		}
+		// 再插入 curSrc 的副本取代 supArt，使 supArt 成為非現行父產出，但仍被 chapters.Parents 引用。
+		curCpy, err := r.p.newCuesArtifact(res.Item.ID, subtitle.Transcript{
+			Variant: subtitle.VariantSource, Lang: "en", Cues: supCues,
+		}, []string{curSrc.ID}, json.RawMessage(`{"stage":"transcript"}`))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.InsertArtifact(ctx, *curCpy); err != nil {
+			return err
+		}
+		chapNew, err := r.p.newChaptersArtifact(res.Item.ID, chapBody, []string{supArt.ID}, json.RawMessage(`{"stage":"chapters","origin":"llm"}`))
+		if err != nil {
+			return err
+		}
+		_, err = tx.InsertArtifact(ctx, *chapNew)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	off := int64(-500)
+	if _, err := r.p.RetimeSubtitles(ctx, RetimeRequest{ItemID: res.Item.ID, OffsetMS: &off}); err != nil {
+		t.Fatalf("RetimeSubtitles: %v", err)
+	}
+	gotChaps, ok, err := r.p.ItemChapters(ctx, res.Item.ID)
+	if err != nil || !ok || len(gotChaps.Chapters) != 2 {
+		t.Fatalf("ItemChapters ok=%v err=%v chaps=%+v", ok, err, gotChaps)
+	}
+	if gotChaps.Chapters[0].StartMS != 0 || gotChaps.Chapters[0].EndMS != 9500 {
+		t.Errorf("第一章未正確對齊：%+v", gotChaps.Chapters[0])
+	}
+	if gotChaps.Chapters[1].StartMS != 9500 || gotChaps.Chapters[1].EndMS != 11500 {
+		t.Errorf("第二章未依末句結尾 11500ms 更新（可能誤用殘留 DurationS）：%+v", gotChaps.Chapters[1])
 	}
 }

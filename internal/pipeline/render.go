@@ -133,6 +133,14 @@ type RenderStream struct {
 	pairs []subtitle.Pair
 }
 
+// Close 關閉 RenderStream 持有的字幕檔案描述子（可重複呼叫）。
+func (rs *RenderStream) Close() error {
+	if rs == nil {
+		return nil
+	}
+	return errors.Join(rs.main.Close(), rs.orig.Close())
+}
+
 // Each 依序交出每一句的配對；fn 回傳錯誤時停止。
 func (rs *RenderStream) Each(fn func(subtitle.Pair) error) error {
 	if rs.pairs != nil || rs.main == nil {
@@ -181,6 +189,7 @@ func (p *Pipeline) OpenRender(ctx context.Context, itemID string, q CuesQuery) (
 			return rs, nil
 		}
 	}
+	_ = rs.Close()
 	// 退回整份載入：沒有排序（subtitle.ErrUnsorted）或串流解碼失敗。
 	ri, err := p.RenderInput(ctx, itemID, q)
 	if err != nil {
@@ -216,6 +225,7 @@ func (p *Pipeline) openRenderStream(ctx context.Context, itemID string, q CuesQu
 	}
 	arts, err := p.st.Read().CurrentArtifacts(ctx, itemID, "transcript")
 	if err != nil {
+		_ = main.Close()
 		return nil, err
 	}
 	origArt, ok := pickOriginal(arts, it.OriginalLang, main.Header.Lang)
@@ -224,6 +234,7 @@ func (p *Pipeline) openRenderStream(ctx context.Context, itemID string, q CuesQu
 	}
 	orig, err := p.openCuesStream(ctx, origArt, q)
 	if err != nil {
+		_ = main.Close()
 		return nil, err
 	}
 	rs.orig, rs.OrigLang = orig, orig.Header.Lang

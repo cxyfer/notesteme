@@ -58,6 +58,7 @@ func (rt *routes) getSubtitles(ctx context.Context, in *subtitlesInput) (*huma.S
 	}
 	name := subtitle.DownloadFileName(it.Title, cs.Header.Lang, subtitle.FileExt(format))
 	return &huma.StreamResponse{Body: func(hc huma.Context) {
+		defer func() { _ = cs.Close() }()
 		hc.SetHeader("Content-Type", subtitle.ContentType(format))
 		hc.SetHeader("Content-Disposition", subtitle.ContentDisposition(name))
 		hc.SetHeader("X-Content-Type-Options", "nosniff")
@@ -108,6 +109,7 @@ func (rt *routes) bilingualSubtitles(ctx context.Context, in *subtitlesInput, fo
 	style = assstyle.ResolveFonts(style, rs.MainLang, rs.OrigLang)
 	name := subtitle.DownloadFileName(rs.Item.Title, rs.MainLang, subtitle.FileExt(format))
 	return &huma.StreamResponse{Body: func(hc huma.Context) {
+		defer func() { _ = rs.Close() }()
 		hc.SetHeader("Content-Type", subtitle.ContentType(format))
 		hc.SetHeader("Content-Disposition", subtitle.ContentDisposition(name))
 		hc.SetHeader("X-Content-Type-Options", "nosniff")

@@ -476,3 +476,15 @@ func (r *Repo) ReindexTranscriptLang(ctx context.Context, itemID, lang string) e
 	}
 	return r.reindexSearch(ctx, itemID, lang)
 }
+
+// ClearItemStageCacheKeys 在交易中清除項目既有字幕與章節步驟的快取鍵，避免重對齊後由歷史步驟還原舊版字幕（PIPE-R5、R7）。
+func (r *Repo) ClearItemStageCacheKeys(ctx context.Context, itemID string) error {
+	if r.tx == nil {
+		return errors.New("store: ClearItemStageCacheKeys 必須在交易中呼叫")
+	}
+	_, err := r.tx.ExecContext(ctx,
+		`UPDATE stage_runs SET cache_key = '' WHERE item_id = ? AND stage IN ('transcript', 'normalize', 'segment', 'correct', 'translate', 'proofread', 'chapters') AND cache_key <> ''`,
+		itemID,
+	)
+	return err
+}

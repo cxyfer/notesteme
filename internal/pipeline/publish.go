@@ -357,6 +357,7 @@ func (p *Pipeline) openOutput(ctx context.Context, itemID, format, lang, style s
 		if format == subtitle.FormatASS {
 			ass = assstyle.ResolveFonts(ass, rs.MainLang, rs.OrigLang)
 			return renderedOutput{lang: rs.MainLang, render: func(w io.Writer) error {
+				defer func() { _ = rs.Close() }()
 				aw := subtitle.NewASSWriter(w, ass, rs.Item.Title)
 				if err := rs.Each(aw.Write); err != nil {
 					return err
@@ -365,6 +366,7 @@ func (p *Pipeline) openOutput(ctx context.Context, itemID, format, lang, style s
 			}}, nil
 		}
 		return renderedOutput{lang: rs.MainLang, render: func(w io.Writer) error {
+			defer func() { _ = rs.Close() }()
 			sw := subtitle.NewBilingualSRTWriter(w)
 			if err := rs.Each(sw.Write); err != nil {
 				return err
@@ -377,6 +379,7 @@ func (p *Pipeline) openOutput(ctx context.Context, itemID, format, lang, style s
 		return renderedOutput{}, err
 	}
 	return renderedOutput{lang: cs.Header.Lang, render: func(w io.Writer) error {
+		defer func() { _ = cs.Close() }()
 		cw, err := subtitle.NewCueWriter(w, format, cs.Header)
 		if err != nil {
 			return err

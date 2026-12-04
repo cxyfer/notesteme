@@ -93,8 +93,9 @@ func attachedMediaEqual(a, b AttachedMedia) bool {
 
 // RetimeOp 記錄一次在純字幕項目上執行的時間軸調整，供備份還原重建 source 字幕時重播（OPS-R1）。
 type RetimeOp struct {
-	OffsetMS     int64 `json:"offset_ms,omitempty"`
-	AlignSilence bool  `json:"align_silence,omitempty"`
+	OffsetMS     int64           `json:"offset_ms,omitempty"`
+	AlignSilence bool            `json:"align_silence,omitempty"`
+	Silences     []media.Silence `json:"silences,omitempty"`
 }
 
 func readRetimeOps(metadata json.RawMessage) []RetimeOp {
@@ -425,6 +426,13 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 		}
 		origSourcePath = cur.SourcePath
 		if prev, hasPrev := readAttachedMedia(cur.Metadata); hasPrev && !attachedMediaEqual(prev, am) {
+			activeFrames, err := hasActiveStageWork(ctx, r, cur.ID, []string{StageFrames})
+			if err != nil {
+				return err
+			}
+			if activeFrames {
+				return &TaskStateError{Code: CodeRetimeStageActive, Msg: "目前仍有畫面擷取步驟在執行或等待中，請完成後再更換媒體。"}
+			}
 			// 更換關聯媒體時撤下舊媒體產生的現行 frames 產出，避免詳情頁或 reuse_candidates 沿用舊圖。
 			if err := r.WithdrawArtifacts(ctx, cur.ID, KindFrames, KindFrames, nil); err != nil {
 				return err
@@ -444,7 +452,11 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 		}
 		durS := am.DurationS
 		if plan != nil {
-			ops := append(readRetimeOps(cur.Metadata), RetimeOp{OffsetMS: plan.offsetMS, AlignSilence: plan.alignSilence})
+			ops := append(readRetimeOps(cur.Metadata), RetimeOp{
+				OffsetMS:     plan.offsetMS,
+				AlignSilence: plan.alignSilence,
+				Silences:     plan.silences,
+			})
 			metaJSON, err = withRetimeOps(metaJSON, ops)
 			if err != nil {
 				return err
@@ -583,6 +595,7 @@ type retimePlan struct {
 	artDir        string
 	offsetMS      int64
 	alignSilence  bool
+	silences      []media.Silence
 	durS          *int
 	prep          []preparedRetimeArt
 	chap          *preparedChaptersArt
@@ -678,31 +691,35 @@ func replayRetimeOps(ctx context.Context, files *pathguard.Guard, mediaTool *med
 	if len(ops) == 0 || len(cues) == 0 {
 		return cues
 	}
-	var silences []media.Silence
-	needSilence := false
+	var fallbackSilences []media.Silence
+	needFallback := false
 	var maxEndMS int64
 	for _, c := range cues {
 		maxEndMS = max(maxEndMS, c.EndMS)
 	}
 	var totalPosOffset int64
 	for _, op := range ops {
-		if op.AlignSilence {
-			needSilence = true
+		if op.AlignSilence && len(op.Silences) == 0 {
+			needFallback = true
 		}
 		if op.OffsetMS > 0 {
 			totalPosOffset += op.OffsetMS
 		}
 	}
-	if needSilence {
+	if needFallback {
 		if am, ok := readAttachedMedia(it.Metadata); ok {
 			if s, err := detectAttachedSilences(ctx, files, mediaTool, dataDir, it.DurationS, am, maxEndMS+totalPosOffset); err == nil {
-				silences = s
+				fallbackSilences = s
 			}
 		}
 	}
 	out := cues
 	for _, op := range ops {
-		out = retimeCues(out, op.OffsetMS, op.AlignSilence && len(silences) > 0, silences)
+		sil := op.Silences
+		if op.AlignSilence && len(sil) == 0 {
+			sil = fallbackSilences
+		}
+		out = retimeCues(out, op.OffsetMS, op.AlignSilence && len(sil) > 0, sil)
 	}
 	return out
 }
@@ -737,7 +754,7 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 		silences      []media.Silence
 		wantAM        AttachedMedia
 		checkAttached bool
-		mediaDurS     = it.DurationS
+		mediaDurS     *int
 	)
 	if overrideAM != nil && overrideAM.DurationS != nil {
 		mediaDurS = overrideAM.DurationS
@@ -773,6 +790,7 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 		artDir:        artDir,
 		offsetMS:      offsetMS,
 		alignSilence:  alignSilence,
+		silences:      silences,
 		prep:          make([]preparedRetimeArt, 0, len(loaded)),
 		wantSHAs:      make(map[string]string, len(loaded)),
 		checkAttached: checkAttached,
@@ -815,7 +833,7 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 	} else if hasChap {
 		doc, ok, derr := p.ItemChapters(ctx, it.ID)
 		if derr == nil && ok && doc.Origin == ChapterOriginLLM && len(doc.Chapters) > 0 {
-			cues := pickChaptersTranscriptCues(loaded[0].art.ID, chapArt.Parents, plan.prep, retimedByID)
+			cues := p.resolveChaptersCues(ctx, chapArt.Parents, retimedByID, offsetMS, alignSilence, silences)
 			if len(cues) > 0 {
 				for i := range doc.Chapters {
 					if q := doc.Chapters[i].Cue; q >= 1 && q <= len(cues) {
@@ -857,25 +875,20 @@ func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS in
 	return plan, nil
 }
 
-func pickChaptersTranscriptCues(_ string, parents []string, prep []preparedRetimeArt, byID map[string][]subtitle.Cue) []subtitle.Cue {
+func (p *Pipeline) resolveChaptersCues(ctx context.Context, parents []string, byID map[string][]subtitle.Cue, offsetMS int64, alignSilence bool, silences []media.Silence) []subtitle.Cue {
 	for _, pid := range parents {
 		if cues, ok := byID[pid]; ok && len(cues) > 0 {
 			return cues
 		}
-	}
-	order := []string{
-		string(subtitle.VariantEdited),
-		string(subtitle.VariantCorrected),
-		string(subtitle.VariantSegmented),
-		string(subtitle.VariantNormalized),
-		string(subtitle.VariantSource),
-	}
-	for _, v := range order {
-		for _, pr := range prep {
-			if pr.art.Variant == v && len(byID[pr.art.ID]) > 0 {
-				return byID[pr.art.ID]
-			}
+		art, err := p.st.Read().Artifact(ctx, pid)
+		if err != nil || art.Kind != "transcript" {
+			continue
 		}
+		tr, err := p.readTranscriptArtifact(ctx, art)
+		if err != nil || len(tr.Cues) == 0 {
+			continue
+		}
+		return retimeCues(tr.Cues, offsetMS, alignSilence, silences)
 	}
 	return nil
 }
@@ -890,16 +903,40 @@ var retimeBlockedStages = []string{
 	StageChapters,
 }
 
+func hasActiveStageWork(ctx context.Context, r *store.Repo, itemID string, stages []string) (bool, error) {
+	runs, err := r.StageRunsByItem(ctx, itemID)
+	if err != nil {
+		return false, err
+	}
+	latest := latestRuns(runs)
+	for _, st := range stages {
+		sr, ok := latest[st]
+		if !ok {
+			continue
+		}
+		if sr.Status == store.StatusRunning || sr.Status == store.StatusAwaitingAgent {
+			return true, nil
+		}
+		if !stageStopped(sr.Status) {
+			n, err := r.CountUnfinishedStageRunTasks(ctx, sr.ID)
+			if err != nil {
+				return false, err
+			}
+			if n > 0 {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 func applyRetimeTx(ctx context.Context, r *store.Repo, curItem store.Item, plan *retimePlan, skipMetaWrite bool) error {
-	runs, err := r.StageRunsByItem(ctx, curItem.ID)
+	active, err := hasActiveStageWork(ctx, r, curItem.ID, retimeBlockedStages)
 	if err != nil {
 		return err
 	}
-	latest := latestRuns(runs)
-	for _, st := range retimeBlockedStages {
-		if sr, ok := latest[st]; ok && !stageStopped(sr.Status) {
-			return &TaskStateError{Code: CodeRetimeStageActive, Msg: "目前仍有字幕處理步驟在執行或等待中，請完成後再對齊時間軸。"}
-		}
+	if active {
+		return &TaskStateError{Code: CodeRetimeStageActive, Msg: "目前仍有字幕處理步驟在執行或等待中，請完成後再對齊時間軸。"}
 	}
 
 	curArts, err := r.CurrentArtifacts(ctx, curItem.ID, "transcript")
@@ -941,9 +978,16 @@ func applyRetimeTx(ctx context.Context, r *store.Repo, curItem store.Item, plan 
 			return err
 		}
 	}
+	if err := r.ClearItemStageCacheKeys(ctx, curItem.ID); err != nil {
+		return err
+	}
 
 	if !skipMetaWrite {
-		ops := append(readRetimeOps(curItem.Metadata), RetimeOp{OffsetMS: plan.offsetMS, AlignSilence: plan.alignSilence})
+		ops := append(readRetimeOps(curItem.Metadata), RetimeOp{
+			OffsetMS:     plan.offsetMS,
+			AlignSilence: plan.alignSilence,
+			Silences:     plan.silences,
+		})
 		metaJSON, err := withRetimeOps(curItem.Metadata, ops)
 		if err != nil {
 			return err

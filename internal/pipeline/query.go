@@ -7,13 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"github.com/cxyfer/notesteme/internal/langtag"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/cxyfer/notesteme/internal/langtag"
 	"github.com/cxyfer/notesteme/internal/sponsorblock"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
@@ -266,10 +265,22 @@ func (p *Pipeline) CuesWithItem(ctx context.Context, itemID string, q CuesQuery)
 }
 
 // CuesStream 是一份可以逐句讀取的字幕（NFR-RES-3）：Header 有語言、變體與講者，Cues 不使用。
+// 保留已開啟並驗證過的檔案描述子，避免串流讀取期間受舊檔清除影響；呼叫端應在使用完後呼叫 Close。
 type CuesStream struct {
 	Header subtitle.Transcript
 	path   string
+	f      *os.File
 	q      CuesQuery
+}
+
+// Close 關閉 CuesStream 持有的檔案描述子（可重複呼叫）。
+func (s *CuesStream) Close() error {
+	if s == nil || s.f == nil {
+		return nil
+	}
+	err := s.f.Close()
+	s.f = nil
+	return err
 }
 
 // Each 依序把時間範圍內的每一句交給 fn（OUT-R3 的範圍規則與 FilterRange 相同）；fn 回傳錯誤時停止。
@@ -299,6 +310,17 @@ type cuesCursor struct {
 }
 
 func (s *CuesStream) cursor() (*cuesCursor, error) {
+	if s.f != nil {
+		if _, err := s.f.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		cr, err := subtitle.NewCuesReader(bufio.NewReaderSize(s.f, 32<<10))
+		if err != nil {
+			return nil, err
+		}
+		// f 由 CuesStream 持有（供 OpenRender 兩遍讀取並於 CuesStream.Close 時關閉）。
+		return &cuesCursor{cr: cr, q: s.q}, nil
+	}
 	f, err := os.Open(s.path)
 	if err != nil {
 		return nil, err
@@ -323,7 +345,11 @@ func (c *cuesCursor) next() (subtitle.Cue, bool, error) {
 	}
 }
 
-func (c *cuesCursor) close() { _ = c.f.Close() }
+func (c *cuesCursor) close() {
+	if c.f != nil {
+		_ = c.f.Close()
+	}
+}
 
 // StreamCuesWithItem 同 CuesWithItem，但不把字幕整份讀進記憶體（單軌的字幕下載使用，NFR-RES-3）：
 // 先以串流計算 sha256（損毀時與 CuesWithItem 一樣標記並重跑），再讀到 cues 陣列的開頭確認格式；
@@ -350,22 +376,26 @@ type streamDecodeError struct{ err error }
 func (e *streamDecodeError) Error() string { return e.err.Error() }
 func (e *streamDecodeError) Unwrap() error { return e.err }
 
-// openCuesStream 驗證產出檔的 sha256（若路徑因並行 retime 輪替則改讀新版，否則標記損毀並重跑），讀出標頭。
+// openCuesStream 開啟檔案驗證 sha256（若路徑因並行 retime 輪替則改讀新版，否則標記損毀並重跑），讀出標頭並保留檔案描述子給 CuesStream。
 func (p *Pipeline) openCuesStream(ctx context.Context, a store.Artifact, q CuesQuery) (*CuesStream, error) {
 	for attempt := 0; attempt < 2; attempt++ {
 		path := filepath.Join(p.dataDir, filepath.FromSlash(a.Path))
-		err := verifyFileSHA256(path, a.SHA256)
+		f, err := os.Open(path)
 		if err == nil {
-			var f *os.File
-			f, err = os.Open(path)
+			err = verifyOpenedSHA256(f, a.SHA256)
 			if err == nil {
-				defer f.Close()
+				if _, serr := f.Seek(0, io.SeekStart); serr != nil {
+					_ = f.Close()
+					return nil, serr
+				}
 				cr, rerr := subtitle.NewCuesReader(bufio.NewReaderSize(f, 4<<10))
 				if rerr != nil {
+					_ = f.Close()
 					return nil, &streamDecodeError{rerr}
 				}
-				return &CuesStream{Header: cr.Header, path: path, q: q}, nil
+				return &CuesStream{Header: cr.Header, path: path, f: f, q: q}, nil
 			}
+			_ = f.Close()
 		}
 		if errors.Is(err, ErrCorruptArtifact) || errors.Is(err, os.ErrNotExist) {
 			if attempt == 0 {
@@ -381,19 +411,13 @@ func (p *Pipeline) openCuesStream(ctx context.Context, a store.Artifact, q CuesQ
 	return nil, p.handleCorrupt(ctx, a)
 }
 
-// verifyFileSHA256 以串流比對檔案的 sha256；不符時回傳 ErrCorruptArtifact。
-func verifyFileSHA256(path, want string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
+func verifyOpenedSHA256(f *os.File, want string) error {
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != want {
-		return fmt.Errorf("%s：%w", path, ErrCorruptArtifact)
+		return ErrCorruptArtifact
 	}
 	return nil
 }

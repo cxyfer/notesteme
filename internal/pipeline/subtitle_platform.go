@@ -240,7 +240,7 @@ func (a subtitleAdapter) probe(ctx context.Context, it store.Item) (*probed, err
 }
 
 func (a subtitleAdapter) fetchCues(ctx context.Context, it store.Item, _ transcript.Track, _ string) ([]subtitle.Cue, error) {
-	abs, data, _, _, err := a.open(it.SourcePath, it.ExternalID)
+	abs, data, _, sha, err := a.open(it.SourcePath, it.ExternalID)
 	if err != nil {
 		return nil, err
 	}
@@ -248,8 +248,8 @@ func (a subtitleAdapter) fetchCues(ctx context.Context, it store.Item, _ transcr
 	if err != nil {
 		return nil, errPermanent(fmt.Sprintf("字幕檔無法解析：%v", err))
 	}
-	if ops := readRetimeOps(it.Metadata); len(ops) > 0 {
-		cues = replayRetimeOps(ctx, a.files, a.media, a.dataDir, it, cues, ops)
+	if (it.ContentSHA256 == "" || it.ContentSHA256 == sha) && len(readRetimeOps(it.Metadata)) > 0 {
+		cues = replayRetimeOps(ctx, a.files, a.media, a.dataDir, it, cues, readRetimeOps(it.Metadata))
 	}
 	return cues, nil
 }

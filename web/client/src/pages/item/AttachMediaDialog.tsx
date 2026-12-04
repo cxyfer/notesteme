@@ -54,6 +54,7 @@ export function AttachMediaDialog({
     void qc.invalidateQueries({ queryKey: queryKeys.items.cuesOf(itemId) });
     void qc.invalidateQueries({ queryKey: queryKeys.items.artifacts(itemId) });
     void qc.invalidateQueries({ queryKey: ["artifact-content"] });
+    void qc.invalidateQueries({ queryKey: queryKeys.items.allFrames() });
     void qc.invalidateQueries({ queryKey: queryKeys.items.allNotes() });
     void qc.invalidateQueries({ queryKey: queryKeys.items.lists() });
   };
