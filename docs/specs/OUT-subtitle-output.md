@@ -25,7 +25,7 @@
 | ID | 規則 | 里程碑 |
 |---|---|---|
 | OUT-R1 | 支援的格式：`srt`、`vtt`、`txt`、`cues-json`（M1）；`ass`、`bilingual-srt`（M2）。格式都是取用時從 cues JSON 即時渲染，不存成產出。 | M1 |
-| OUT-R2 | 沒有指定變體時，使用處理得最完整的版本：`edited` > `translated` > `corrected` > `segmented` > `normalized`。也可以用 `variant` 與 `lang` 指定。 | M1 |
+| OUT-R2 | 沒有指定變體時，使用處理得最完整的版本：`edited` > `proofread` > `translated` > `corrected` > `segmented` > `normalized`（都沒有時退回 `source`）。也可以用 `variant` 與 `lang` 指定。`GET /api/items/:id/cues` 的每句 cue 在 `proofread` 或反思翻譯（`translate.reflect`）有寫入時帶 `reflection`（沒有時省略）。 | M1 |
 | OUT-R3 | 指定 `from`、`to` 時，只輸出和這段時間有重疊的 cue，時間維持原值，不重新歸零。 | M1 |
 | OUT-R4 | 下載檔名為 `<標題>.<lang>.<ext>`，標題會過濾 NTFS 不允許的字元。 | M1 |
 | OUT-R5 | 雙語輸出把原文與譯文放在同一個 cue；原文與目標語言相同時（包括 `convert` 模式下只差字形），一律只輸出單語。 | M2 |

@@ -11,6 +11,7 @@ export interface Cue {
   end: number;
   text: string;
   timing?: string;
+  reflection?: string;
 }
 
 /** HH:MM:SS(.mmm)、MM:SS 或秒數 → 秒；不正確時回傳 NaN */
@@ -31,6 +32,7 @@ export function toCues(api: readonly ApiCue[] | null | undefined): Cue[] {
       end: parseCueTime(c.end),
       text: c.text,
       timing: c.timing,
+      ...(c.reflection ? { reflection: c.reflection } : {}),
     }))
     .filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end));
 }

@@ -60,9 +60,10 @@ type trnChunkPlan struct {
 
 // trnCueOut 是一句的結果；Reason 非空代表這句退回原文（TRN-R7）。
 type trnCueOut struct {
-	I      int    `json:"i"`
-	Text   string `json:"text"`
-	Reason string `json:"reason,omitempty"`
+	I          int    `json:"i"`
+	Text       string `json:"text"`
+	Reason     string `json:"reason,omitempty"`
+	Reflection string `json:"reflection,omitempty"`
 }
 
 // trnChunkOutput 是 translate 的 llm_chunks.output_json：已依切分標記分回各 cue 的結果（句號是 cue 的編號，從 1 起算）。
@@ -303,6 +304,10 @@ func (p *Pipeline) trnJobFor(ctx context.Context, b *trnBase, target trnTarget) 
 	params := map[string]any{
 		"chunk": b.settings.Chunk, "glossary": formattedGlossary, "stage": b.extras, "target": target.Lang, "mode": mode,
 		"reflect": reflect, "ratio": b.ratio, "similarity": job.opts.MinSimilarity, "max_group": llm.MaxGroupCues,
+	}
+	if reflect {
+		// 區分過去捨棄 reflection 的快取產出與 chunk（讓同設定重跑時能重新產出 reflection）。
+		params["reflect_output"] = true
 	}
 	if mode == llm.ModeLocalize {
 		params["table"], params["opencc_data"] = target.Table, zhconv.DataVersion
@@ -836,9 +841,13 @@ func collectTranslateUnits(opts llm.TranslateOptions, srcTexts []string, units [
 			results[k] = trnCueOut{I: k + 1, Text: srcTexts[k], Reason: reason}
 		}
 	}
-	take := func(u llm.Unit, text string) {
+	take := func(u llm.Unit, text, reflection string) {
 		if u.Count == 1 {
-			results[u.First] = trnCueOut{I: u.First + 1, Text: strings.TrimSpace(text)}
+			out := trnCueOut{I: u.First + 1, Text: strings.TrimSpace(text)}
+			if opts.Reflect {
+				out.Reflection = reflection
+			}
+			results[u.First] = out
 			return
 		}
 		parts, ok := llm.SplitParts(text, u.Count)
@@ -847,7 +856,12 @@ func collectTranslateUnits(opts llm.TranslateOptions, srcTexts []string, units [
 			return
 		}
 		for n, part := range parts {
-			results[u.First+n] = trnCueOut{I: u.First + n + 1, Text: part}
+			out := trnCueOut{I: u.First + n + 1, Text: part}
+			// 整句群共用一筆 reflection；放在該句群第一句，避免連續 cue 重複同一段反思。
+			if n == 0 && opts.Reflect {
+				out.Reflection = reflection
+			}
+			results[u.First+n] = out
 		}
 	}
 	raw := res.Output
@@ -873,7 +887,7 @@ func collectTranslateUnits(opts llm.TranslateOptions, srcTexts []string, units [
 				continue
 			}
 		}
-		take(u, got[k].Text)
+		take(u, got[k].Text, got[k].Reflection)
 	}
 }
 
@@ -1049,7 +1063,7 @@ func (p *Pipeline) trnAssembleLLM(ctx context.Context, it store.Item, b *trnBase
 			return nil, false, "", errPermanent(fmt.Sprintf("%s 的譯文缺少第 %d 句", tg.Lang, k+1))
 		}
 		out := texts[k]
-		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: out.Text, Timing: c.Timing, Speaker: c.Speaker}
+		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: out.Text, Timing: c.Timing, Speaker: c.Speaker, Reflection: out.Reflection}
 		if out.Reason != "" {
 			fallbacks = append(fallbacks, trnRecord{Cue: k + 1, Reason: out.Reason, Chunk: chunkOf[k]})
 			continue

@@ -114,8 +114,8 @@ func TestPlanChunksEdges(t *testing.T) {
 func TestMergeCuesOverlapKeepsPrevious(t *testing.T) {
 	chunks := []Chunk{{Index: 1, From: 1, To: 3}, {Index: 2, From: 2, To: 5, Overlap: 2}}
 	out, err := MergeCues(chunks, [][]Cue{
-		{{1, "a1"}, {2, "a2"}, {3, "a3"}},
-		{{2, "b2"}, {3, "b3"}, {4, "b4"}, {5, "b5"}},
+		{{I: 1, Text: "a1"}, {I: 2, Text: "a2"}, {I: 3, Text: "a3"}},
+		{{I: 2, Text: "b2"}, {I: 3, Text: "b3"}, {I: 4, Text: "b4"}, {I: 5, Text: "b5"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -128,10 +128,10 @@ func TestMergeCuesOverlapKeepsPrevious(t *testing.T) {
 	if strings.Join(g, " ") != want {
 		t.Errorf("MergeCues = %v，預期 %s", g, want)
 	}
-	if _, err := MergeCues(chunks, [][]Cue{{{1, "a"}}, nil}); err == nil {
+	if _, err := MergeCues(chunks, [][]Cue{{{I: 1, Text: "a"}}, nil}); err == nil {
 		t.Error("句數不符時應該失敗")
 	}
-	if _, err := MergeCues([]Chunk{{Index: 1, From: 2, To: 2}}, [][]Cue{{{2, "x"}}}); err == nil {
+	if _, err := MergeCues([]Chunk{{Index: 1, From: 2, To: 2}}, [][]Cue{{{I: 2, Text: "x"}}}); err == nil {
 		t.Error("缺少開頭的句子時應該失敗")
 	}
 }

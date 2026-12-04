@@ -457,7 +457,7 @@ export function AddDrawer({
             type="file"
             tabIndex={-1}
             aria-label={t("add.pickFile")}
-            accept="audio/*,video/*,.mkv,.webm,.opus,.flac,.m4a"
+            accept="audio/*,video/*,.mkv,.webm,.opus,.flac,.m4a,.srt,.vtt,.ass,.ssa"
             onChange={(e) => {
               setFile(e.target.files?.[0] ?? null);
               setExisting([]);

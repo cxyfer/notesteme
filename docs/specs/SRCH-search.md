@@ -19,7 +19,7 @@
 
 | ID | 規則 |
 |---|---|
-| SRCH-R1 | 每部影音、每個語言只索引**一份**字幕，就是這個語言目前「處理得最完整」的現行版本：原文語言依序取 `edited` > `corrected` > `segmented` > `normalized` > `source`（與 CHAP-R2 相同，多了 `source` 作為最後的後備）；每個譯文語言依序取 `edited` > `translated`。被取代的舊版本與順位較低的變體都不在索引中。結果的 `variant`、`lang` 標示命中的是哪一份。 |
+| SRCH-R1 | 每部影音、每個語言只索引**一份**字幕，就是這個語言目前「處理得最完整」的現行版本：原文語言依序取 `edited` > `corrected` > `segmented` > `normalized` > `source`（與 CHAP-R2 相同，多了 `source` 作為最後的後備）；每個譯文語言依序取 `edited` > `proofread` > `translated`。被取代的舊版本與順位較低的變體都不在索引中。結果的 `variant`、`lang` 標示命中的是哪一份。 |
 | SRCH-R2 | 索引在產出寫入的**同一個寫入交易**中更新：新的現行版本（或順位更高的新變體）寫入時，刪除這部影音、這個語言舊的索引列並寫入新的。交易成功之後的第一個搜尋就看得到新內容、看不到舊內容；交易失敗時兩邊都不變。 |
 | SRCH-R3 | 去掉前後空白後，查詢長度以 Unicode code point 計算：3 個以上用 FTS5 trigram 索引（`cues_fts MATCH ?`）；1～2 個改用掃描（逐句比對 `text_fold` 是否含有查詢，等同 `instr(text_fold, ?) > 0`；掃描的是 `search_text`，見 S9），所以 2 個字的中文詞也找得到。兩條路徑的語意相同：不分大小寫（Go 的 `strings.ToLower`，與 LIB-R3 一致）的子字串比對，回傳的結果與排序相同。 |
 | SRCH-R4 | 使用者輸入一律當作**一個字面上的片語**：把內部的 `"` 換成 `""`，整串包上一對 `"`，以參數綁定傳給 `MATCH`；不加欄位前綴、不加 `*`。所以 `OR`、`AND`、`NOT`、`NEAR(…)`、`text:`、`*`、`^`、`-`、不成對的 `"`、`(`、`)` 都照字面比對，不是查詢語法。這些輸入一律回 200（找不到就是 0 筆），不會回 422 或 500。 |
@@ -71,7 +71,7 @@
 - S7：查詢上限 200 個 code point（SRCH-R5）與標題搜尋相同；trigram 的查詢成本隨片語長度線性增加，200 字不會造成問題。
 - S8 實作時的決定（2026-11-23，依 /goal 採 advisor 建議，待 owner 追認）：
   - 回填：產出檔在資料目錄中，SQL 讀不到，所以 migration `00026_search` 只建立資料表、trigger 與 `search_index_state(built = 0)`；migration 之後第一次開啟 DB 時，Go 在**一個交易**中以全部現行字幕建立索引並設 `built = 1`（`store.buildSearchIndexIfNeeded`）。與「同一支 migration 內完成」的差別是回填在 migration 的交易之外；失敗時拒絕啟動，下次開啟會重做。
-  - 變體選擇不看原文語言：原文語言可能在字幕寫入之後才由語言偵測決定，所以每個語言一律依 `edited` > `corrected` > `segmented` > `normalized` > `translated` > `source` 選一份。正常情況下（原文語言沒有 `translated`、譯文語言沒有 `corrected` 等）結果與 SRCH-R1 的兩條順序相同。
+  - 變體選擇不看原文語言：原文語言可能在字幕寫入之後才由語言偵測決定，所以每個語言一律依 `edited` > `proofread` > `corrected` > `segmented` > `normalized` > `translated` > `source` 選一份。正常情況下（原文語言沒有 `translated`／`proofread`、譯文語言沒有 `corrected` 等）結果與 SRCH-R1 的兩條順序相同。
   - 觸發點：store 的 `InsertArtifact`、`RestoreArtifact`（快取命中恢復舊版本）、`WithdrawArtifacts`（撤下譯文）在 kind 為 `transcript` 時重建該影音該語言的索引列，所以 seed、重跑、匯入 `edited`、快取恢復都經過同一個 hook；BND 匯入只要走 `InsertArtifact` 就會觸發。永久刪除在同一個交易中明確刪除索引列（外鍵 cascade 也會刪，trigger 會同步 `cues_fts`）。
   - 產出檔讀不到、sha256 不符或無法解析時，該語言不建立索引列，但**不讓寫入失敗**：索引是衍生資料，字幕本身的錯誤由讀取字幕的路徑回報。
   - 排序：同一個 `created_at` 依影音 `id` 升冪；「原文語言」以查詢當下的 `items.original_lang` 判斷（原文語言之後改變也不必重建索引）。游標是 keyset（`created_at`、`id`、原文／譯文、語言、`cue`），HMAC 涵蓋這些欄位與「摺疊後的查詢＋`lang`」的指紋，金鑰同 LIB 的游標（server 重啟後失效）。

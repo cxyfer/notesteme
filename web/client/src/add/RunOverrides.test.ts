@@ -38,10 +38,14 @@ describe("buildOverrides", () => {
   });
 
   it("不做的步驟送 executor: off", () => {
-    expect(buildOverrides({ ...EMPTY_RUN_OVERRIDES, skip: ["frames", "note"] }, undefined)).toEqual(
-      {
-        stages: { frames: { executor: "off" }, note: { executor: "off" } },
+    expect(
+      buildOverrides({ ...EMPTY_RUN_OVERRIDES, skip: ["proofread", "frames", "note"] }, undefined),
+    ).toEqual({
+      stages: {
+        proofread: { executor: "off" },
+        frames: { executor: "off" },
+        note: { executor: "off" },
       },
-    );
+    });
   });
 });

@@ -95,6 +95,8 @@ export function modeVariant(mode: CueMode): string {
   switch (mode) {
     case "diff":
       return "corrected";
+    case "proofread-diff":
+      return "proofread";
     case "parallel":
       return "translated";
     default:
@@ -114,6 +116,10 @@ export function availableModes(stages: readonly ApiStage[], hasEdited: boolean):
   if (started("correct") && st.get("correct") !== "skipped") out.push("corrected", "diff");
   if (done("translate")) out.push("translated");
   if (done("proofread")) out.push("proofread");
+  // 雙語校對進行中或完成後，有初譯即可比對初譯與校對結果
+  if (done("translate") && started("proofread") && st.get("proofread") !== "skipped") {
+    out.push("proofread-diff");
+  }
   if (done("translate") || done("proofread")) out.push("parallel");
   if (hasEdited) out.push("edited");
   return out;

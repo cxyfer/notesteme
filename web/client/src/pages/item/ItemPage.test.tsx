@@ -488,6 +488,178 @@ describe("影音詳情：字幕句列表", () => {
     );
     expect(screen.getByRole("list", { name: "字幕句" })).toBe(list);
   });
+
+  it("校對差異模式：比較初譯與校對逐字差異、支援切換語言與保留捲動位置，並在進行中顯示尚未校對", async () => {
+    const scrollTo = vi.fn();
+    HTMLElement.prototype.scrollTo = scrollTo as unknown as typeof HTMLElement.prototype.scrollTo;
+    const sh = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(100_000);
+    const manyDraft = Array.from({ length: 120 }, (_, i) =>
+      cue(i + 1, i * 3, i * 3 + 2, `Old line ${i + 1}`),
+    );
+    const manyProofread = Array.from({ length: 120 }, (_, i) =>
+      cue(i + 1, i * 3, i * 3 + 2, i === 0 ? "New line 1" : `Old line ${i + 1}`),
+    );
+    const jaDraft = [cue(1, 0, 2, "下書き 1")];
+    const jaProofread = [cue(1, 0, 2, "推敲 1")];
+
+    const api = itemApi({
+      stages: [...DONE_ALL, stage("proofread", "done", { executor: "api" })],
+      routes: {
+        "GET /api/items/{id}/runs": () => ({
+          runs: [
+            run("proofread", {
+              config: { language: { targets: ["en", "ja"] }, stages: {} },
+            }),
+          ],
+        }),
+        "GET /api/items/{id}/cues": (req) => {
+          const v = req.url.searchParams.get("variant") ?? "proofread";
+          const lang = req.url.searchParams.get("lang") ?? "en";
+          if (v === "translated" && lang === "ja") return { variant: v, lang, cues: jaDraft };
+          if (v === "proofread" && lang === "ja") return { variant: v, lang, cues: jaProofread };
+          if (v === "translated") return { variant: v, lang: "en", cues: manyDraft };
+          if (v === "proofread") return { variant: v, lang: "en", cues: manyProofread };
+          return { variant: v, lang: "zh-Hant", cues: CORRECTED };
+        },
+      },
+    });
+    const { container } = await openItem("/items/item-1?mode=proofread-diff");
+    await screen.findByText("Old line 2");
+    const first = container.querySelector(".cue")!;
+    expect([...first.querySelectorAll("del")].map((e) => e.textContent)).toEqual(["刪除：Old"]);
+    expect([...first.querySelectorAll("ins")].map((e) => e.textContent)).toEqual(["新增：New"]);
+    // 支援切換目標語言
+    await userEvent.selectOptions(screen.getByLabelText("譯文語言"), "ja");
+    await waitFor(() =>
+      expect(
+        api
+          .calls("GET", "/api/items/{id}/cues")
+          .some(
+            (c) =>
+              c.url.searchParams.get("variant") === "proofread" &&
+              c.url.searchParams.get("lang") === "ja",
+          ),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        [...container.querySelector(".cue")!.querySelectorAll("ins")].map((e) => e.textContent),
+      ).toEqual(["新增：推敲"]),
+    );
+    // 切換語言回預設後測試捲動位置保留（LIB-R5）
+    await userEvent.selectOptions(screen.getByLabelText("譯文語言"), "");
+    await screen.findByText("Old line 2");
+    const list = container.querySelector<HTMLElement>(".cues__list")!;
+    list.scrollTop = 40 * 40;
+    fireEvent.scroll(list);
+    await waitFor(() => expect(screen.queryByText("Old line 2")).toBeNull());
+    scrollTo.mockClear();
+    await userEvent.click(screen.getByRole("radio", { name: "潤飾譯文" }));
+    await waitFor(() =>
+      expect(scrollTo.mock.calls.some((c) => (c[0] as { top: number }).top > 0)).toBe(true),
+    );
+    sh.mockRestore();
+  });
+
+  it("校對差異模式：proofread 進行中尚未有結果時顯示「尚未校對」", async () => {
+    itemApi({
+      stages: [...DONE_ALL, stage("proofread", "running", { executor: "api" })],
+      variants: {
+        source: { lang: "zh-Hans", cues: SOURCE },
+        normalized: { lang: "zh-Hans", cues: SOURCE },
+        corrected: { lang: "zh-Hant", cues: CORRECTED },
+        translated: { lang: "en", cues: [cue(1, 0, 2, "Draft line")] },
+      },
+    });
+    await openItem("/items/item-1?mode=proofread-diff");
+    expect(await screen.findByText("尚未校對")).toBeTruthy();
+  });
+
+  it("校對差異模式：proofread 或 translated 讀取失敗時顯示錯誤與重試（不被空陣列吞掉）", async () => {
+    let failProofread = true;
+    let failDraft = false;
+    itemApi({
+      stages: [...DONE_ALL, stage("proofread", "done", { executor: "api" })],
+      routes: {
+        "GET /api/items/{id}/cues": (req) => {
+          const v = req.url.searchParams.get("variant");
+          if (v === "proofread" && failProofread) {
+            return apiError(500, "internal", "proofread 讀取失敗");
+          }
+          if (v === "translated" && failDraft) {
+            return apiError(500, "internal", "translated 讀取失敗");
+          }
+          if (v === "proofread")
+            return { variant: "proofread", lang: "en", cues: [cue(1, 0, 2, "New line 1")] };
+          if (v === "translated")
+            return { variant: "translated", lang: "en", cues: [cue(1, 0, 2, "Old line 1")] };
+          return { variant: v ?? "corrected", lang: "zh-Hant", cues: CORRECTED };
+        },
+      },
+    });
+    await openItem("/items/item-1?mode=proofread-diff");
+    expect(await screen.findByText("proofread 讀取失敗")).toBeTruthy();
+    failProofread = false;
+    failDraft = true;
+    await userEvent.click(screen.getByRole("button", { name: "重試" }));
+    expect(await screen.findByText("translated 讀取失敗")).toBeTruthy();
+    failDraft = false;
+    await userEvent.click(screen.getByRole("button", { name: "重試" }));
+    expect(await screen.findByText("line 1")).toBeTruthy();
+  });
+
+  it("reflection 面板：在譯文、潤飾譯文、校對差異與對照模式提供無障礙展開切換，且只當純文字渲染（axe 無違規）", async () => {
+    const xss = "<script>alert(1)</script><b>調整語序</b>";
+    const proofreadWithRefl = [
+      cue(1, 0, 2, "Refined line", { reflection: xss }),
+      cue(2, 2, 4, "Second line"),
+    ];
+    const translatedWithRefl = [
+      cue(1, 0, 2, "Draft line", { reflection: "初譯反思：保留術語。" }),
+      cue(2, 2, 4, "Second line"),
+    ];
+    itemApi({
+      stages: [...DONE_ALL, stage("proofread", "done", { executor: "api" })],
+      variants: {
+        source: { lang: "zh-Hans", cues: SOURCE },
+        normalized: { lang: "zh-Hans", cues: SOURCE },
+        corrected: { lang: "zh-Hant", cues: CORRECTED },
+        translated: { lang: "en", cues: translatedWithRefl },
+        proofread: { lang: "en", cues: proofreadWithRefl },
+      },
+    });
+
+    const { container } = await openItem("/items/item-1?mode=translated");
+    const trToggle = await screen.findByRole("button", { name: "顯示反思說明" });
+    expect(screen.getAllByRole("button", { name: "顯示反思說明" })).toHaveLength(1);
+    expect(trToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("初譯反思：保留術語。")).toBeNull();
+    await userEvent.click(trToggle);
+    expect(trToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("初譯反思：保留術語。")).toBeTruthy();
+
+    // 切到潤飾譯文：驗證純文字跳脫與收合
+    await userEvent.click(screen.getByRole("radio", { name: "潤飾譯文" }));
+    const prToggle = await screen.findByRole("button", { name: "顯示反思說明" });
+    await userEvent.click(prToggle);
+    expect(screen.getByText(xss)).toBeTruthy();
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("b")).toBeNull();
+    await expectNoA11yViolations(container);
+    await userEvent.click(screen.getByRole("button", { name: "隱藏反思說明" }));
+    expect(screen.queryByText(xss)).toBeNull();
+
+    // 切到校對差異與對照模式也同樣可展開 reflection
+    await userEvent.click(screen.getByRole("radio", { name: "校對差異" }));
+    const diffToggle = await screen.findByRole("button", { name: "顯示反思說明" });
+    await userEvent.click(diffToggle);
+    expect(screen.getByText(xss)).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("radio", { name: "對照" }));
+    const parToggle = await screen.findByRole("button", { name: "顯示反思說明" });
+    await userEvent.click(parToggle);
+    expect(screen.getByText(xss)).toBeTruthy();
+  });
 });
 
 describe("影音詳情：步驟與動作", () => {

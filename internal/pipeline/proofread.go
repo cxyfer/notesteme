@@ -256,6 +256,10 @@ func (p *Pipeline) prfJobFor(ctx context.Context, b *prfBase, tg prfTarget) (*pr
 		"reflect": b.reflect, "include_non_llm": b.includeNonLLM, "min_similarity": b.minSimilarity,
 		"ratio": b.ratio, "draft_sha": tg.DraftSHA,
 	}
+	if b.reflect {
+		// 區分過去捨棄 reflection 的快取產出與 chunk（讓同設定重跑時能重新產出 reflection）。
+		params["reflect_output"] = true
+	}
 	return &prfJob{
 		target: tg, draftTr: draftTr, opts: opts, spec: spec, cues: cues, context: ctxCues,
 		chunks: chunks, fixed: fixed, fixedSHA: fixedSHA, paramsSHA: paramsSHA(params),
@@ -586,7 +590,7 @@ func collectProofreadChunk(opts llm.ProofreadOptions, sent []llm.ProofreadCue, r
 				continue
 			}
 		}
-		out.Cues[k] = trnCueOut{I: sc.I, Text: got[k].Text}
+		out.Cues[k] = trnCueOut{I: sc.I, Text: got[k].Text, Reflection: got[k].Reflection}
 	}
 	return out
 }
@@ -701,7 +705,7 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 			return nil, false, "", errPermanent(fmt.Sprintf("%s 的校對結果缺少第 %d 句", tg.Lang, k+1))
 		}
 		out := texts[k]
-		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: out.Text, Timing: c.Timing, Speaker: c.Speaker}
+		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: out.Text, Timing: c.Timing, Speaker: c.Speaker, Reflection: out.Reflection}
 		if out.Reason != "" {
 			fallbacks = append(fallbacks, trnRecord{Cue: k + 1, Reason: out.Reason, Chunk: chunkOf[k]})
 			continue

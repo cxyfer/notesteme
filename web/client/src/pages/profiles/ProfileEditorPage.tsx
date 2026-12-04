@@ -66,6 +66,9 @@ const P = {
   minSimilarity: "stages.correct.min_similarity",
   targets: "language.targets",
   variantStrategy: "language.variant_strategy",
+  translateReflect: "stages.translate.reflect",
+  proofreadReflect: "stages.proofread.reflect",
+  proofreadIncludeNonLLM: "stages.proofread.include_non_llm",
   captionPriority: "language.caption_priority",
   allowPlatformTranslated: "language.allow_platform_translated",
   fallback: "language.fallback",
@@ -241,6 +244,8 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
   const variantOptions = inheritOptions(t, VARIANT_STRATEGY, "profiles.variantStrategy");
   const segmentWritten = !!stageExecutor(draft, "segment");
   const correctWritten = !!stageExecutor(draft, "correct");
+  const translateWritten = !!stageExecutor(draft, "translate");
+  const proofreadWritten = !!stageExecutor(draft, "proofread");
   const framesWritten = !!stageExecutor(draft, "frames");
   const noteWritten = !!stageExecutor(draft, "note");
   const unmapped = Object.entries(errors).filter(
@@ -354,8 +359,35 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
             options={variantOptions}
             error={errors[P.variantStrategy]}
           />
+          {translateWritten && (
+            <TriBoolField
+              label={t("profiles.field.reflect")}
+              hint={t("profiles.field.translateReflectHint")}
+              path={P.translateReflect}
+              {...ctx}
+            />
+          )}
         </Step>
-        <Step n={5} title={t("stage.frames")} off={stageExecutor(draft, "frames") === "off"}>
+        <Step n={5} title={t("stage.proofread")} off={stageExecutor(draft, "proofread") === "off"}>
+          <LlmStageFields stage="proofread" {...ctx} />
+          {proofreadWritten && (
+            <div className="form-grid">
+              <TriBoolField
+                label={t("profiles.field.reflect")}
+                hint={t("profiles.field.proofreadReflectHint")}
+                path={P.proofreadReflect}
+                {...ctx}
+              />
+              <TriBoolField
+                label={t("profiles.field.includeNonLLM")}
+                hint={t("profiles.field.includeNonLLMHint")}
+                path={P.proofreadIncludeNonLLM}
+                {...ctx}
+              />
+            </div>
+          )}
+        </Step>
+        <Step n={6} title={t("stage.frames")} off={stageExecutor(draft, "frames") === "off"}>
           <LlmStageFields stage="frames" {...ctx} />
           {framesWritten && (
             <div className="form-grid">
@@ -381,11 +413,11 @@ function ProfileEditor({ heading, profile }: { heading: ReactNode; profile: Prof
           )}
           <p className="secondary step__note">{t("profiles.framesRange")}</p>
         </Step>
-        <Step n={6} title={t("stage.note")} off={stageExecutor(draft, "note") === "off"}>
+        <Step n={7} title={t("stage.note")} off={stageExecutor(draft, "note") === "off"}>
           <LlmStageFields stage="note" {...ctx} />
           {noteWritten && <NoteFields {...ctx} />}
         </Step>
-        <Step n={7} title={t("stage.publish")} off={outputsOf(draft).length === 0}>
+        <Step n={8} title={t("stage.publish")} off={outputsOf(draft).length === 0}>
           <OutputsStep {...ctx} />
         </Step>
       </ol>
@@ -458,6 +490,7 @@ const KNOWN_ERROR_PREFIXES = [
   "stages.segment.",
   "stages.correct.",
   "stages.translate.",
+  "stages.proofread.",
   "timing.split_timing",
   "language.caption_priority",
   "language.allow_platform_translated",
@@ -700,6 +733,39 @@ function NoteFields({ draft, update, errors, templates }: StepCtx) {
         error={errors[P.noteIncludeTranslation]}
       />
     </div>
+  );
+}
+
+/** 沿用全域設定／啟用／停用的三態布林欄位（PRF-R1）。 */
+function TriBoolField({
+  label,
+  hint,
+  path,
+  draft,
+  update,
+  errors,
+}: Pick<StepCtx, "draft" | "update" | "errors"> & {
+  label: string;
+  hint?: string;
+  path: string;
+}) {
+  const { t } = useTranslation();
+  const v = getPath(draft, path);
+  return (
+    <SelectField
+      label={label}
+      hint={hint}
+      value={v === true ? TRI.yes : v === false ? TRI.no : TRI.inherit}
+      onChange={(e) =>
+        update(path, e.target.value === TRI.inherit ? undefined : e.target.value === TRI.yes)
+      }
+      options={[
+        { value: TRI.inherit, label: t("profiles.inherit") },
+        { value: TRI.yes, label: t("profiles.enabled") },
+        { value: TRI.no, label: t("profiles.disabled") },
+      ]}
+      error={errors[path]}
+    />
   );
 }
 

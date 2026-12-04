@@ -232,6 +232,7 @@ function ItemView({
         ? initialMode
         : computed;
   const correctDone = byStageStatus(stages, "correct") === "done";
+  const proofreadDone = byStageStatus(stages, "proofread") === "done";
   const tab: ItemTab = search.tab ?? "subtitles";
   const targets = targetLangs(runs.data?.runs ?? undefined);
   const originalVariant = modes.includes("corrected")
@@ -758,6 +759,7 @@ function ItemView({
                   originalVariant={originalVariant}
                   targetLangs={targets}
                   correctDone={correctDone}
+                  proofreadDone={proofreadDone}
                   currentTime={time}
                   onSeek={seek}
                 />

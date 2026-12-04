@@ -437,4 +437,58 @@ describe("處理方案：編輯", () => {
     expect(await screen.findByText("已設為預設")).toBeTruthy();
     expect(api.calls("POST", "/api/profiles/standard/default")).toHaveLength(1);
   });
+
+  it("翻譯反思（reflect）與潤飾校對（proofread）設定：executor 只有 api／off，啟用後顯示 reflect 與 include_non_llm（axe 無違規）", async () => {
+    const api = profilesApi({
+      "GET /api/prompts": () => ({
+        prompts: [
+          promptSummary("correct-default", { builtin: true }),
+          promptSummary("proofread-default", { kind: "proofread", builtin: true }),
+        ],
+      }),
+      "PATCH /api/profiles/{id}": () => ({ ...standard, version: 6 }),
+    });
+    const { container } = await openStandard();
+    const flow = screen.getByRole("list", { name: "處理流程" });
+    expect(within(flow).getByText("潤飾校對")).toBeTruthy();
+
+    const translate = within(screen.getByRole("heading", { name: /翻譯/ }).closest("li")!);
+    const trReflect = translate.getByLabelText("反思潤飾") as HTMLSelectElement;
+    expect(trReflect.value).toBe("");
+    await userEvent.selectOptions(trReflect, "yes");
+
+    const proofread = within(screen.getByRole("heading", { name: /潤飾校對/ }).closest("li")!);
+    const execSel = proofread.getByLabelText("執行方式") as HTMLSelectElement;
+    expect([...execSel.options].map((o) => o.value)).toEqual(["", "api", "off"]);
+    expect(proofread.queryByLabelText("反思潤飾")).toBeNull();
+    expect(proofread.queryByLabelText("包含非 LLM 產生的譯文")).toBeNull();
+
+    await userEvent.selectOptions(execSel, "api");
+    fireEvent.change(proofread.getByLabelText("Provider"), { target: { value: "openai" } });
+    fireEvent.change(proofread.getByLabelText("模型"), { target: { value: "gpt-4o" } });
+    await userEvent.selectOptions(proofread.getByLabelText("Prompt"), "proofread-default");
+
+    const prReflect = proofread.getByLabelText("反思潤飾") as HTMLSelectElement;
+    const includeNonLLM = proofread.getByLabelText("包含非 LLM 產生的譯文") as HTMLSelectElement;
+    expect(prReflect.value).toBe("");
+    expect(includeNonLLM.value).toBe("");
+    await userEvent.selectOptions(prReflect, "no");
+    await userEvent.selectOptions(includeNonLLM, "yes");
+    await expectNoA11yViolations(container);
+
+    await userEvent.click(screen.getByRole("button", { name: "儲存變更" }));
+    expect(await screen.findByText("已儲存（v6）")).toBeTruthy();
+    const body = JSON.parse(String(api.calls("PATCH", "/api/profiles/standard")[0]!.init.body));
+    expect(body.config.stages).toEqual({
+      translate: { reflect: true },
+      proofread: {
+        executor: "api",
+        provider: "openai",
+        model: "gpt-4o",
+        prompt: "proofread-default",
+        reflect: false,
+        include_non_llm: true,
+      },
+    });
+  });
 });

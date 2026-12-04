@@ -630,6 +630,7 @@
         "diff": "差異",
         "translated": "譯文",
         "proofread": "潤飾譯文",
+        "proofread-diff": "校對差異",
         "parallel": "對照",
         "edited": "已編輯"
       },
@@ -653,7 +654,10 @@
       "diffInserted": "新增的文字",
       "srDeleted": "刪除：",
       "srInserted": "新增：",
-      "notCorrected": "尚未校正"
+      "notCorrected": "尚未校正",
+      "notProofread": "尚未校對",
+      "showReflection": "顯示反思說明",
+      "hideReflection": "隱藏反思說明"
     },
     "stages": {
       "title": "處理步驟",
@@ -1750,6 +1754,11 @@
       "targets": "目標語言",
       "targetsHint": "BCP-47 語言標記，用逗號分隔，例如 zh-Hant-TW, en。空白代表沿用全域設定。",
       "variantStrategy": "中文只差字形時",
+      "reflect": "反思潤飾",
+      "translateReflectHint": "要求模型在同一次請求先寫初譯與反思，再輸出最終譯文。留白或選沿用時跟隨全域設定（預設停用）。",
+      "proofreadReflectHint": "先記錄初譯的問題反思再潤飾譯文（預設啟用）。",
+      "includeNonLLM": "包含非 LLM 產生的譯文",
+      "includeNonLLMHint": "預設只校對 LLM 翻譯的目標；啟用後也會校對 OpenCC 轉換或平台字幕。",
       "captionPriority": "字幕來源順序",
       "captionLang": "第 {{n}} 順位的語言",
       "captionKind": "第 {{n}} 順位的種類",
@@ -1812,6 +1821,8 @@
     "remove": "移除第 {{n}} 順位",
     "use": "使用",
     "notUse": "不使用",
+    "enabled": "啟用",
+    "disabled": "停用",
     "outputsEmpty": "沒有設定輸出：處理完不會寫出字幕檔。",
     "outputN": "輸出 {{n}}",
     "outputAdd": "新增輸出",

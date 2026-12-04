@@ -659,6 +659,7 @@
         "diff": "Changes",
         "translated": "Translation",
         "proofread": "Proofread",
+        "proofread-diff": "Proofread changes",
         "parallel": "Side by side",
         "edited": "Edited"
       },
@@ -684,7 +685,10 @@
       "diffInserted": "Added text",
       "srDeleted": "Removed: ",
       "srInserted": "Added: ",
-      "notCorrected": "Not corrected yet"
+      "notCorrected": "Not corrected yet",
+      "notProofread": "Not proofread yet",
+      "showReflection": "Show reflection",
+      "hideReflection": "Hide reflection"
     },
     "stages": {
       "title": "Processing steps",
@@ -1811,6 +1815,11 @@
       "targets": "Target languages",
       "targetsHint": "BCP-47 tags separated by commas, e.g. zh-Hant-TW, en. Leave empty to use the global setting.",
       "variantStrategy": "When Chinese differs only in script",
+      "reflect": "Reflective refinement",
+      "translateReflectHint": "Ask the model to draft and reflect in the same request before writing the final translation (disabled by default).",
+      "proofreadReflectHint": "Record a brief reflection on draft issues before refining (enabled by default).",
+      "includeNonLLM": "Include non-LLM translations",
+      "includeNonLLMHint": "By default only LLM-translated targets are proofread; enable to also proofread OpenCC or platform tracks.",
       "captionPriority": "Caption order",
       "captionLang": "Language #{{n}}",
       "captionKind": "Kind #{{n}}",
@@ -1873,6 +1882,8 @@
     "remove": "Remove #{{n}}",
     "use": "Use",
     "notUse": "Don't use",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
     "outputsEmpty": "No outputs: subtitle files won't be written after processing.",
     "outputN": "Output {{n}}",
     "outputAdd": "Add output",

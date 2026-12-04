@@ -11,17 +11,27 @@ export type Config = Record<string, unknown>;
  * 都在 schema 的 stageOrder 中（internal/pipeline/schema.go）。sponsorblock、chapters、summary
  * 不在 §8 的線框中，表單不顯示，但原樣保留（儲存只送改過的鍵）。
  */
-export const LLM_STAGES = ["segment", "correct", "translate", "frames", "note"] as const;
+export const LLM_STAGES = [
+  "segment",
+  "correct",
+  "translate",
+  "proofread",
+  "frames",
+  "note",
+] as const;
 export type LlmStage = (typeof LLM_STAGES)[number];
 
 /**
- * StageExecutors（internal/pipeline/stages.go）：translate 另外可以用 opencc；frames 可以用 rules（只依規則選圖），
- * 不列 agent（schema 回 422「選圖還不支援交給 Agent。」，FRM F6）。batch 是獨立欄位（BATCH-R1），不是 executor。
+ * StageExecutors（internal/pipeline/stages.go）：translate 另外可以用 opencc；proofread 支援 api 與 off；
+ * frames 可以用 rules（只依規則選圖），不列 agent（schema 回 422「選圖還不支援交給 Agent。」，FRM F6）。
+ * batch 是獨立欄位（BATCH-R1），不是 executor。
  */
 export function stageExecutors(stage: LlmStage): string[] {
   switch (stage) {
     case "translate":
       return ["api", "agent", "off", "opencc"];
+    case "proofread":
+      return ["api", "off"];
     case "frames":
       return ["rules", "api", "off"];
     default:
@@ -29,11 +39,12 @@ export function stageExecutors(stage: LlmStage): string[] {
   }
 }
 
-/** 寫出來的步驟沒填 executor 時，schema 以步驟的預設檢查（defaultStageConfig：frames 是 off，其他是 api）。 */
+/** 寫出來的步驟沒填 executor 時，schema 以步驟的預設檢查（defaultStageConfig：proofread 與 frames 是 off，其他是 api）。 */
 const DEFAULT_EXECUTOR: Record<LlmStage, string> = {
   segment: "api",
   correct: "api",
   translate: "api",
+  proofread: "off",
   frames: "off",
   note: "api",
 };

@@ -137,8 +137,12 @@ func TestTranslateSpecReflectiveAndGlossaryCheck(t *testing.T) {
 		t.Fatalf("Reflective Validate 失敗：%v", verr)
 	}
 	cues, err := DecodeCues(out)
-	if err != nil || len(cues) != 1 || cues[0].Text != "我們在 Go 裡使用提示快取。" {
+	if err != nil || len(cues) != 1 || cues[0].Text != "我們在 Go 裡使用提示快取。" || cues[0].Reflection != "應使用提示快取一詞並調整語序。" {
 		t.Fatalf("DecodeCues = %+v, %v", cues, err)
+	}
+	trimmed, err := DecodeCues([]byte(`{"cues":[{"i":1,"text":"x","reflection":"  需去空白  \n"}]}`))
+	if err != nil || len(trimmed) != 1 || trimmed[0].Reflection != "需去空白" {
+		t.Fatalf("DecodeCues trim reflection = %+v, %v", trimmed, err)
 	}
 
 	// 缺少 reflection 欄位時拒絕。

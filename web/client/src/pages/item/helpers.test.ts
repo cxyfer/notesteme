@@ -84,6 +84,7 @@ describe("validateItemSearch", () => {
       mode: "diff",
       t: 65,
     });
+    expect(validateItemSearch({ mode: "proofread-diff" })).toEqual({ mode: "proofread-diff" });
     expect(validateItemSearch({ tab: "subtitles", mode: "x", t: -1 })).toEqual({});
     expect(validateItemSearch({ t: "NaN" })).toEqual({});
   });
@@ -100,6 +101,16 @@ describe("詳情頁的資料推導", () => {
     expect(defaultMode(modes, [stage("correct", "running")])).toBe("normalized");
     expect(defaultMode(modes, [stage("correct", "done")])).toBe("corrected");
     expect(availableModes([stage("correct", "skipped")], true)).toEqual(["edited"]);
+    // 校對進行中提供 proofread-diff，完成後提供 proofread 與 proofread-diff，略過時都不提供
+    expect(
+      availableModes([stage("translate", "done"), stage("proofread", "running")], false),
+    ).toEqual(["translated", "proofread-diff", "parallel"]);
+    expect(availableModes([stage("translate", "done"), stage("proofread", "done")], false)).toEqual(
+      ["translated", "proofread", "proofread-diff", "parallel"],
+    );
+    expect(
+      availableModes([stage("translate", "done"), stage("proofread", "skipped")], false),
+    ).toEqual(["translated", "parallel"]);
   });
 
   it("目標語言與步驟的設定來自執行紀錄的設定快照", () => {
