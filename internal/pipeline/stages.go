@@ -224,21 +224,27 @@ func isASR(sourceID string) bool {
 	return sourceID == groq.ID || sourceID == groq.OpenAIWhisperID
 }
 
-func (p *Pipeline) isASRSource(sourceID string) bool {
+func isASRSourceIn(src *SourcesSnapshot, sourceID string) bool {
 	if isASR(sourceID) {
 		return true
 	}
-	if p == nil {
+	if src == nil {
 		return false
 	}
-	return p.currentSources().fetchers[sourceID].isASR
+	return src.fetchers[sourceID].isASR
 }
 
-func (p *Pipeline) isPaidSource(sourceID string) bool {
+func (p *Pipeline) isASRSource(sourceID string) bool {
 	if p == nil {
+		return isASR(sourceID)
+	}
+	return isASRSourceIn(p.currentSources(), sourceID)
+}
+
+func isPaidSourceIn(src *SourcesSnapshot, sourceID string) bool {
+	if src == nil {
 		return paidSource(sourceID)
 	}
-	src := p.currentSources()
 	if src.commandASR[sourceID] != nil {
 		return false
 	}
@@ -246,6 +252,13 @@ func (p *Pipeline) isPaidSource(sourceID string) bool {
 		return true
 	}
 	return src.fetchers[sourceID].paid
+}
+
+func (p *Pipeline) isPaidSource(sourceID string) bool {
+	if p == nil {
+		return paidSource(sourceID)
+	}
+	return isPaidSourceIn(p.currentSources(), sourceID)
 }
 
 func (p *Pipeline) sourceSupports(id, platform string) bool {

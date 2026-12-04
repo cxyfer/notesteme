@@ -911,7 +911,7 @@ func (p *Pipeline) trnChunk(ctx context.Context, t store.Task, run store.StageRu
 		return result{}, err
 	}
 	defer release()
-	m := p.newMeter(t, run, it, w.b.cfg.Provider, w.b.cfg.Model)
+	m := p.newMeter(t, run, it, prov, w.b.cfg.Model)
 	out, usage, err := p.trnRunChunk(ctx, w, client, prov, p.chunkTimeout(t), m, pl.Batch)
 	if err != nil {
 		return result{}, err

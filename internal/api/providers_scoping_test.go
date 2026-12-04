@@ -359,3 +359,85 @@ func TestCodex7ItemEffectiveProvidersContract(t *testing.T) {
 		t.Fatalf("effective-providers = %+v", out)
 	}
 }
+
+// Round 1 Fix #9 & #10：
+//   - PUT /api/settings/services 遇到壞 JSON（400）或非物件頂層（422）絕不回顯明文金鑰與 details[]；
+//   - POST/PATCH /api/providers 拒絕字串型別 rpm/tpm（422），且重複 "type" 鍵無法遮蓋先出現的 "command"（403 config_file_only）。
+func TestRound1APIHardeningServicesAndDecoder(t *testing.T) {
+	clk := clock.NewFake(time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
+	st, err := store.Open(context.Background(), t.TempDir(), clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := auth.New(auth.Config{Store: st, Clock: clk, Params: auth.TestParams})
+	if err := svc.EnsurePassword(context.Background(), "pw"); err != nil {
+		t.Fatal(err)
+	}
+	adminTokRes, err := svc.CreateToken(context.Background(), "admin", []string{auth.ScopeAdmin, auth.ScopeRead}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminTok := adminTokRes.Token
+	reg := stubManageProviders{fakeProviders: fakeProviders{
+		"p1": {ID: "p1", Kind: "llm", Type: "openai", DefinedIn: "database", Editable: true, Testable: true, Deprecations: []ProviderDeprecation{}, EnabledModels: []ProviderModel{}},
+	}}
+	h := New(Deps{Store: st, Auth: svc, Clock: clk, Log: slog.New(slog.NewJSONHandler(io.Discard, nil)), Providers: reg})
+
+	const secret = "sk-NEVER-ECHO-IN-400-OR-422-SECRET"
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+adminTok)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Fatalf("%s %s 回應洩漏明文金鑰！body=%s", method, path, rec.Body.String())
+		}
+		return rec
+	}
+
+	// Fix #9：PUT /api/settings/services 壞 JSON → 400、頂層陣列 → 422，皆不含 secret 與 details[]
+	for _, tc := range []struct {
+		name, body string
+		want       int
+	}{
+		{"malformed json", `{"providers":{"openai":{"api_key":"` + secret, http.StatusBadRequest},
+		{"trailing garbage", `{"providers":{}} "` + secret + `"`, http.StatusBadRequest},
+		{"non-object array", `["` + secret + `"]`, http.StatusUnprocessableEntity},
+		{"non-object string", `"` + secret + `"`, http.StatusUnprocessableEntity},
+	} {
+		rec := call(http.MethodPut, "/api/settings/services", tc.body)
+		if rec.Code != tc.want {
+			t.Errorf("PUT /api/settings/services (%s): status=%d body=%s，預期 %d", tc.name, rec.Code, rec.Body.String(), tc.want)
+		}
+		if strings.Contains(rec.Body.String(), `"details"`) {
+			t.Errorf("PUT /api/settings/services (%s): 不可回傳 Huma details[]：%s", tc.name, rec.Body.String())
+		}
+	}
+
+	// Fix #10：字串 rpm/tpm 必須回 422，不可靜默轉型
+	for _, body := range []string{
+		`{"id":"p2","kind":"llm","type":"openai","rpm":"60"}`,
+		`{"id":"p2","kind":"llm","type":"openai","tpm":"1000"}`,
+	} {
+		rec := call(http.MethodPost, "/api/providers", body)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("POST /api/providers (%s): status=%d body=%s，預期 422", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Fix #10：重複 "type" 鍵不可用後鍵遮蔽先出現的 "command"（POST 與 PATCH 皆必須先回 403 config_file_only）
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodPost, "/api/providers", `{"id":"x","kind":"llm","type":"command","type":"openai"}`},
+		{http.MethodPatch, "/api/providers/p1?kind=llm", `{"type":"command","type":"openai"}`},
+		{http.MethodPost, "/api/providers/discover-models", `{"kind":"llm","type":"command","type":"openai"}`},
+	} {
+		rec := call(tc.method, tc.path, tc.body)
+		if rec.Code != http.StatusForbidden || decodeError(t, rec.Body.Bytes()).Code != CodeConfigFileOnly {
+			t.Errorf("%s %s 重複 type 含 command: status=%d body=%s，預期 403 config_file_only", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}

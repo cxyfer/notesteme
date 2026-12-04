@@ -2571,6 +2571,7 @@
     "selectPlaceholder": "请选择模型",
     "providerPlaceholder": "请选择 Provider",
     "switchToManual": "改用手动输入模型 ID",
+    "switchToManualProvider": "改用手动输入 provider",
     "switchToSelect": "改从列表选择",
     "loading": "正在加载模型列表…",
     "scopedHint_other": "显示此 provider 已启用的 {{count}} 个模型。",

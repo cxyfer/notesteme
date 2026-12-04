@@ -310,11 +310,21 @@ func (s *Server) startPipeline(ctx context.Context, env Env, cfg *config.Config,
 		},
 	})
 	s.assStyles = assstyle.New(s.store)
+	// 通知（NOTIFY）與成本（COST）：提前初始化讓 ProviderCoordinator 的來源快照取得完整固定依賴。
+	var outbox *notify.Outbox
+	s.notify, outbox = s.newNotify(env.Clock, cfg, log)
+	deps.Notify = outbox
+	var costOpts cost.Options
+	if env.Test != nil {
+		costOpts = cost.Options{Estimates: env.Test.CostEstimates, PricesAsOf: env.Test.PricesAsOf}
+	}
+	s.cost = cost.New(env.Clock, outbox, costOpts)
+	deps.Cost = s.cost
 	// 帶憑證的 API provider（LLM、ASR、探索與測試）一律走 NewCredentialClient：禁轉址且明文 http:// 強制私網＋allow_private。
 	credHTTP := netguard.NewCredentialClient(s.netw)
 	// LLM provider：內建的加上設定檔 llm.providers 與 DB api_providers；由 ProviderCoordinator 統一原子發布。
 	deps.LLM = s.llmRegistry(env, cfg, credHTTP)
-	s.providerCoord = newProviderCoordinator(s.store, s.services, cfg, env.Vars, credHTTP, s.netw.AllowPrivate, runner, log, deps.LLM)
+	s.providerCoord = newProviderCoordinator(s.store, s.services, cfg, env.Vars, credHTTP, s.netw.AllowPrivate, runner, log, deps.LLM, deps)
 	skipProviderDB := false
 	if env.Test != nil && env.Test.Migrations != nil {
 		ver, err := s.store.SchemaVersion(ctx)
@@ -347,17 +357,6 @@ func (s *Server) startPipeline(ctx context.Context, env Env, cfg *config.Config,
 	deps.SponsorBlockBaseURL = sbBase
 	// Hub（HSHR）：經同一個 netguard client；hub.url 只能寫在設定檔。
 	s.configureHub(env, cfg, &deps)
-	// 通知（NOTIFY）：pipeline 在步驟狀態的交易中寫入 outbox，排程工作 notify.deliver 送出。
-	var outbox *notify.Outbox
-	s.notify, outbox = s.newNotify(env.Clock, cfg, log)
-	deps.Notify = outbox
-	// 成本與預算（COST）：pipeline 在送出付費請求前後記帳，預算的提醒經同一個 outbox。
-	var costOpts cost.Options
-	if env.Test != nil {
-		costOpts = cost.Options{Estimates: env.Test.CostEstimates, PricesAsOf: env.Test.PricesAsOf}
-	}
-	s.cost = cost.New(env.Clock, outbox, costOpts)
-	deps.Cost = s.cost
 	s.disk = diskusage.New(cfg.Data, env.Clock)
 	pl = pipeline.New(deps)
 	s.pipeline = pl

@@ -168,7 +168,7 @@ func (p *Pipeline) runGeminiNote(ctx context.Context, t store.Task, it store.Ite
 	videoTokens := int(dur/1000) * geminiTokensPerSecond
 	limiter := p.llm.Limiter
 	limitKey := prov.EffectiveLimitKey()
-	m := p.newMeter(t, store.StageRun{ID: t.StageRunID, Stage: StageNote}, it, cfg.Provider, cfg.Model)
+	m := p.newMeter(t, store.StageRun{ID: t.StageRunID, Stage: StageNote}, it, prov, cfg.Model)
 	out, err := llm.RunGemini(ctx, llm.GeminiOptions{
 		Client: client, Spec: spec, Model: cfg.Model, Fixed: fixed, FileURI: geminiFileURI(it),
 		MaxRetries: settings.MaxValidationRetries, Timeout: p.chunkTimeout(t), AfterRequest: m.afterFunc(),

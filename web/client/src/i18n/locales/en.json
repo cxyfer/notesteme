@@ -2652,6 +2652,7 @@
     "selectPlaceholder": "Select a model",
     "providerPlaceholder": "Select a provider",
     "switchToManual": "Enter custom model ID",
+    "switchToManualProvider": "Enter custom provider",
     "switchToSelect": "Choose from list",
     "loading": "Loading models…",
     "scopedHint_one": "Showing {{count}} enabled model for this provider.",

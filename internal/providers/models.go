@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/errclass"
@@ -54,11 +55,13 @@ type modelsProviderKey struct {
 type modelsGenSnapshot struct {
 	global uint64
 	byKey  uint64
+	stale  bool
 }
 
 type modelsCacheKey struct {
 	kind    string
 	id      string
+	snapRev int64
 	keyHash [32]byte
 }
 
@@ -132,6 +135,9 @@ func (c *Catalog) evictModels(kind, id string) {
 }
 
 func (c *Catalog) evictModelsIfGen(snap modelsGenSnapshot, kind, id string) {
+	if snap.stale {
+		return
+	}
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
 	pk := modelsProviderKey{kind: kind, id: id}
@@ -152,21 +158,32 @@ func (c *Catalog) evictModelsIfGen(snap modelsGenSnapshot, kind, id string) {
 // 錯誤分類與 Test 相同：缺 key 或 401/403 為 needs_action；429/5xx/逾時/連線/netguard 擋下/憑證回顯為 retryable，
 // 訊息與 log 都不含 API key、請求網址與上游回應原文。
 func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, error) {
+	// 先取世代快照再讀 CatalogSnapshot，並將快取鍵綁定至該次發布的 snapRev，
+	// 杜絕「讀取舊端點 → 併發 PATCH 推進世代 → 舊端點以新世代寫回快取」之競態。
 	var in Info
 	var snapEntry *CatalogEntry
-	if c.currentSnapshot() != nil {
-		e, ok := c.getSnapshotEntry(id, kind)
+	var snapRev int64
+	var genSnap modelsGenSnapshot
+	if curSnap := c.currentSnapshot(); curSnap != nil {
+		e, ok := lookupEntryInSnapshot(curSnap, id, kind)
 		if !ok {
 			return ModelsResult{}, ErrNotFound
 		}
 		in = cloneInfo(e.Admin.Info)
 		snapEntry = &e
+		snapRev = curSnap.Rev
+		genSnap = c.currentModelsGen(in.Kind, in.ID)
+		// 若在取 genSnap 前快照已前進，再驗證當前快照仍為同版本（否則視為已過期世代）。
+		if latest := c.currentSnapshot(); latest != nil && latest.Rev != snapRev {
+			genSnap.stale = true
+		}
 	} else {
 		var ok bool
 		in, ok = c.Get(id, kind)
 		if !ok {
 			return ModelsResult{}, ErrNotFound
 		}
+		genSnap = c.currentModelsGen(in.Kind, in.ID)
 	}
 	if in.ModelScoping && len(in.EnabledModels) > 0 {
 		scoped := applyDeprecations(in.EnabledModels, c.deprecationsFor(in.ID))
@@ -184,8 +201,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 		now = time.Now
 	}
 
-	// 在讀取金鑰前先取得世代快照，避免讀取與使快取失效交錯時把舊金鑰的結果寫回快取。
-	snap := c.currentModelsGen(in.Kind, in.ID)
+	snap := genSnap
 	var (
 		req       *http.Request
 		format    modelsFormat
@@ -206,7 +222,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	}
 
 	apiKey := requestAPIKey(req)
-	cacheKey := modelsCacheKey{kind: in.Kind, id: in.ID, keyHash: sha256.Sum256([]byte(apiKey))}
+	cacheKey := modelsCacheKey{kind: in.Kind, id: in.ID, snapRev: snapRev, keyHash: sha256.Sum256([]byte(apiKey))}
 	if cached, ok := c.cachedModels(snap, cacheKey, now()); ok {
 		return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: cached, Cached: true, Scoped: false}, nil
 	}
@@ -228,7 +244,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	}
 	models := normalizeModels(rawModels, in, format, c.deprecationsFor(in.ID))
 	// 階段二：normalizeModels 移除控制字元與前後空白後再次掃描最終輸出，攔截被控制字元拆散重組的憑證回顯。
-	if err := checkCredentialEcho(in.ID, apiKey, models, ""); err != nil {
+	if err := checkCredentialEcho(ctx, in.ID, apiKey, models, ""); err != nil {
 		return ModelsResult{}, err
 	}
 	c.storeCachedModels(snap, cacheKey, models, now())
@@ -331,7 +347,7 @@ func (c *Catalog) fetchModelsPages(ctx context.Context, id string, timeout time.
 			return nil, err
 		}
 		// 階段一：在送出下一頁請求前掃描本頁原始欄位與 nextCursor，防止上游藉分頁游標回顯並帶出金鑰。
-		if err := checkCredentialEcho(id, apiKey, items, nextCursor); err != nil {
+		if err := checkCredentialEcho(ctx, id, apiKey, items, nextCursor); err != nil {
 			return nil, err
 		}
 		all = append(all, items...)
@@ -427,10 +443,13 @@ func requestKeyHash(req *http.Request) [32]byte {
 }
 
 // checkCredentialEcho 檢查上游回傳的模型 ID、顯示名稱與分頁游標是否回顯 API key。
-// 命中時回傳固定 502（retryable）訊息，不寫入快取且不暴露憑證或上游原文。
-func checkCredentialEcho(id, apiKey string, models []ModelInfo, nextCursor string) error {
+// 命中時回傳固定 502（retryable）訊息，不寫入快取且不暴露憑證或上游原文；並於掃描期間檢查 ctx.Err()。
+func checkCredentialEcho(ctx context.Context, id, apiKey string, models []ModelInfo, nextCursor string) error {
 	if apiKey == "" {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	echoErr := func() error {
 		return &errclass.Error{
@@ -444,6 +463,9 @@ func checkCredentialEcho(id, apiKey string, models []ModelInfo, nextCursor strin
 		return echoErr()
 	}
 	for _, m := range models {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if containsCredentialEcho(m.ID, apiKey) || containsCredentialEcho(m.DisplayName, apiKey) {
 			return echoErr()
 		}
@@ -486,18 +508,29 @@ func isAlnumByteOrRune(r rune) bool {
 }
 
 func lastRuneBefore(s string, pos int) rune {
-	var last rune
-	for _, r := range s[:pos] {
-		last = r
-	}
-	return last
+	r, _ := utf8.DecodeLastRuneInString(s[:pos])
+	return r
 }
 
 func firstRuneAt(s string, pos int) rune {
-	for _, r := range s[pos:] {
-		return r
+	r, _ := utf8.DecodeRuneInString(s[pos:])
+	return r
+}
+
+func lookupEntryInSnapshot(snap *CatalogSnapshot, id, kind string) (CatalogEntry, bool) {
+	if snap == nil {
+		return CatalogEntry{}, false
 	}
-	return 0
+	if kind != "" {
+		e, ok := snap.ByKey[CatalogKey{Kind: kind, ID: id}]
+		return e, ok
+	}
+	for _, k := range KindOrder() {
+		if e, ok := snap.ByKey[CatalogKey{Kind: k, ID: id}]; ok {
+			return e, true
+		}
+	}
+	return CatalogEntry{}, false
 }
 
 func (c *Catalog) cachedModels(snap modelsGenSnapshot, key modelsCacheKey, now time.Time) ([]ModelInfo, bool) {
@@ -519,10 +552,18 @@ func (c *Catalog) cachedModels(snap modelsGenSnapshot, key modelsCacheKey, now t
 }
 
 func (c *Catalog) storeCachedModels(snap modelsGenSnapshot, key modelsCacheKey, models []ModelInfo, now time.Time) {
+	if snap.stale {
+		return
+	}
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
 	if c.modelsGen != snap.global || c.modelsProviderGen[modelsProviderKey{kind: key.kind, id: key.id}] != snap.byKey {
 		return
+	}
+	if key.snapRev > 0 {
+		if cur := c.currentSnapshot(); cur != nil && cur.Rev != key.snapRev {
+			return
+		}
 	}
 	if c.modelsCache == nil {
 		c.modelsCache = make(map[modelsCacheKey]modelsCacheEntry)

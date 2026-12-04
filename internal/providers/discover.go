@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -18,6 +19,9 @@ const (
 	// discoverQueueWait 是等待併發槽位的上限；逾時立即回 502。
 	discoverQueueWait = 2 * time.Second
 )
+
+// ErrInvalidAPIKey 表示呼叫端傳入的 API key 含有換行、控制字元或僅為空白。
+var ErrInvalidAPIKey = errors.New("API key 不可包含換行或控制字元。")
 
 // DiscoverRequest 是 POST /api/providers/discover-models 的探索輸入參數。
 type DiscoverRequest struct {
@@ -74,7 +78,13 @@ func (c *Catalog) DiscoverModels(ctx context.Context, req DiscoverRequest) (Disc
 	sourceID := strings.TrimSpace(req.ProviderID)
 	definedIn := DefinedInDatabase
 	var effectiveURL string
-	apiKey := req.APIKey
+	apiKey := strings.TrimSpace(req.APIKey)
+	if req.APIKey != "" && apiKey == "" {
+		return DiscoverResult{}, ErrInvalidAPIKey
+	}
+	if strings.IndexFunc(apiKey, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return DiscoverResult{}, ErrInvalidAPIKey
+	}
 
 	if sourceID != "" {
 		var existing CatalogEntry
@@ -200,7 +210,7 @@ func (c *Catalog) DiscoverModels(ctx context.Context, req DiscoverRequest) (Disc
 	}
 	models := normalizeModels(rawModels, info, format, c.deprecationsFor(sourceID))
 	// 階段二：正規化後再次執行憑證回顯掃描。
-	if err := checkCredentialEcho(sourceID, apiKey, models, ""); err != nil {
+	if err := checkCredentialEcho(reqCtx, sourceID, apiKey, models, ""); err != nil {
 		return DiscoverResult{}, err
 	}
 	return DiscoverResult{

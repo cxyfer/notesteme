@@ -252,6 +252,10 @@ describe("服務與金鑰", () => {
     expect(input.type).toBe("password");
     expect(input.autocomplete).toBe("new-password");
     await userEvent.type(input, SECRET_KEY);
+    // 送出前輸入當下也絕不將明文 key 寫入 DOM value/defaultValue 屬性
+    expect(input.getAttribute("value")).toBeNull();
+    expect(input.outerHTML).not.toContain(SECRET_KEY);
+    expect(document.body.innerHTML).not.toContain(SECRET_KEY);
     await userEvent.click(within(openai).getByRole("button", { name: "儲存 API key" }));
 
     await screen.findByText("已設定（末四碼 1234）");
@@ -387,7 +391,12 @@ describe("服務與金鑰", () => {
     const drawer = await screen.findByRole("dialog", { name: "新增 API Provider" });
     await userEvent.type(within(drawer).getByLabelText("Provider ID"), "deepseek");
     await userEvent.type(within(drawer).getByLabelText("Base URL"), "https://old.example.com/v1");
-    await userEvent.type(within(drawer).getByLabelText("API key"), SECRET_KEY);
+    const drawerKeyInput = within(drawer).getByLabelText("API key") as HTMLInputElement;
+    await userEvent.type(drawerKeyInput, SECRET_KEY);
+    // 送出前輸入當下也絕不將明文 key 寫入 DOM value/defaultValue 屬性
+    expect(drawerKeyInput.getAttribute("value")).toBeNull();
+    expect(drawerKeyInput.outerHTML).not.toContain(SECRET_KEY);
+    expect(document.body.innerHTML).not.toContain(SECRET_KEY);
 
     // 第一次探索 pending → 改 Base URL 應中止第一筆
     await userEvent.click(within(drawer).getByRole("button", { name: "抓取可用模型" }));
@@ -512,6 +521,64 @@ describe("服務與金鑰", () => {
     const delDialog = await screen.findByRole("dialog", { name: "刪除 provider「openrouter」？" });
     await userEvent.click(within(delDialog).getByRole("button", { name: "刪除" }));
     expect(await within(delDialog).findByText(/profile:standard/)).toBeTruthy();
+  });
+
+  it("ASR provider 抽屜：default_model datalist 合併 enabled_models 與探索清單，變更 Base URL 清除過期探索建議", async () => {
+    const dbAsr = {
+      id: "my-asr",
+      kind: "asr",
+      type: "openai-compatible",
+      defined_in: "database",
+      editable: true,
+      testable: true,
+      base_url: "https://asr1.example.com/v1",
+      default_model: "whisper-saved",
+      has_api_key: true,
+      api_key_last4: "4444",
+      enabled_models: [{ id: "whisper-saved" }],
+      model_scoping: true,
+      version: 1,
+      scope_version: 1,
+      deprecations: [],
+    };
+    settingsApi({
+      "GET /api/settings/providers": () => ({ providers: [...PROVIDERS, dbAsr] }),
+      "POST /api/providers/discover-models": () => ({
+        kind: "asr",
+        provider_type: "openai-compatible",
+        models: [{ id: "whisper-remote-1" }],
+        latency_ms: 15,
+      }),
+    });
+    await openSection("services");
+    await userEvent.click(await screen.findByRole("button", { name: "編輯：my-asr" }));
+    const drawer = await screen.findByRole("dialog", { name: "編輯 my-asr" });
+    const defaultModelInput = within(drawer).getByLabelText("預設轉錄模型") as HTMLInputElement;
+    const readDatalist = () =>
+      [
+        ...document
+          .getElementById(defaultModelInput.getAttribute("list")!)!
+          .querySelectorAll("option"),
+      ].map((o) => o.value);
+
+    // 初始應已含既有的 enabled_models
+    expect(readDatalist()).toEqual(["whisper-saved"]);
+
+    // 探索後合併遠端模型
+    await userEvent.click(within(drawer).getByRole("button", { name: "抓取可用模型" }));
+    expect(await within(drawer).findByText("找到 1 個可用模型（15 ms）")).toBeTruthy();
+    expect(readDatalist()).toEqual(["whisper-saved", "whisper-remote-1"]);
+
+    // 手動新增模型也會納入建議
+    await userEvent.type(within(drawer).getByLabelText("手動新增模型 ID"), "whisper-manual");
+    await userEvent.click(within(drawer).getByRole("button", { name: "新增" }));
+    expect(readDatalist()).toEqual(["whisper-saved", "whisper-manual", "whisper-remote-1"]);
+
+    // 變更 Base URL 應清除過期的遠端探索結果，僅保留 enabled_models
+    const urlInput = within(drawer).getByLabelText("Base URL");
+    await userEvent.clear(urlInput);
+    await userEvent.type(urlInput, "https://asr2.example.com/v1");
+    await waitFor(() => expect(readDatalist()).toEqual(["whisper-saved", "whisper-manual"]));
   });
 
   it("GET /api/settings/providers 回 403/500 不被靜默吞掉", async () => {

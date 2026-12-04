@@ -982,8 +982,8 @@ type settingsInput struct {
 
 type putSettingsInput struct {
 	Section string `path:"section" doc:"設定區段：language、timing、llm、agent、subtitle_rules、stages、supadata 或 services"`
-	// Body 用指標：沒有內容時不被 Huma 擋下，由 handler 回 422（services 區段自己處理）。
-	Body *map[string]any
+	// RawBody 繞過 Huma 驗證回顯（NFR-SEC-3），避免 PUT /api/settings/services 於 400/422 錯誤將明文 API key 寫入 details[]。
+	RawBody []byte
 }
 
 type settingsOutput struct{ Body map[string]any }
@@ -1012,15 +1012,36 @@ func (rt *routes) putSettings(ctx context.Context, in *putSettingsInput) (*setti
 	if err := requireScope(ctx, auth.ScopeAdmin); err != nil {
 		return nil, err
 	}
+	if len(in.RawBody) > maxProviderBodyBytes {
+		return nil, newError(http.StatusRequestEntityTooLarge, CodeInvalidInput, "內容超過大小上限。")
+	}
+	var parsed *map[string]any
+	trimmed := bytes.TrimSpace(in.RawBody)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			// 永遠不回顯請求本體（保護 services 區段之明文 API key）。
+			return nil, newError(http.StatusBadRequest, CodeInvalidInput, "請求內容不是有效的 JSON 格式。")
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return nil, newError(http.StatusBadRequest, CodeInvalidInput, "請求內容不是有效的 JSON 格式。")
+		}
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, newError(http.StatusUnprocessableEntity, CodeInvalidInput, "請提供 JSON 物件格式的設定內容。")
+		}
+		parsed = &m
+	}
 	if in.Section == "services" {
-		return rt.putServicesSettings(ctx, in.Body)
+		return rt.putServicesSettings(ctx, parsed)
 	}
 	if rt.d.Pipeline == nil {
 		return nil, rt.noPipeline(ctx)
 	}
 	var body map[string]any
-	if in.Body != nil {
-		body = *in.Body
+	if parsed != nil {
+		body = *parsed
 	}
 	// 除了 services（上面已處理），所有區段的 body 都是物件；沒有內容或是 null 都回 422。
 	if body == nil {

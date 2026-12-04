@@ -497,6 +497,7 @@ func decodeStrictJSONObject(raw []byte) (*strictJSONObject, error) {
 	}
 
 	obj := &strictJSONObject{fields: make(map[string]json.RawMessage)}
+	sawCommandType := false
 	for dec.More() {
 		kt, err := dec.Token()
 		if err != nil {
@@ -509,6 +510,12 @@ func decodeStrictJSONObject(raw []byte) (*strictJSONObject, error) {
 		var val json.RawMessage
 		if err := dec.Decode(&val); err != nil {
 			return nil, newError(http.StatusBadRequest, CodeInvalidInput, "請求內容不是有效的 JSON 格式。")
+		}
+		if key == "type" {
+			var typ string
+			if err := json.Unmarshal(val, &typ); err == nil && strings.EqualFold(strings.TrimSpace(typ), ProviderTypeCommand) {
+				sawCommandType = true
+			}
 		}
 		if _, exists := obj.fields[key]; exists {
 			obj.hasDup = true
@@ -525,13 +532,10 @@ func decodeStrictJSONObject(raw []byte) (*strictJSONObject, error) {
 		return nil, newError(http.StatusBadRequest, CodeInvalidInput, "請求內容不是有效的 JSON 格式。")
 	}
 
-	// SEC-R3：只要頂層出現精確鍵 "type" 且值為字串 command，立即回 403 config_file_only，
+	// SEC-R3：只要頂層任一鍵（含重複鍵中先出現者）為 "type": "command"，立即回 403 config_file_only，
 	// 早於未知欄位、重複鍵、query kind 與其他 422 檢查。
-	if rawType, has := obj.fields["type"]; has {
-		var typ string
-		if err := json.Unmarshal(rawType, &typ); err == nil && strings.EqualFold(strings.TrimSpace(typ), ProviderTypeCommand) {
-			return nil, newError(http.StatusForbidden, CodeConfigFileOnly, "這個項目只能在設定檔中定義。")
-		}
+	if sawCommandType {
+		return nil, newError(http.StatusForbidden, CodeConfigFileOnly, "這個項目只能在設定檔中定義。")
 	}
 	return obj, nil
 }
@@ -564,16 +568,21 @@ func decodeStrictString(raw json.RawMessage) (string, bool) {
 }
 
 func decodeStrictInt(raw json.RawMessage) (int, bool) {
-	if isJSONNull(raw) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] == '"' {
 		return 0, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.UseNumber()
-	var n json.Number
-	if err := dec.Decode(&n); err != nil {
+	tok, err := dec.Token()
+	if err != nil {
 		return 0, false
 	}
-	if strings.ContainsAny(string(n), ".eE") {
+	n, ok := tok.(json.Number)
+	if !ok || strings.ContainsAny(string(n), ".eE") {
+		return 0, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return 0, false
 	}
 	v, err := strconv.Atoi(string(n))
@@ -584,16 +593,21 @@ func decodeStrictInt(raw json.RawMessage) (int, bool) {
 }
 
 func decodeStrictInt64(raw json.RawMessage) (int64, bool) {
-	if isJSONNull(raw) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] == '"' {
 		return 0, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.UseNumber()
-	var n json.Number
-	if err := dec.Decode(&n); err != nil {
+	tok, err := dec.Token()
+	if err != nil {
 		return 0, false
 	}
-	if strings.ContainsAny(string(n), ".eE") {
+	n, ok := tok.(json.Number)
+	if !ok || strings.ContainsAny(string(n), ".eE") {
+		return 0, false
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return 0, false
 	}
 	v, err := strconv.ParseInt(string(n), 10, 64)

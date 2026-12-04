@@ -661,7 +661,7 @@ func (p *Pipeline) prfChunk(ctx context.Context, t store.Task, run store.StageRu
 		return result{}, err
 	}
 	defer release()
-	m := p.newMeter(t, run, it, w.b.cfg.Provider, w.b.cfg.Model)
+	m := p.newMeter(t, run, it, prov, w.b.cfg.Model)
 	retry := ""
 	if pl.Batch != nil {
 		retry = pl.Batch.Retry

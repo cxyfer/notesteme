@@ -906,7 +906,7 @@ func (p *Pipeline) llmChunk(ctx context.Context, t store.Task, run store.StageRu
 	defer release()
 	limiter := p.llm.Limiter
 	limitKey := prov.EffectiveLimitKey()
-	m := p.newMeter(t, run, it, job.cfg.Provider, job.cfg.Model)
+	m := p.newMeter(t, run, it, prov, job.cfg.Model)
 	opts.Client, opts.Timeout, opts.AfterRequest = client, p.chunkTimeout(t), m.afterFunc()
 	opts.BeforeRequest = m.then(func(_ context.Context, attempt int, req llm.Request) error {
 		tokens := llm.RequestTokens(req)

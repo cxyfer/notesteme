@@ -1,7 +1,10 @@
 package pipeline
 
-// SourceClients 是組裝不可變字幕／ASR 來源快照所需的所有 client。
+// SourceClients 是組裝不可變字幕／ASR 來源快照所需的所有 client 與固定平台依賴。
 type SourceClients struct {
+	// Base 攜帶固定的平台音訊與媒體依賴（YouTube、Bilibili、Files、Media、HTTP、DataDir、Store、Version、Clock、Log 等），
+	// 讓快照內建立的 ASR fetcher 能經 audioSourceFor 下載與前處理各平台音訊。
+	Base         Deps
 	Supadata     Supadata
 	Groq         Groq
 	Whisper1     Groq
@@ -21,14 +24,13 @@ type SourcesSnapshot struct {
 
 // NewSourcesSnapshot 依 c 建立不可變的 SourcesSnapshot。
 func NewSourcesSnapshot(c SourceClients) *SourcesSnapshot {
-	d := Deps{
-		Supadata:     c.Supadata,
-		Groq:         c.Groq,
-		Whisper1:     c.Whisper1,
-		Mistral:      c.Mistral,
-		OpenAICompat: c.OpenAICompat,
-		CommandASR:   c.CommandASR,
-	}
+	d := c.Base
+	d.Supadata = c.Supadata
+	d.Groq = c.Groq
+	d.Whisper1 = c.Whisper1
+	d.Mistral = c.Mistral
+	d.OpenAICompat = c.OpenAICompat
+	d.CommandASR = c.CommandASR
 	var mistralClients map[string]Mistral
 	if len(c.Mistral) > 0 {
 		mistralClients = make(map[string]Mistral, len(c.Mistral))

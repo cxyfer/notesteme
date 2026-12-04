@@ -1,6 +1,10 @@
 package llm
 
 import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,5 +184,77 @@ func TestLimiterAcquireAndDeferredDeleteKey(t *testing.T) {
 	}
 	if _, ok := l.refs[key]; ok {
 		t.Fatal("refs 項目應已清除")
+	}
+}
+
+// Round 1 Fix #3：併發 ClientWithConfigAndVersion + SwapSnapshot + DeleteKey 不得殘留幽靈限流桶。
+func TestRegistryConcurrentSnapshotSwapZeroGhostBuckets(t *testing.T) {
+	clk := clock.NewFake(t0)
+	reg := NewRegistry(nil, clk)
+	var curSnap atomic.Pointer[RuntimeSnapshot]
+	reg.Snapshot = func() *RuntimeSnapshot { return curSnap.Load() }
+
+	makeSnap := func(rev int64) *RuntimeSnapshot {
+		cfg := ProviderConfig{
+			ID:       "p1",
+			Type:     TypeOpenAI,
+			BaseURL:  "https://api.example.com/v1",
+			Limits:   Limits{RPM: 60},
+			LimitKey: fmt.Sprintf("p1@%d", rev),
+		}
+		return &RuntimeSnapshot{
+			Entries: map[string]RuntimeEntry{
+				"p1": {
+					Config:    cfg,
+					DefinedIn: "database",
+					ConfigRev: rev,
+					CredRev:   rev,
+					APIKey:    "sk-test-key",
+					Client:    reg.NewHTTPClientForConfig(cfg, "sk-test-key"),
+				},
+			},
+		}
+	}
+	curSnap.Store(makeSnap(1))
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_, cfg, _, release, err := reg.ClientWithConfigAndVersion(context.Background(), "p1")
+					if err != nil {
+						continue
+					}
+					_ = reg.Limiter.Reserve(cfg.EffectiveLimitKey(), cfg.Limits, 10)
+					release()
+				}
+			}
+		}()
+	}
+
+	prevKey := "p1@1"
+	for rev := int64(2); rev <= 60; rev++ {
+		curSnap.Store(makeSnap(rev))
+		reg.Limiter.DeleteKey(prevKey)
+		prevKey = fmt.Sprintf("p1@%d", rev)
+		time.Sleep(time.Millisecond)
+	}
+	close(stop)
+	wg.Wait()
+	reg.Limiter.DeleteKey(prevKey)
+
+	lim := reg.Limiter
+	lim.mu.Lock()
+	defer lim.mu.Unlock()
+	if len(lim.reqTAT) != 0 || len(lim.tokTAT) != 0 || len(lim.refs) != 0 || len(lim.retired) != 0 {
+		t.Fatalf("全數退休與釋放後不得殘留幽靈桶：reqTAT=%v tokTAT=%v refs=%v retired=%v",
+			lim.reqTAT, lim.tokTAT, lim.refs, lim.retired)
 	}
 }

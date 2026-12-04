@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cxyfer/notesteme/internal/api"
+	"github.com/cxyfer/notesteme/internal/netguard"
 	"github.com/cxyfer/notesteme/internal/store"
 )
 
@@ -361,4 +363,313 @@ func jsonNumber(n int64) string {
 	var buf bytes.Buffer
 	_ = json.NewEncoder(&buf).Encode(n)
 	return strings.TrimSpace(buf.String())
+}
+
+// Round 1 審查修復端到端回歸測試（涵蓋 #1 BLOCKING ASR 真實轉錄快照、#3 單調 configRev、
+// #4 開放中 Batch 跨重啟免疫 config_file 遮蔽與 ?source=database 保護、
+// #6 Channel 局部覆寫與 ValidateLLMTypeChangeIn 邊界、#10 空白 api_key 拒絕）。
+func TestRound1FixesEndToEnd(t *testing.T) {
+	ctx := context.Background()
+
+	var asrCalls atomic.Int32
+	asrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/audio/transcriptions") {
+			asrCalls.Add(1)
+			_, _ = w.Write([]byte(`{"language":"en","segments":[{"start":0.0,"end":2.5,"text":"hello from db asr"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"whisper-db-1"}]}`))
+	}))
+	defer asrSrv.Close()
+
+	dbLLMSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"db-model"}]}`))
+	}))
+	defer dbLLMSrv.Close()
+
+	cfgLLMSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"cfg-model"}]}`))
+	}))
+	defer cfgLLMSrv.Close()
+
+	var logBuf bytes.Buffer
+	env := testEnv(t)
+	env.Log = &logBuf
+	env.Net = netguard.SystemDeps()
+	env.Test.ManualWorker = true
+	bin := env.Vars["PATH"]
+	// 放置最小假 ffprobe 與 ffmpeg，讓真實本機音檔完整走過 audioSourceFor → Media → DB ASR 端點
+	ffprobeScript := `#!/bin/sh
+if [ "$1" = "-version" ]; then echo "ffprobe version 7.0"; exit 0; fi
+echo '{"streams":[{"index":0,"codec_type":"audio","codec_name":"mp3"}],"format":{"duration":"5.0","format_name":"mp3"}}'
+`
+	ffmpegScript := `#!/bin/sh
+if [ "$1" = "-version" ]; then echo "ffmpeg version 7.0"; exit 0; fi
+for last; do :; done
+printf 'fake-audio-payload' > "$last"
+`
+	if err := os.WriteFile(filepath.Join(bin, "ffprobe"), []byte(ffprobeScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte(ffmpegScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	inboxDir := filepath.Join(filepath.Dir(env.Vars["NOTESTEME_DATA"]), "inbox")
+	if err := os.MkdirAll(inboxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	audioPath := filepath.Join(inboxDir, "sample.mp3")
+	if err := os.WriteFile(audioPath, []byte("ID3-fake-mp3-data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgPath := filepath.Join(filepath.Dir(env.Vars["NOTESTEME_CONFIG"]), "notesteme.yaml")
+	baseYAML := "network:\n  allow_private: [\"127.0.0.1/32\"]\ninbox: " + inboxDir + "\n"
+	if err := os.WriteFile(cfgPath, []byte(baseYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.Vars["NOTESTEME_CONFIG"] = cfgPath
+
+	srv, err := StartServer(ctx, env)
+	if err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+	baseURL := "http://" + srv.Addr()
+	cookie, csrf := loginOwner(t, baseURL)
+
+	// --- Fix #10：純空白 api_key 在 POST / PATCH / discover-models 皆回 422 ---
+	code, raw := doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers", `{
+		"id": "ws-test", "kind": "llm", "type": "openai", "base_url": "`+dbLLMSrv.URL+`", "api_key": "   "
+	}`)
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("POST 空白 api_key 應回 422，得到 %d %s", code, raw)
+	}
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers/discover-models", `{
+		"kind": "llm", "type": "openai", "base_url": "`+dbLLMSrv.URL+`", "api_key": "   "
+	}`)
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("POST discover-models 空白 api_key 應回 422，得到 %d %s", code, raw)
+	}
+
+	// --- Fix #1 (BLOCKING)：建立 DB ASR provider 並實際透過 StartServer + worker 完成本機音檔轉錄 ---
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers", `{
+		"id": "my-db-asr",
+		"kind": "asr",
+		"type": "openai-compatible",
+		"base_url": "`+asrSrv.URL+`",
+		"api_key": "sk-db-asr-secret-1234",
+		"default_model": "whisper-db-1"
+	}`)
+	if code != http.StatusCreated {
+		t.Fatalf("POST my-db-asr = %d %s", code, raw)
+	}
+	// 新增本機音檔並指定 until=transcript、language.fallback=["my-db-asr"]
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/items", `{
+		"path": "`+audioPath+`",
+		"until": "transcript",
+		"overrides": {
+			"language": {"fallback": ["my-db-asr"]}
+		}
+	}`)
+	if code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("POST /api/items local audio = %d %s", code, raw)
+	}
+	var createdResp struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &createdResp); err != nil || len(createdResp.Items) == 0 || createdResp.Items[0].ID == "" {
+		t.Fatalf("parse item id: %v raw=%s", err, raw)
+	}
+	itemID := createdResp.Items[0].ID
+	if err := srv.worker.RunUntilIdle(ctx); err != nil {
+		t.Fatalf("worker.RunUntilIdle: %v", err)
+	}
+	if asrCalls.Load() < 1 {
+		t.Fatalf("Fix #1：預期真實 worker 透過 NewSourcesSnapshot 呼叫假 ASR 端點，但呼叫次數 = %d，logs=%s", asrCalls.Load(), logBuf.String())
+	}
+	// 驗證 transcript 步驟已完成且內容來自假 ASR
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodGet, "/api/items/"+itemID+"/cues?variant=source", "")
+	if code != http.StatusOK || !strings.Contains(string(raw), "hello from db asr") {
+		t.Fatalf("Fix #1：轉錄結果應包含假 ASR 文字，得到 %d %s", code, raw)
+	}
+
+	// --- Fix #3 & #10：建立 DB LLM provider，測空白 PATCH 422 與單調遞增 LimitKey ---
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers", `{
+		"id": "batch-shadow",
+		"kind": "llm",
+		"type": "openai",
+		"base_url": "`+dbLLMSrv.URL+`",
+		"api_key": "sk-db-batch-12345678",
+		"rpm": 10
+	}`)
+	if code != http.StatusCreated {
+		t.Fatalf("POST batch-shadow = %d %s", code, raw)
+	}
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPatch, "/api/providers/batch-shadow?kind=llm", `{"api_key":" \t "}`)
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("PATCH 空白 api_key 應回 422，得到 %d %s", code, raw)
+	}
+	_, cfg1, _, rel1, err := srv.providerCoord.llmReg.ClientWithConfigAndVersion(ctx, "batch-shadow")
+	if err != nil {
+		t.Fatalf("ClientWithConfigAndVersion 1: %v", err)
+	}
+	rel1()
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPatch, "/api/providers/batch-shadow?kind=llm", `{"rpm":20}`)
+	if code != http.StatusOK {
+		t.Fatalf("PATCH rpm = %d %s", code, raw)
+	}
+	_, cfg2, _, rel2, err := srv.providerCoord.llmReg.ClientWithConfigAndVersion(ctx, "batch-shadow")
+	if err != nil {
+		t.Fatalf("ClientWithConfigAndVersion 2: %v", err)
+	}
+	rel2()
+	if cfg1.EffectiveLimitKey() == cfg2.EffectiveLimitKey() {
+		t.Fatalf("Fix #3：PATCH RPM 後 LimitKey 應遞增不重複：before=%q after=%q", cfg1.EffectiveLimitKey(), cfg2.EffectiveLimitKey())
+	}
+
+	// --- Fix #6：Channel 局部覆寫不因 Gemini profile 誤回 422；ValidateLLMTypeChangeIn 允許 openai→anthropic 且攔截繼承 provider 之 item ---
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers", `{
+		"id": "my-llm-ref",
+		"kind": "llm",
+		"type": "openai",
+		"base_url": "`+dbLLMSrv.URL+`",
+		"api_key": "sk-llm-ref-12345678"
+	}`)
+	if code != http.StatusCreated {
+		t.Fatalf("POST my-llm-ref = %d %s", code, raw)
+	}
+	// 建立一個使用 Gemini 筆記的 profile（用來測試不會對無關 Channel / openai→anthropic 產生笛卡兒積誤殺）
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/profiles", `{
+		"name": "yt-gemini",
+		"config": {
+			"stages": {
+				"note": {"executor": "api", "engine": "gemini", "provider": "gemini", "model": "gemini-2.5-flash"}
+			}
+		}
+	}`)
+	if code != http.StatusCreated {
+		t.Fatalf("POST yt-gemini profile = %d %s", code, raw)
+	}
+	// 建立頻道並以 PATCH 僅覆寫 stages.note.provider（刻意省略 engine）
+	chID, err := srv.store.Write().UpsertChannel(ctx, store.Channel{Platform: "youtube", ExternalID: "UC-R1", Title: "R1 Ch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPatch, "/api/channels/"+chID+"/overrides", `{
+		"stages": {
+			"note": {"provider": "my-llm-ref", "model": "db-model"}
+		}
+	}`)
+	if code != http.StatusOK {
+		t.Fatalf("Fix #6：Channel 局部覆寫省略 engine 不應因 yt-gemini 誤回 422，得到 %d %s", code, raw)
+	}
+	// openai → anthropic 未跨越 gemini 邊界，即使同時有 yt-gemini 與該 channel 也必須允許
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPatch, "/api/providers/my-llm-ref?kind=llm", `{
+		"type": "anthropic",
+		"api_key": "sk-llm-ref-anth-1234"
+	}`)
+	if code != http.StatusOK {
+		t.Fatalf("Fix #6：openai → anthropic 不應因無關 Gemini profile 失敗，得到 %d %s", code, raw)
+	}
+	// 建立一個僅在 Profile 設 executor: off + provider: my-llm-ref，並由 Item 僅覆寫 executor: api（不寫 provider）的情境
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/profiles", `{
+		"name": "off-summary",
+		"config": {
+			"stages": {
+				"summary": {"executor": "off", "provider": "my-llm-ref", "model": "db-model"}
+			}
+		}
+	}`)
+	if code != http.StatusCreated {
+		t.Fatalf("POST off-summary = %d %s", code, raw)
+	}
+	err = srv.store.Tx(ctx, func(r *store.Repo) error {
+		_, _, err := r.InsertItemIfAbsent(ctx, store.NewItem{
+			Platform:   "youtube",
+			ExternalID: "inh12345678",
+			URL:        "https://www.youtube.com/watch?v=inh12345678",
+			ProfileID:  "off-summary",
+			Overrides:  json.RawMessage(`{"stages":{"summary":{"executor":"api"}}}`),
+			UntilStage: "summary",
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 將 my-llm-ref 改成 gemini 必須被上述繼承 provider 的 Item 擋下（422）
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPatch, "/api/providers/my-llm-ref?kind=llm", `{
+		"type": "gemini",
+		"api_key": "sk-llm-ref-gem-12345"
+	}`)
+	if code != http.StatusUnprocessableEntity {
+		t.Fatalf("Fix #6：Item 僅覆寫 executor=api 而繼承 provider 時，改 type=gemini 必須回 422，得到 %d %s", code, raw)
+	}
+
+	// --- Fix #4：開放中 DB LLM Batch 跨重啟免疫 config_file 遮蔽，且 DELETE ?source=database 必回 409 in_use ---
+	now := env.Clock.Now()
+	if err := srv.store.Write().InsertBatch(ctx, store.Batch{
+		ID: "b-shadow-open", Provider: "batch-shadow", Model: "db-model", SubmittedAt: now, DeadlineAt: now.Add(24 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// 重啟前在設定檔加入同名 config_file provider（指向 cfgLLMSrv.URL）與對應環境變數金鑰
+	env.Vars["NOTESTEME_BATCH_SHADOW_API_KEY"] = "sk-cfg-batch-shadow-9999"
+	shadowYAML := baseYAML + `llm:
+  providers:
+    batch-shadow:
+      type: openai
+      base_url: ` + cfgLLMSrv.URL + "\n"
+	if err := os.WriteFile(cfgPath, []byte(shadowYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv2, err := StartServer(ctx, env)
+	if err != nil {
+		t.Fatalf("StartServer (restart): %v", err)
+	}
+	defer func() { _ = srv2.Shutdown(ctx) }()
+	baseURL2 := "http://" + srv2.Addr()
+	cookie2, csrf2 := loginOwner(t, baseURL2)
+
+	// 1) 重啟後因 b-shadow-open 仍處於 submitted，runtime LLM client 必須維持 DB 定義（dbLLMSrv.URL）
+	_, activeCfg, _, relActive, err := srv2.providerCoord.llmReg.ClientWithConfigAndVersion(ctx, "batch-shadow")
+	if err != nil {
+		t.Fatalf("restart ClientWithConfigAndVersion: %v", err)
+	}
+	relActive()
+	if activeCfg.BaseURL != dbLLMSrv.URL {
+		t.Fatalf("Fix #4：有開放中 DB Batch 時重啟不得被 config_file 遮蔽！got BaseURL=%q want=%q", activeCfg.BaseURL, dbLLMSrv.URL)
+	}
+	// 2) 即使已被 config_file 同名定義，DELETE ?source=database 仍必回 409 in_use
+	code, raw = doAuthedJSON(t, baseURL2, cookie2, csrf2, http.MethodDelete, "/api/providers/batch-shadow?kind=llm&source=database", "")
+	if code != http.StatusConflict || !strings.Contains(string(raw), "batch:b-shadow-open") {
+		t.Fatalf("Fix #4：有開放中 Batch 時 DELETE ?source=database 必回 409 in_use，得到 %d %s", code, raw)
+	}
+	// 3) 關閉 Batch 後再刪除 ?source=database 成功（204），且 runtime 切回 config_file 定義（cfgLLMSrv.URL）
+	endedAt := env.Clock.Now()
+	if err := srv2.store.Write().SetBatchState(ctx, "b-shadow-open", store.BatchEnded, &endedAt, ""); err != nil {
+		t.Fatal(err)
+	}
+	code, raw = doAuthedJSON(t, baseURL2, cookie2, csrf2, http.MethodDelete, "/api/providers/batch-shadow?kind=llm&source=database", "")
+	if code != http.StatusNoContent {
+		t.Fatalf("Fix #4：Batch 結束後 DELETE ?source=database 應成功（204），得到 %d %s", code, raw)
+	}
+	_, afterCfg, _, relAfter, err := srv2.providerCoord.llmReg.ClientWithConfigAndVersion(ctx, "batch-shadow")
+	if err != nil {
+		t.Fatalf("after delete ClientWithConfigAndVersion: %v", err)
+	}
+	relAfter()
+	if afterCfg.BaseURL != cfgLLMSrv.URL {
+		t.Fatalf("Fix #4：清理 DB 紀錄後應回到 config_file 定義：got BaseURL=%q want=%q", afterCfg.BaseURL, cfgLLMSrv.URL)
+	}
 }

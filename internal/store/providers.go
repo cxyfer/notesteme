@@ -349,3 +349,16 @@ func (r *Repo) ItemsOverridingProvider(ctx context.Context, id string) ([]Item, 
 	}
 	return out, nil
 }
+
+// ItemsWithOverrides 列出所有未軟刪且具非空 overrides_json 的影音，供變更 provider type 時完整驗證 D5 繼承合成。
+func (r *Repo) ItemsWithOverrides(ctx context.Context) ([]Item, error) {
+	rows, err := r.q.ItemsWithOverrides(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Item, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, itemFromRow(row))
+	}
+	return out, nil
+}

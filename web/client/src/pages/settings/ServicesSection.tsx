@@ -6,7 +6,7 @@
 // 安全：key 只存在元件局部 state，送出前立即清空；不用 useMutation（它的 variables 會留在 MutationCache），
 // 也不寫進 URL、localStorage、log 或 toast。PUT services 是部分更新：每次只送正在改的那一個 provider。
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
@@ -340,11 +340,18 @@ function ProviderRow({ id, last4 }: { id: ProviderId; last4?: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [editing, setEditing] = useState(false);
-  const [key, setKey] = useState("");
+  // 安全：使用非受控 ref 讀取 password input，避免 React 將明文 API key 寫入 DOM value/defaultValue 屬性
+  const keyInputRef = useRef<HTMLInputElement>(null);
+  const [hasKeyInput, setHasKeyInput] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>();
   const [confirmClear, setConfirmClear] = useState(false);
   const name = t(`settings.services.provider.${id}`);
+
+  function clearKeyInput() {
+    if (keyInputRef.current) keyInputRef.current.value = "";
+    setHasKeyInput(false);
+  }
 
   async function put(apiKey: string) {
     setPending(true);
@@ -368,10 +375,10 @@ function ProviderRow({ id, last4 }: { id: ProviderId; last4?: string }) {
 
   async function onSave(e: FormEvent) {
     e.preventDefault();
-    const value = key.trim();
+    const value = (keyInputRef.current?.value ?? "").trim();
     if (!value || pending) return;
     // 送出前就清空輸入框：失敗時要重新貼上，但 key 不會留在畫面上
-    setKey("");
+    clearKeyInput();
     if (await put(value)) {
       setEditing(false);
       toast.show({ title: t("settings.services.saved", { name }) });
@@ -406,23 +413,23 @@ function ProviderRow({ id, last4 }: { id: ProviderId; last4?: string }) {
       {editing && (
         <form className="settings-inline-form" onSubmit={onSave}>
           <TextField
+            ref={keyInputRef}
             label={t("settings.services.keyLabel", { name })}
             type="password"
             name={`api-key-${id}`}
             autoComplete="new-password"
             spellCheck={false}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
+            onChange={(e) => setHasKeyInput(e.target.value.trim() !== "")}
             hint={t("settings.services.keyFieldHint")}
           />
           <div className="settings-actions">
-            <Button type="submit" variant="primary" disabled={pending || key.trim() === ""}>
+            <Button type="submit" variant="primary" disabled={pending || !hasKeyInput}>
               {t("settings.services.save")}
             </Button>
             <Button
               variant="text"
               onClick={() => {
-                setKey("");
+                clearKeyInput();
                 setEditing(false);
                 setError(undefined);
               }}

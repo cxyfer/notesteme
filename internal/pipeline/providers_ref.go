@@ -69,16 +69,30 @@ func ValidateComposedEffective(eff Effective, deps ValidateDeps) []validate.Fiel
 	for _, stage := range llmConfigStages {
 		errs = append(errs, validateComposedStageProvider(eff, stage, deps.Providers, false)...)
 	}
-	if sc, ok := deps.Providers.(SourceCatalog); ok {
-		if lang, err := eff.Language(); err == nil {
-			for i, src := range lang.Fallback {
-				if !sc.HasFallbackSource(src) {
-					errs = append(errs, validate.FieldError{
-						Path:    "language.fallback." + strconv.Itoa(i),
-						Message: msgUnknownFallback,
-					})
-				}
-			}
+	errs = append(errs, validateFallbackSources(eff, deps)...)
+	return errs
+}
+
+// validateFallbackSources 僅驗證合成設定中的 language.fallback 來源是否存在。
+func validateFallbackSources(eff Effective, deps ValidateDeps) []validate.FieldError {
+	if eff == nil || deps.Providers == nil {
+		return nil
+	}
+	sc, ok := deps.Providers.(SourceCatalog)
+	if !ok {
+		return nil
+	}
+	lang, err := eff.Language()
+	if err != nil {
+		return nil
+	}
+	var errs []validate.FieldError
+	for i, src := range lang.Fallback {
+		if !sc.HasFallbackSource(src) {
+			errs = append(errs, validate.FieldError{
+				Path:    "language.fallback." + strconv.Itoa(i),
+				Message: msgUnknownFallback,
+			})
 		}
 	}
 	return errs
@@ -405,12 +419,16 @@ func stageUsesProviderInEffective(eff Effective, stage, kind, id string) bool {
 
 // ValidateLLMTypeChangeIn 在 PATCH 變更 LLM provider 的協定類型時，於交易內驗證所有永久設定合成與
 // 活躍／可重試快照（含可轉 API 之 agent 步驟）皆滿足雙向 GEM-R1。不相容時回傳 *InvalidError。
-func (p *Pipeline) ValidateLLMTypeChangeIn(ctx context.Context, r *store.Repo, id, newType string) error {
+// 傳入 oldType 可於未跨越 gemini 邊界時直接放行，並避免 Channel × 無關 Profile 笛卡兒積誤殺。
+func (p *Pipeline) ValidateLLMTypeChangeIn(ctx context.Context, r *store.Repo, id, oldType, newType string) error {
+	if oldType != "" && (oldType == llm.TypeGemini) == (newType == llm.TypeGemini) {
+		return nil
+	}
 	global, err := globalConfigIn(ctx, r)
 	if err != nil {
 		return err
 	}
-	checkEff := func(eff Effective, onlyStage string) error {
+	checkEff := func(eff Effective, onlyStage, typ string) error {
 		stages := llmConfigStages
 		if onlyStage != "" {
 			if !slices.Contains(llmConfigStages, onlyStage) {
@@ -427,13 +445,13 @@ func (p *Pipeline) ValidateLLMTypeChangeIn(ctx context.Context, r *store.Repo, i
 				continue
 			}
 			wantGemini := stage == StageNote && noteEngineIsGemini(eff)
-			if wantGemini && newType != llm.TypeGemini {
+			if wantGemini && typ != llm.TypeGemini {
 				return invalidFields([]validate.FieldError{{
 					Path:    "type",
 					Message: "engine: gemini 需要 type 為 gemini 的 provider。",
 				}})
 			}
-			if !wantGemini && newType == llm.TypeGemini {
+			if !wantGemini && typ == llm.TypeGemini {
 				return invalidFields([]validate.FieldError{{
 					Path:    "type",
 					Message: msgGeminiOnlyNote,
@@ -445,7 +463,7 @@ func (p *Pipeline) ValidateLLMTypeChangeIn(ctx context.Context, r *store.Repo, i
 
 	// 1. Global + 內建預設
 	if eff, err := BuildEffective(global); err == nil {
-		if err := checkEff(eff, ""); err != nil {
+		if err := checkEff(eff, "", newType); err != nil {
 			return err
 		}
 	}
@@ -468,13 +486,13 @@ func (p *Pipeline) ValidateLLMTypeChangeIn(ctx context.Context, r *store.Repo, i
 		}
 		profMaps[name] = orEmpty(cfg)
 		if eff, err := BuildEffective(global, cfg); err == nil {
-			if err := checkEff(eff, ""); err != nil {
+			if err := checkEff(eff, "", newType); err != nil {
 				return err
 			}
 		}
 	}
 
-	// 3. 所有具覆寫之 Channel + Profile + Global
+	// 3. 所有具覆寫之 Channel + Profile + Global（僅驗證在舊類型下原本合法的組合，避免無關 Profile 笛卡兒積誤殺）
 	channels, err := r.ChannelsWithOverrides(ctx)
 	if err != nil {
 		return err
@@ -488,19 +506,22 @@ func (p *Pipeline) ValidateLLMTypeChangeIn(ctx context.Context, r *store.Repo, i
 		chMaps[ch.ID] = orEmpty(ov)
 		for _, name := range names {
 			if eff, err := BuildEffective(global, profMaps[name], ov); err == nil {
-				if err := checkEff(eff, ""); err != nil {
+				if oldType != "" && checkEff(eff, "", oldType) != nil {
+					continue
+				}
+				if err := checkEff(eff, "", newType); err != nil {
 					return err
 				}
 			}
 		}
 	}
 
-	// 4. 非軟刪 Item 覆寫合成
+	// 4. 非軟刪且具覆寫之 Item 合成（包含僅覆寫 executor 或 note.engine 而從上層繼承 provider 的影音）
 	defProfName := BuiltinProfileName
 	if rawDef, ok, err := r.Setting(ctx, settingDefaultProfile); err == nil && ok && rawDef != "" {
 		defProfName = rawDef
 	}
-	items, err := r.ItemsOverridingProvider(ctx, id)
+	items, err := r.ItemsWithOverrides(ctx)
 	if err != nil {
 		return err
 	}
@@ -514,7 +535,7 @@ func (p *Pipeline) ValidateLLMTypeChangeIn(ctx context.Context, r *store.Repo, i
 			pName = defProfName
 		}
 		if eff, err := BuildEffective(global, profMaps[pName], chMaps[it.ChannelID], ov); err == nil {
-			if err := checkEff(eff, ""); err != nil {
+			if err := checkEff(eff, "", newType); err != nil {
 				return err
 			}
 		}
@@ -538,7 +559,7 @@ func (p *Pipeline) ValidateLLMTypeChangeIn(ctx context.Context, r *store.Repo, i
 			}
 			effCache[row.ConfigJSON] = eff
 		}
-		if err := checkEff(eff, row.Stage); err != nil {
+		if err := checkEff(eff, row.Stage, newType); err != nil {
 			return err
 		}
 	}

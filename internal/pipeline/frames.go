@@ -777,7 +777,7 @@ func (p *Pipeline) framesVision(ctx context.Context, t store.Task, it store.Item
 	defer release()
 	limiter := p.llm.Limiter
 	limitKey := prov.EffectiveLimitKey()
-	m := p.newMeter(t, store.StageRun{ID: t.StageRunID, Stage: StageFrames}, it, cfg.Provider, cfg.Model)
+	m := p.newMeter(t, store.StageRun{ID: t.StageRunID, Stage: StageFrames}, it, prov, cfg.Model)
 	out, err := llm.RunChunk(ctx, llm.RunOptions{
 		Client: client, Spec: spec, Model: cfg.Model, Fixed: fixed, Images: sheets,
 		Input:      llm.ChunkInput{Chunk: llm.Chunk{Index: 1}, Chunks: 1, Cues: dataCues},

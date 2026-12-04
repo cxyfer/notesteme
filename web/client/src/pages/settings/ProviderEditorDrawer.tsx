@@ -1,8 +1,8 @@
 // 新增與編輯資料庫 API Provider 的 560px 抽屜（Issue #50）：
-// 安全規則：API key 僅存在局部 useState，不用 useMutation，送出前立即清空輸入框。
+// 安全規則：API key 採非受控 password input（ref 讀取），絕不寫入 DOM value/defaultValue 屬性或 QueryCache/MutationCache，送出／關閉前立即清空。
 // 樂觀鎖：編輯模式帶 expected_version 與 expected_scope_version，409 conflict 保留未存編輯並提供重新載入按鈕。
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api, apiPath } from "../../api/client";
@@ -50,9 +50,13 @@ export function ProviderEditorDrawer({ provider, onClose }: ProviderEditorDrawer
     provider?.type ?? (provider?.kind === "asr" ? ASR_TYPES[0] : LLM_TYPES[0]),
   );
   const [baseUrl, setBaseUrl] = useState(provider?.base_url ?? "");
-  // 安全：key 只存局部 state，不進 QueryCache / MutationCache / localStorage / URL
-  const [apiKey, setApiKey] = useState("");
+  // 安全：使用非受控 ref 讀取 password input，避免 React 將明文 API key 寫入 DOM value/defaultValue 屬性
+  const apiKeyInputRef = useRef<HTMLInputElement>(null);
   const [clearKey, setClearKey] = useState(false);
+
+  function clearApiKeyInput() {
+    if (apiKeyInputRef.current) apiKeyInputRef.current.value = "";
+  }
   const [rpm, setRpm] = useState(String(provider?.rpm ?? 0));
   const [tpm, setTpm] = useState(String(provider?.tpm ?? 0));
   const [defaultModel, setDefaultModel] = useState(provider?.default_model ?? "");
@@ -98,7 +102,7 @@ export function ProviderEditorDrawer({ provider, onClose }: ProviderEditorDrawer
       }
       setType(updated.type);
       setBaseUrl(updated.base_url ?? "");
-      setApiKey("");
+      clearApiKeyInput();
       setClearKey(false);
       setRpm(String(updated.rpm ?? 0));
       setTpm(String(updated.tpm ?? 0));
@@ -115,9 +119,9 @@ export function ProviderEditorDrawer({ provider, onClose }: ProviderEditorDrawer
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (saving) return;
-    const submittedKey = apiKey.trim();
+    const submittedKey = (apiKeyInputRef.current?.value ?? "").trim();
     // 送出前先清空輸入框，確保明文金鑰不留在畫面上
-    setApiKey("");
+    clearApiKeyInput();
     setSaving(true);
     setError(undefined);
 
@@ -194,13 +198,30 @@ export function ProviderEditorDrawer({ provider, onClose }: ProviderEditorDrawer
 
   const isConflict = isApiError(error) && error.code === "conflict";
   const discoverParamsKey = `${isEdit ? provider.id : "new"}|${kind}|${type}|${baseUrl.trim()}`;
+  const defaultModelSuggestions = useMemo(() => {
+    const out: ProviderModel[] = [];
+    const seen = new Set<string>();
+    for (const m of enabledModels) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    for (const m of discoveredModels) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    return out;
+  }, [enabledModels, discoveredModels]);
 
   return (
     <Drawer
       open
       onOpenChange={(open) => {
         if (!open) {
-          setApiKey("");
+          clearApiKeyInput();
           onClose();
         }
       }}
@@ -259,14 +280,13 @@ export function ProviderEditorDrawer({ provider, onClose }: ProviderEditorDrawer
         />
 
         <TextField
+          ref={apiKeyInputRef}
           label={t("settings.services.providerDialog.apiKey")}
           type="password"
           name="provider-api-key"
           autoComplete="new-password"
           spellCheck={false}
-          value={apiKey}
           onChange={(e) => {
-            setApiKey(e.target.value);
             if (e.target.value !== "") setClearKey(false);
           }}
           hint={
@@ -285,7 +305,7 @@ export function ProviderEditorDrawer({ provider, onClose }: ProviderEditorDrawer
               disabled={saving}
               onChange={(e) => {
                 setClearKey(e.target.checked);
-                if (e.target.checked) setApiKey("");
+                if (e.target.checked) clearApiKeyInput();
               }}
             />
             <span>{t("settings.services.providerDialog.clearKey")}</span>
@@ -323,18 +343,21 @@ export function ProviderEditorDrawer({ provider, onClose }: ProviderEditorDrawer
               disabled={saving}
               autoComplete="off"
             />
-            <ModelDatalist id={defaultModelListId} models={discoveredModels} />
+            <ModelDatalist id={defaultModelListId} models={defaultModelSuggestions} />
           </>
         )}
 
         <ProviderModelsPicker
-          getDiscoverRequest={() => ({
-            ...(isEdit ? { provider_id: provider.id } : {}),
-            kind,
-            type,
-            base_url: baseUrl.trim(),
-            ...(apiKey.trim() !== "" ? { api_key: apiKey.trim() } : {}),
-          })}
+          getDiscoverRequest={() => {
+            const currentKey = (apiKeyInputRef.current?.value ?? "").trim();
+            return {
+              ...(isEdit ? { provider_id: provider.id } : {}),
+              kind,
+              type,
+              base_url: baseUrl.trim(),
+              ...(currentKey !== "" ? { api_key: currentKey } : {}),
+            };
+          }}
           paramsKey={discoverParamsKey}
           selected={enabledModels}
           onChange={setEnabledModels}

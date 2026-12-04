@@ -253,3 +253,99 @@ func TestDiscoverModelsConcurrencySemaphore(t *testing.T) {
 		}
 	}
 }
+
+// Round 1 Fix #5：併發 Models 與快照切換（同金鑰、不同端點）時，舊端點回應不可寫進新快照的快取。
+func TestModelsCacheBoundToSnapshotRev(t *testing.T) {
+	oldStarted := make(chan struct{})
+	releaseOld := make(chan struct{})
+	var oldHits, newHits atomic.Int32
+
+	oldSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		oldHits.Add(1)
+		close(oldStarted)
+		<-releaseOld
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"old-model-a"}]}`))
+	}))
+	defer oldSrv.Close()
+
+	newSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		newHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"new-model-b"}]}`))
+	}))
+	defer newSrv.Close()
+
+	const sameKey = "sk-same-key-across-url-change"
+	snap1 := makeSnapshot(CatalogEntry{
+		Admin:            AdminInfo{Info: Info{ID: "p1", Type: "openai", Kind: KindLLM, DefinedIn: DefinedInDatabase, Editable: true, Testable: true}},
+		EffectiveBaseURL: oldSrv.URL,
+		ResolvedKey:      sameKey,
+	})
+	snap1.Rev = 1
+	snap2 := makeSnapshot(CatalogEntry{
+		Admin:            AdminInfo{Info: Info{ID: "p1", Type: "openai", Kind: KindLLM, DefinedIn: DefinedInDatabase, Editable: true, Testable: true}},
+		EffectiveBaseURL: newSrv.URL,
+		ResolvedKey:      sameKey,
+	})
+	snap2.Rev = 2
+
+	var curSnap atomic.Pointer[CatalogSnapshot]
+	curSnap.Store(snap1)
+	allowLocal, _ := netguard.ParseAllowlist([]string{"127.0.0.1/32"})
+	c := &Catalog{
+		HTTP:         oldSrv.Client(),
+		AllowPrivate: allowLocal,
+		Snapshot:     func() *CatalogSnapshot { return curSnap.Load() },
+	}
+
+	oldDone := make(chan error, 1)
+	go func() {
+		_, err := c.Models(context.Background(), "p1", KindLLM)
+		oldDone <- err
+	}()
+	<-oldStarted
+
+	// 模擬併發 PATCH 發布新快照並呼叫 InvalidateModelsFor
+	curSnap.Store(snap2)
+	c.InvalidateModelsFor(KindLLM, "p1")
+
+	// 放行舊請求完成，其結果不應污染 snap2 的快取
+	close(releaseOld)
+	if err := <-oldDone; err != nil {
+		t.Fatalf("old Models: %v", err)
+	}
+
+	res, err := c.Models(context.Background(), "p1", KindLLM)
+	if err != nil {
+		t.Fatalf("new Models: %v", err)
+	}
+	if res.Cached || len(res.Models) != 1 || res.Models[0].ID != "new-model-b" {
+		t.Fatalf("新快照應命中新端點且不被舊回應污染：res=%+v oldHits=%d newHits=%d", res, oldHits.Load(), newHits.Load())
+	}
+}
+
+// Round 1 Fix #7：短金鑰回顯掃描在長重複字串維持線性時間且即時響應 ctx 取消。
+func TestCredentialEchoShortKeyLinearAndContextCancel(t *testing.T) {
+	// 1) 取消的 context 應立即中斷並回報錯誤
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	models := []ModelInfo{{ID: strings.Repeat("xabx", 1000)}}
+	if err := checkCredentialEcho(cancelledCtx, "p-short", "ab", models, ""); err == nil {
+		t.Fatal("已取消的 context 應立即中止回顯掃描並回傳錯誤")
+	}
+
+	// 2) 大量重複片段上的短金鑰掃描應為 O(n)，遠快於 200ms
+	bigModels := make([]ModelInfo, 50)
+	chunk := strings.Repeat("xabx", 1000)
+	for i := range bigModels {
+		bigModels[i] = ModelInfo{ID: chunk, DisplayName: chunk}
+	}
+	start := time.Now()
+	if err := checkCredentialEcho(context.Background(), "p-short", "ab", bigModels, ""); err != nil {
+		t.Fatalf("非獨立 token 邊界不應誤報回顯：%v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("短金鑰回顯掃描耗時過久（疑似非線性）：%v", elapsed)
+	}
+}

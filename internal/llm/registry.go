@@ -199,7 +199,11 @@ func (r *Registry) ClientWithConfig(ctx context.Context, id string) (Client, Pro
 
 // ClientWithConfigAndVersion 同 ClientWithConfig，另外回傳快照當下的 ProviderVersion（供 Batch 交易內核對）。
 func (r *Registry) ClientWithConfigAndVersion(ctx context.Context, id string) (Client, ProviderConfig, ProviderVersion, func(), error) {
-	if snap := r.currentSnapshot(); snap != nil {
+	for {
+		snap := r.currentSnapshot()
+		if snap == nil {
+			break
+		}
 		entry, ok := snap.Entries[id]
 		if !ok {
 			return nil, ProviderConfig{}, ProviderVersion{}, func() {}, &errclass.Error{
@@ -214,6 +218,16 @@ func (r *Registry) ClientWithConfigAndVersion(ctx context.Context, id string) (C
 				Err: errclass.ErrNotConfigured,
 			}
 		}
+		limitKey := entry.Config.EffectiveLimitKey()
+		release := r.Limiter.Acquire(limitKey)
+		// 確認快照未在讀取與 Acquire 之間切換並觸發退場回收，避免晚到的請求在舊 key 上重建幽靈桶。
+		if cur := r.currentSnapshot(); cur != snap {
+			release()
+			if cur == nil || cur.Entries[id].Config.EffectiveLimitKey() != limitKey {
+				r.Limiter.DeleteKey(limitKey)
+			}
+			continue
+		}
 		var client Client
 		if r.NewClient != nil {
 			client = r.NewClient(entry.Config, entry.APIKey)
@@ -222,7 +236,6 @@ func (r *Registry) ClientWithConfigAndVersion(ctx context.Context, id string) (C
 		} else {
 			client = r.newHTTPClient(entry.Config, entry.APIKey)
 		}
-		release := r.Limiter.Acquire(entry.Config.EffectiveLimitKey())
 		ver := ProviderVersion{DefinedIn: entry.DefinedIn, Revision: entry.CredRev}
 		return client, entry.Config, ver, release, nil
 	}

@@ -917,6 +917,16 @@ describe("影音詳情：重新處理", () => {
       from: "correct",
       overrides: { stages: { correct: { model: "custom-model-x" } } },
     });
+
+    // 重新開啟重跑對話框應再次呼叫 effective-providers 取得最新 D5 合成結果（staleTime: 0）
+    await userEvent.click(screen.getByRole("button", { name: "重新處理…" }));
+    const dialog2 = await screen.findByRole("dialog", { name: "重新處理" });
+    await userEvent.selectOptions(within(dialog2).getByLabelText("從哪個步驟開始"), "correct");
+    await waitFor(() =>
+      expect(
+        api.calls("GET", "/api/items/item-1/effective-providers").length,
+      ).toBeGreaterThanOrEqual(2),
+    );
   });
 });
 

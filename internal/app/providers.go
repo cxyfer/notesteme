@@ -66,15 +66,24 @@ type ProviderCoordinator struct {
 	runner       toolexec.Runner
 	log          *slog.Logger
 
-	llmReg  *llm.Registry
-	catalog *providers.Catalog
+	llmReg     *llm.Registry
+	catalog    *providers.Catalog
+	sourceBase pipeline.Deps
 
 	// pipeline 在 pipeline.New 後由 AttachPipeline 注入（用於引用檢查與雙向 GEM-R1 驗證）。
 	pipeline *pipeline.Pipeline
 
-	writeMu sync.Mutex
-	snapSeq int64
-	runtime atomic.Pointer[providerRuntimeSnapshot]
+	writeMu  sync.Mutex
+	snapSeq  int64
+	limitSeq int64
+	runtime  atomic.Pointer[providerRuntimeSnapshot]
+}
+
+// nextConfigRev 在持有 writeMu 下分配程序內嚴格單調遞增的限流桶版本，
+// 不與資料庫 row version 混用，確保重啟後初次 PATCH 絕不與既有 bucket 鍵名碰撞。
+func (c *ProviderCoordinator) nextConfigRev() int64 {
+	c.limitSeq++
+	return c.limitSeq
 }
 
 // newProviderCoordinator 建立協調器並串接統一快照至 llmReg 與 catalog。
@@ -88,6 +97,7 @@ func newProviderCoordinator(
 	runner toolexec.Runner,
 	log *slog.Logger,
 	llmReg *llm.Registry,
+	sourceBase pipeline.Deps,
 ) *ProviderCoordinator {
 	c := &ProviderCoordinator{
 		store:        st,
@@ -99,6 +109,7 @@ func newProviderCoordinator(
 		runner:       runner,
 		log:          log,
 		llmReg:       llmReg,
+		sourceBase:   sourceBase,
 	}
 	c.catalog = &providers.Catalog{
 		ASR:          cfg.ASRProviders,
@@ -283,15 +294,22 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 		if err != nil {
 			return nil, nil, err
 		}
-		cfgRev := int64(1)
+		var cfgRev int64
 		var client *llm.HTTPClient
 		if prev != nil {
-			if pe, ok := prev.llm.Entries[id]; ok {
+			if pe, ok := prev.llm.Entries[id]; ok && pe.DefinedIn == st.definedIn &&
+				pe.APIKey == resolvedKey && pe.Config.Type == st.cfg.Type &&
+				pe.Config.BaseURL == st.cfg.BaseURL && pe.Config.Limits == st.cfg.Limits {
 				cfgRev = pe.ConfigRev
-				if pe.APIKey == resolvedKey && pe.Config.Type == st.cfg.Type && pe.Config.BaseURL == st.cfg.BaseURL {
-					client = pe.Client
-				}
+				client = pe.Client
+			} else if ok {
+				cfgRev = c.nextConfigRev()
+				retiredLimitKeys = append(retiredLimitKeys, pe.Config.EffectiveLimitKey())
+			} else {
+				cfgRev = c.nextConfigRev()
 			}
+		} else {
+			cfgRev = c.nextConfigRev()
 		}
 		cfg := st.cfg
 		cfg.LimitKey = fmt.Sprintf("%s@%d", id, cfgRev)
@@ -488,11 +506,29 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 
 	for _, dbp := range dbProviders {
 		if c.isShadowed(dbp.ID) {
-			if logShadowed && c.log != nil {
-				c.log.WarnContext(ctx, "DB 管理的 API provider 已被設定檔或內建項目遮蔽，略過載入",
-					slog.String("id", dbp.ID), slog.String("kind", dbp.Kind))
+			// Codex #3：若被設定檔同名遮蔽的 DB LLM provider 仍有開放中 Batch（submitted / cancelling），
+			// 在批次完成前保留原 DB 定義供 PollBatch 使用，避免改以新端點／金鑰輪詢誤走 abandonBatch。
+			keepForOpenBatch := false
+			if !skipDB && dbp.Kind == providers.KindLLM {
+				openBatches, berr := r.OpenBatchesByProvider(ctx, dbp.ID)
+				if berr != nil {
+					return nil, nil, berr
+				}
+				if len(openBatches) > 0 {
+					keepForOpenBatch = true
+					if logShadowed && c.log != nil {
+						c.log.WarnContext(ctx, "DB 管理的 LLM provider 尚有開放中批次，暫緩設定檔同名遮蔽直到批次結束",
+							slog.String("id", dbp.ID), slog.Int("open_batches", len(openBatches)))
+					}
+				}
 			}
-			continue
+			if !keepForOpenBatch {
+				if logShadowed && c.log != nil {
+					c.log.WarnContext(ctx, "DB 管理的 API provider 已被設定檔或內建項目遮蔽，略過載入",
+						slog.String("id", dbp.ID), slog.String("kind", dbp.Kind))
+				}
+				continue
+			}
 		}
 		var dbKey string
 		var hasDBKey bool
@@ -501,9 +537,9 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 			if err != nil {
 				return nil, nil, err
 			}
-			if ok && k != "" {
+			if ok {
 				dbKey = strings.TrimSpace(k)
-				hasDBKey = true
+				hasDBKey = dbKey != ""
 			}
 		}
 		official := providers.IsOfficialDefaultBaseURL(dbp.Kind, dbp.Type, dbp.BaseURL)
@@ -527,20 +563,23 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 
 		switch dbp.Kind {
 		case providers.KindLLM:
-			cfgRev := dbp.Version
+			var cfgRev int64
 			var client *llm.HTTPClient
 			if prev != nil {
-				if pe, ok := prev.llm.Entries[dbp.ID]; ok && pe.DefinedIn == providers.DefinedInDatabase {
-					if !changedLLMConfig[dbp.ID] && pe.CredRev == dbp.Version && pe.APIKey == resolvedKey &&
-						pe.Config.Type == dbp.Type && pe.Config.BaseURL == effURL &&
-						pe.Config.Limits.RPM == dbp.RPM && pe.Config.Limits.TPM == dbp.TPM {
-						cfgRev = pe.ConfigRev
-						client = pe.Client
-					} else {
-						cfgRev = nextRev
-						retiredLimitKeys = append(retiredLimitKeys, pe.Config.EffectiveLimitKey())
-					}
+				if pe, ok := prev.llm.Entries[dbp.ID]; ok && pe.DefinedIn == providers.DefinedInDatabase &&
+					!changedLLMConfig[dbp.ID] && pe.CredRev == dbp.Version && pe.APIKey == resolvedKey &&
+					pe.Config.Type == dbp.Type && pe.Config.BaseURL == effURL &&
+					pe.Config.Limits.RPM == dbp.RPM && pe.Config.Limits.TPM == dbp.TPM {
+					cfgRev = pe.ConfigRev
+					client = pe.Client
+				} else if ok {
+					cfgRev = c.nextConfigRev()
+					retiredLimitKeys = append(retiredLimitKeys, pe.Config.EffectiveLimitKey())
+				} else {
+					cfgRev = c.nextConfigRev()
 				}
+			} else {
+				cfgRev = c.nextConfigRev()
 			}
 			cfg := llm.ProviderConfig{
 				ID:       dbp.ID,
@@ -758,10 +797,10 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 		ResolvedKey: asrKeys[supadata.ID],
 	})
 
-	// DB providers（LLM 與 ASR）
+	// DB providers（LLM 與 ASR）；若因開放中 Batch 暫緩遮蔽，覆蓋同 (Kind, ID) 之既有項目避免重複列。
 	for _, m := range activeDB {
 		models, scoping, sver := scopeFor(providers.DefinedInDatabase, m.dbp.Kind, m.dbp.ID)
-		entries = append(entries, providers.CatalogEntry{
+		entry := providers.CatalogEntry{
 			Admin: providers.AdminInfo{
 				Info: providers.Info{
 					ID:            m.dbp.ID,
@@ -787,7 +826,18 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 			EffectiveBaseURL: m.effURL,
 			Pinger:           m.pinger,
 			ResolvedKey:      m.resolvedKey,
-		})
+		}
+		replaced := false
+		for i := range entries {
+			if entries[i].Admin.Kind == m.dbp.Kind && entries[i].Admin.ID == m.dbp.ID {
+				entries[i] = entry
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			entries = append(entries, entry)
+		}
 	}
 
 	kindOrder := providers.KindOrder()
@@ -809,6 +859,7 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 			Entries: llmEntries,
 		},
 		sources: pipeline.NewSourcesSnapshot(pipeline.SourceClients{
+			Base:         c.sourceBase,
 			Supadata:     supadataClient,
 			Groq:         groqClient,
 			Whisper1:     whisperClient,
@@ -1105,8 +1156,12 @@ func (c *ProviderCoordinator) createProvider(ctx context.Context, req api.Provid
 	var sealed secrets.SealedKey
 	hasKey := req.APIKey != ""
 	if hasKey {
+		trimmedKey := strings.TrimSpace(req.APIKey)
+		if trimmedKey == "" {
+			return api.AdminProviderConfig{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
+		}
 		var err error
-		sealed, err = c.services.SealDBProviderKey(req.ID, req.APIKey)
+		sealed, err = c.services.SealDBProviderKey(req.ID, trimmedKey)
 		if errors.Is(err, secrets.ErrInvalidAPIKey) {
 			return api.AdminProviderConfig{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
 		}
@@ -1197,8 +1252,12 @@ func (c *ProviderCoordinator) createProvider(ctx context.Context, req api.Provid
 func (c *ProviderCoordinator) updateProvider(ctx context.Context, id, kind string, req api.ProviderUpdateRequest) (api.AdminProviderConfig, error) {
 	var sealed secrets.SealedKey
 	if req.APIKey != nil && *req.APIKey != "" {
+		trimmedKey := strings.TrimSpace(*req.APIKey)
+		if trimmedKey == "" {
+			return api.AdminProviderConfig{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
+		}
 		var err error
-		sealed, err = c.services.SealDBProviderKey(id, *req.APIKey)
+		sealed, err = c.services.SealDBProviderKey(id, trimmedKey)
 		if errors.Is(err, secrets.ErrInvalidAPIKey) {
 			return api.AdminProviderConfig{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
 		}
@@ -1333,9 +1392,9 @@ func (c *ProviderCoordinator) updateProvider(ctx context.Context, id, kind strin
 			}
 		}
 
-		// 變更 LLM 協定類型時，交易內執行完整雙向 GEM-R1 合成驗證
+		// 變更 LLM 協定類型時，交易內執行完整雙向 GEM-R1 合成驗證（帶入舊類型避免無關 Profile 笛卡兒積誤殺）
 		if cur.Kind == providers.KindLLM && next.Type != cur.Type && c.pipeline != nil {
-			if err := c.pipeline.ValidateLLMTypeChangeIn(ctx, tx, id, next.Type); err != nil {
+			if err := c.pipeline.ValidateLLMTypeChangeIn(ctx, tx, id, cur.Type, next.Type); err != nil {
 				return err
 			}
 		}
@@ -1410,7 +1469,24 @@ func (c *ProviderCoordinator) deleteProvider(ctx context.Context, id, kind, sour
 				return api.ErrProviderNotFound
 			}
 			targetKind = dbp.Kind
-			// 若未被設定檔遮蔽，執行完整引用檢查；已被遮蔽之舊 DB 紀錄允許獨立清理。
+			// 即使被設定檔遮蔽，若該 DB LLM provider 尚有開放中 Batch 亦禁止清理，確保 PollBatch 維持原端點與金鑰。
+			if dbp.Kind == providers.KindLLM {
+				openBatches, err := tx.OpenBatchesByProvider(ctx, id)
+				if err != nil {
+					return err
+				}
+				if len(openBatches) > 0 {
+					used := make([]string, len(openBatches))
+					for i, bid := range openBatches {
+						used[i] = "batch:" + bid
+					}
+					return &api.ProviderInUseError{
+						Message: "這個 provider 正被其他設定或進行中的工作使用，無法刪除。",
+						UsedBy:  used,
+					}
+				}
+			}
+			// 若未被設定檔遮蔽，執行完整引用檢查；已被遮蔽且無開放中批次之舊 DB 紀錄允許獨立清理。
 			if !c.isShadowed(id) && c.pipeline != nil {
 				users, err := c.pipeline.ProviderUsersIn(ctx, tx, dbp.Kind, id)
 				if err != nil {
@@ -1613,6 +1689,8 @@ func mapCatalogErr(err error) error {
 		return &api.ProviderInvalidError{Message: providers.ErrHTTPRequiresPrivate.Error()}
 	case errors.Is(err, providers.ErrInvalidBaseURL):
 		return &api.ProviderInvalidError{Message: "請求包含不支援的欄位或格式不正確。"}
+	case errors.Is(err, providers.ErrInvalidAPIKey):
+		return &api.ProviderInvalidError{Message: providers.ErrInvalidAPIKey.Error()}
 	default:
 		return err
 	}

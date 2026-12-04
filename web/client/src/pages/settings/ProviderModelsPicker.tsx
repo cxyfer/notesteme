@@ -41,8 +41,12 @@ export function ProviderModelsPicker({
   const abortRef = useRef<AbortController | null>(null);
   const fetchSeqRef = useRef(0);
   const prevParamsKeyRef = useRef(paramsKey);
+  const onDiscoveredRef = useRef(onDiscovered);
+  useEffect(() => {
+    onDiscoveredRef.current = onDiscovered;
+  }, [onDiscovered]);
 
-  // 參數變更時中止過期探索請求並清除舊遠端結果
+  // 參數變更時中止過期探索請求並清除舊遠端結果（同時通知外層清空過期候選）
   useEffect(() => {
     if (prevParamsKeyRef.current !== paramsKey) {
       prevParamsKeyRef.current = paramsKey;
@@ -53,6 +57,7 @@ export function ProviderModelsPicker({
       setRemoteModels([]);
       setLatencyMs(null);
       setFetchError(undefined);
+      onDiscoveredRef.current?.([]);
     }
   }, [paramsKey]);
 

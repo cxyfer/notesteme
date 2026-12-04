@@ -131,7 +131,8 @@ function RerunForm({
   const untouched = !until && !profile && !provider && !model && !prompt && !chunksText.trim();
   const knownUsd = estimate && estimate.from === from && untouched ? estimate.usd : null;
 
-  // 以後端即時 D5 合成端點作為單一真相來源，不查 admin API、不依賴歷史 /runs 快照。
+  // 以後端即時 D5 合成端點作為單一真相來源，不查 admin API、不依賴歷史 /runs 快照；
+  // 每次重開對話框或切換處理方案時強制取最新合成結果，避免全域／頻道設定變更後顯示過期預設值。
   const effectiveProvidersQuery = useQuery({
     queryKey: queryKeys.items.effectiveProviders(itemId, profile || undefined),
     queryFn: ({ signal }) =>
@@ -142,7 +143,8 @@ function RerunForm({
           signal,
         },
       ),
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchOnMount: "always",
     enabled: isLlm,
     retry: false,
   });
@@ -163,13 +165,17 @@ function RerunForm({
   const promptList = (prompts.data?.prompts ?? []).filter((p) => p.kind === from);
   const chosenPrompt = promptList.find((p) => p.id === prompt);
 
-  // provider 的建議值：處理方案設定中出現過的 provider
+  // provider 的建議值：處理方案中非 Gemini 專用筆記步驟出現過的 provider（遵守 GEM-R1）
   const providerHints = useMemo(() => {
     const set = new Set<string>();
     for (const p of profiles.data?.profiles ?? []) {
-      const st = (p.config as { stages?: Record<string, { provider?: unknown }> }).stages;
-      for (const v of Object.values(st ?? {}))
-        if (typeof v?.provider === "string" && v.provider) set.add(v.provider);
+      const st = (p.config as { stages?: Record<string, { engine?: unknown; provider?: unknown }> })
+        .stages;
+      for (const [stageName, v] of Object.entries(st ?? {})) {
+        if (stageName === "note" && v?.engine === "gemini") continue;
+        if (typeof v?.provider === "string" && v.provider && v.provider.toLowerCase() !== "gemini")
+          set.add(v.provider);
+      }
     }
     return [...set].sort();
   }, [profiles.data]);
