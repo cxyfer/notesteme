@@ -585,7 +585,10 @@ function LlmStageFields({ stage, draft, update, errors, prompts }: StepCtx & { s
   const written = isObject(getPath(draft, base));
   const exec = stageExecutor(draft, stage);
   const provider = str(getPath(draft, `${base}.provider`));
-  const modelSuggestions = useProviderModels(exec === "api" ? provider : undefined);
+  const allowGemini = stage === "note" && str(getPath(draft, P.noteEngine)) !== "pipeline";
+  const modelSuggestions = useProviderModels(exec === "api" ? provider : undefined, {
+    allowGemini,
+  });
   const ref = str(getPath(draft, `${base}.prompt`));
   const parsed = ref ? parsePromptRef(ref) : undefined;
   const candidates = prompts.filter((p) => p.kind === stage);

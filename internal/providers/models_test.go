@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,6 +55,14 @@ func TestModelsLLMProviders(t *testing.T) {
 				{"id":"gpt-4o-transcribe"},
 				{"id":"gpt-4o-mini-tts"},
 				{"id":"gpt-4o-realtime-preview"},
+				{"id":"gpt-3.5-turbo"},
+				{"id":"gpt-4-turbo"},
+				{"id":"gpt-4-0613"},
+				{"id":"gpt-4-1106-preview"},
+				{"id":"gpt-4"},
+				{"id":"chatgpt-4o-latest"},
+				{"id":"gpt-4o-audio-preview"},
+				{"id":"gpt-4o-search-preview"},
 				{"id":"custom-llama-3"}
 			]}`))
 		case "/v1beta/models":
@@ -134,7 +143,7 @@ func TestModelsASRAndNonRemoteProviders(t *testing.T) {
 		case "/openai/v1/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-large-v3-turbo"},{"id":"llama-3.3-70b-versatile"}]}`))
 		case "/v1/models":
-			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-1"},{"id":"gpt-4.1"}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"whisper-1"},{"id":"gpt-4o-transcribe"},{"id":"gpt-4.1"}]}`))
 		case "/compat/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"faster-whisper-large"},{"id":"custom-asr-v1"}]}`))
 		case "/mistral/v1/models":
@@ -309,6 +318,9 @@ func TestModels401EvictsCache(t *testing.T) {
 func TestModelsGemini400InvalidKeyAndStaleInflightGen(t *testing.T) {
 	inFlightStarted := make(chan struct{})
 	releaseInFlight := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(releaseInFlight) }) }
+	var failOldWith401 bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1beta/models":
@@ -318,6 +330,10 @@ func TestModelsGemini400InvalidKeyAndStaleInflightGen(t *testing.T) {
 			if r.Header.Get("Authorization") == "Bearer sk-old" {
 				close(inFlightStarted)
 				<-releaseInFlight
+				if failOldWith401 {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
 				_, _ = w.Write([]byte(`{"data":[{"id":"stale-model"}]}`))
 				return
 			}
@@ -325,6 +341,7 @@ func TestModelsGemini400InvalidKeyAndStaleInflightGen(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	defer closeRelease()
 
 	storedKey := "sk-old"
 	reg := llm.NewRegistry(map[string]llm.ProviderConfig{
@@ -342,7 +359,30 @@ func TestModelsGemini400InvalidKeyAndStaleInflightGen(t *testing.T) {
 		t.Errorf("gemini 400 message = %q", ce.Message)
 	}
 
-	// 慢速舊金鑰請求在 InvalidateModels 之後才完成時，不可寫入快取或覆蓋新金鑰的快取。
+	// Test 遇到 401/403 時也會清除快取。
+	storedKey = "sk-fresh"
+	if res, err := c.Models(context.Background(), "openai", KindLLM); err != nil || res.Cached {
+		t.Fatalf("seed cache = %+v err=%v", res, err)
+	}
+	failOldWith401 = true
+	inFlightStarted = make(chan struct{})
+	releaseInFlight = make(chan struct{})
+	releaseOnce = sync.Once{}
+	storedKey = "sk-old"
+	closeRelease()
+	if _, err := c.Test(context.Background(), "openai", KindLLM); err == nil {
+		t.Fatal("expected Test 401")
+	}
+	storedKey = "sk-fresh"
+	if res, err := c.Models(context.Background(), "openai", KindLLM); err != nil || res.Cached {
+		t.Fatalf("expected cache evicted by Test 401, got %+v err=%v", res, err)
+	}
+
+	// 慢速舊金鑰請求在 InvalidateModels 之後才完成（無論 200 或 401）時，不可寫入或刪掉新金鑰快取。
+	inFlightStarted = make(chan struct{})
+	releaseInFlight = make(chan struct{})
+	releaseOnce = sync.Once{}
+	storedKey = "sk-old"
 	doneOld := make(chan error, 1)
 	go func() {
 		_, err := c.Models(context.Background(), "openai", KindLLM)
@@ -355,13 +395,13 @@ func TestModelsGemini400InvalidKeyAndStaleInflightGen(t *testing.T) {
 	if err != nil || fresh.Cached || fresh.Models[0].ID != "fresh-model" {
 		t.Fatalf("fresh = %+v err=%v", fresh, err)
 	}
-	close(releaseInFlight)
-	if err := <-doneOld; err != nil {
-		t.Fatalf("old request err = %v", err)
+	closeRelease()
+	if err := <-doneOld; err == nil {
+		t.Fatalf("expected 401 from stale request")
 	}
 	cachedFresh, err := c.Models(context.Background(), "openai", KindLLM)
 	if err != nil || !cachedFresh.Cached || cachedFresh.Models[0].ID != "fresh-model" {
-		t.Fatalf("stale request overwrote cache: %+v err=%v", cachedFresh, err)
+		t.Fatalf("stale request disturbed cache: %+v err=%v", cachedFresh, err)
 	}
 }
 

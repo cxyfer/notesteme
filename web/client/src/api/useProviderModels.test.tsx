@@ -76,4 +76,35 @@ describe("useProviderModels", () => {
     await qc.invalidateQueries({ queryKey: ["provider-models"] });
     await waitFor(() => expect(result.current).toEqual([]));
   });
+
+  it("非 stages.note 場景抑制 Gemini 模型建議（GEM-R1）", async () => {
+    const api = mockApi({
+      "GET /api/providers/{id}/models": (req) => ({
+        provider: req.params.id,
+        kind: "llm",
+        models: [{ id: "gemini-2.5-flash" }],
+        cached: false,
+      }),
+    });
+    const qc = createQueryClient();
+    qc.setQueryData(["providers"], {
+      providers: [{ id: "my-gem", type: "gemini", kind: "llm" }],
+    });
+    const w = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result: blockedBuiltin } = renderHook(() => useProviderModels("gemini"), {
+      wrapper: w,
+    });
+    const { result: blockedCustom } = renderHook(() => useProviderModels("my-gem"), { wrapper: w });
+    expect(blockedBuiltin.current).toEqual([]);
+    expect(blockedCustom.current).toEqual([]);
+    expect(api.calls("GET", "/api/providers/{id}/models")).toHaveLength(0);
+
+    const { result: allowedNote } = renderHook(
+      () => useProviderModels("gemini", { allowGemini: true }),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(allowedNote.current).toEqual([{ id: "gemini-2.5-flash" }]));
+  });
 });

@@ -75,9 +75,29 @@ func (c *Catalog) InvalidateModels(id string) {
 	}
 }
 
+func (c *Catalog) currentModelsGen() uint64 {
+	c.modelsMu.Lock()
+	defer c.modelsMu.Unlock()
+	return c.modelsGen
+}
+
 func (c *Catalog) evictModels(kind, id string) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
+	c.modelsGen++
+	for k := range c.modelsCache {
+		if k.kind == kind && k.id == id {
+			delete(c.modelsCache, k)
+		}
+	}
+}
+
+func (c *Catalog) evictModelsIfGen(gen uint64, kind, id string) {
+	c.modelsMu.Lock()
+	defer c.modelsMu.Unlock()
+	if c.modelsGen != gen {
+		return
+	}
 	c.modelsGen++
 	for k := range c.modelsCache {
 		if k.kind == kind && k.id == id {
@@ -100,9 +120,11 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 		now = time.Now
 	}
 
+	// 在讀取金鑰前先取得世代計數，避免讀取與使快取失效交錯時把舊金鑰的結果寫回快取。
+	gen := c.currentModelsGen()
 	req, format, hasRemote, err := c.modelsRequest(ctx, in)
 	if err != nil {
-		c.evictModels(in.Kind, in.ID)
+		c.evictModelsIfGen(gen, in.Kind, in.ID)
 		return ModelsResult{}, err
 	}
 	if !hasRemote {
@@ -110,8 +132,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	}
 
 	cacheKey := modelsCacheKey{kind: in.Kind, id: in.ID, keyHash: requestKeyHash(req)}
-	cached, gen, ok := c.cachedModels(cacheKey, now())
-	if ok {
+	if cached, ok := c.cachedModels(gen, cacheKey, now()); ok {
 		return ModelsResult{Provider: in.ID, Kind: in.Kind, Models: cached, Cached: true}, nil
 	}
 
@@ -126,7 +147,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	if err != nil {
 		var ce *errclass.Error
 		if errors.As(err, &ce) && ce.Class == errclass.ClassNeedsAction {
-			c.evictModels(in.Kind, in.ID)
+			c.evictModelsIfGen(gen, in.Kind, in.ID)
 		}
 		return ModelsResult{}, err
 	}
@@ -249,23 +270,22 @@ func requestKeyHash(req *http.Request) [32]byte {
 	return sha256.Sum256([]byte(key))
 }
 
-func (c *Catalog) cachedModels(key modelsCacheKey, now time.Time) ([]ModelInfo, uint64, bool) {
+func (c *Catalog) cachedModels(gen uint64, key modelsCacheKey, now time.Time) ([]ModelInfo, bool) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
-	gen := c.modelsGen
-	if c.modelsCache == nil {
-		return nil, gen, false
+	if c.modelsGen != gen || c.modelsCache == nil {
+		return nil, false
 	}
 	entry, ok := c.modelsCache[key]
 	if !ok {
-		return nil, gen, false
+		return nil, false
 	}
 	elapsed := now.Sub(entry.fetchedAt)
 	if elapsed < 0 || elapsed >= ModelsCacheTTL {
 		delete(c.modelsCache, key)
-		return nil, gen, false
+		return nil, false
 	}
-	return slices.Clone(entry.models), gen, true
+	return slices.Clone(entry.models), true
 }
 
 func (c *Catalog) storeCachedModels(gen uint64, key modelsCacheKey, models []ModelInfo, now time.Time) {
@@ -375,10 +395,10 @@ func normalizeModels(raw []ModelInfo, in Info, format modelsFormat, deps []Depre
 			continue
 		}
 		if format == formatOpenAI {
-			if in.Kind == KindLLM && isNonChatOpenAIModel(id) {
+			if in.Kind == KindLLM && isNonChatOpenAIModel(id, in.DefinedIn == DefinedInBuiltin) {
 				continue
 			}
-			if in.Kind == KindASR && in.DefinedIn == DefinedInBuiltin && !isBuiltinASRModel(id) {
+			if in.Kind == KindASR && in.DefinedIn == DefinedInBuiltin && !isBuiltinASRModel(in.ID, id) {
 				continue
 			}
 		}
@@ -406,8 +426,8 @@ func normalizeModels(raw []ModelInfo, in Info, format modelsFormat, deps []Depre
 }
 
 // isNonChatOpenAIModel 過濾 OpenAI /models 回傳的非聊天模型（embedding、TTS、圖片、Whisper、即時語音、轉錄等），
-// 同時保留自訂或本地端點回傳的任意模型 ID。
-func isNonChatOpenAIModel(id string) bool {
+// 對內建 OpenAI provider 並排除不支援 json_schema Structured Outputs 的舊型號，同時保留自訂或本地端點回傳的模型 ID。
+func isNonChatOpenAIModel(id string, builtin bool) bool {
 	lower := strings.ToLower(id)
 	if lower == "babbage-002" || lower == "davinci-002" {
 		return true
@@ -429,12 +449,38 @@ func isNonChatOpenAIModel(id string) bool {
 			return true
 		}
 	}
+	if !builtin {
+		return false
+	}
+	for _, sub := range []string{"-audio", "-search"} {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	if lower == "gpt-4" {
+		return true
+	}
+	for _, prefix := range []string{
+		"gpt-3.5-",
+		"gpt-4-turbo",
+		"gpt-4-0",
+		"gpt-4-1106",
+		"chatgpt-",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
 	return false
 }
 
-// isBuiltinASRModel 將內建 ASR provider（groq、whisper-1）的模型清單限縮為語音轉錄模型。
-func isBuiltinASRModel(id string) bool {
+// isBuiltinASRModel 將內建 ASR provider 的模型清單限縮為對應執行器支援的語音轉錄模型：
+// 內建 whisper-1 固定送出 response_format=verbose_json，僅保留 whisper 系列；groq 保留 whisper 與 transcribe。
+func isBuiltinASRModel(providerID, id string) bool {
 	lower := strings.ToLower(id)
+	if providerID == IDWhisper1 {
+		return strings.Contains(lower, "whisper")
+	}
 	return strings.Contains(lower, "whisper") || strings.Contains(lower, "transcribe")
 }
 

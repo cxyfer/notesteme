@@ -302,6 +302,10 @@ func (c *Catalog) Test(ctx context.Context, id, kind string) (Result, error) {
 		return Result{}, ErrNotTestable
 	}
 	if err != nil {
+		var ce *errclass.Error
+		if errors.As(err, &ce) && ce.Class == errclass.ClassNeedsAction {
+			c.evictModels(in.Kind, in.ID)
+		}
 		return Result{}, err
 	}
 	return Result{Latency: now().Sub(start), Message: "連線成功。"}, nil
