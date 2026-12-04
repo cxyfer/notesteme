@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cxyfer/notesteme/internal/clock"
+	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/hubclient"
 	"github.com/cxyfer/notesteme/internal/llm"
@@ -21,6 +22,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/notify"
 	"github.com/cxyfer/notesteme/internal/pathguard"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
+	"github.com/cxyfer/notesteme/internal/source/cmdasr"
 	"github.com/cxyfer/notesteme/internal/source/groq"
 	"github.com/cxyfer/notesteme/internal/source/mistral"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
@@ -78,6 +80,14 @@ type Mistral interface {
 	MaxDurationS() float64
 }
 
+// CommandASR 是設定檔中 type 為 command 的語音轉錄來源（*cmdasr.Client 實作它）；測試可以替換。
+type CommandASR interface {
+	Transcribe(ctx context.Context, audioPath, dir, langHint string) (*cmdasr.Result, error)
+	TimingGranularity() string
+	Spec() config.ASRProvider
+	CacheIdentity() string
+}
+
 // Deps 是 Pipeline 的依賴。
 type Deps struct {
 	Store *store.Store
@@ -97,6 +107,10 @@ type Deps struct {
 	Whisper1 Groq
 	// Mistral 是設定檔 asr.providers 中 type 為 mistral 的語音轉錄來源，以 provider id 為 key。
 	Mistral map[string]Mistral
+	// OpenAICompat 是設定檔 asr.providers 中 type 為 openai-compatible 的語音轉錄來源，以 provider id 為 key。
+	OpenAICompat map[string]Groq
+	// CommandASR 是設定檔 asr.providers 中 type 為 command 的語音轉錄來源，以 provider id 為 key。
+	CommandASR map[string]CommandASR
 	// HTTP 是對外 HTTP 的 client（netguard 的 Transport，ADR-0014）；nil 時辨識網址不會抓取任何內容。
 	HTTP *http.Client
 	// CheckURL 在不連線的情況下預檢網址的目的地會不會被封鎖（netguard.CheckURL）；新增 Podcast 單集時用來提早回報（GRD-R2）。
@@ -157,15 +171,17 @@ type Pipeline struct {
 	bili    Bilibili
 	// fetchers 是可以執行的 fallback 來源（SRC-R3），依來源 ID。
 	fetchers map[string]fallbackFetcher
-	// asr 是已註冊的內建 ASR 來源規格，給估價與重跑估算使用（依來源 ID）。
-	asr     map[string]asrSpec
-	mistral map[string]Mistral
-	http    *http.Client
-	checkFn func(ctx context.Context, rawURL string) error
-	media   *media.Tool
-	files   *pathguard.Guard
-	wake    func()
-	version string
+	// asr 是已註冊的內建與 OpenAI 相容 ASR 來源規格，給估價與重跑估算使用（依來源 ID）。
+	asr          map[string]asrSpec
+	mistral      map[string]Mistral
+	openAICompat map[string]Groq
+	commandASR   map[string]CommandASR
+	http         *http.Client
+	checkFn      func(ctx context.Context, rawURL string) error
+	media        *media.Tool
+	files        *pathguard.Guard
+	wake         func()
+	version      string
 	// trashRetention 是垃圾桶保留的時間（已套用預設值）。
 	trashRetention time.Duration
 	// tasks 結束永久刪除時殘留的任務（DEL-R6）；可以是 nil，見 SetTaskCanceller。
@@ -246,7 +262,25 @@ func New(d Deps) *Pipeline {
 			}
 		}
 	}
-	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
+	var openAICompatClients map[string]Groq
+	if len(d.OpenAICompat) > 0 {
+		openAICompatClients = make(map[string]Groq, len(d.OpenAICompat))
+		for k, v := range d.OpenAICompat {
+			if v != nil {
+				openAICompatClients[k] = v
+			}
+		}
+	}
+	var commandClients map[string]CommandASR
+	if len(d.CommandASR) > 0 {
+		commandClients = make(map[string]CommandASR, len(d.CommandASR))
+		for k, v := range d.CommandASR {
+			if v != nil {
+				commandClients[k] = v
+			}
+		}
+	}
+	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, openAICompat: openAICompatClients, commandASR: commandClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
 		hub: d.Hub, hubPrecheck: d.HubPrecheck, secretValues: d.SecretValues}
 }
 

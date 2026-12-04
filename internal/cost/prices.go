@@ -6,7 +6,7 @@
 package cost
 
 // PricesAsOf 是內建計價表最後一次對照 provider 公開價格的日期（YYYY-MM-DD）。
-const PricesAsOf = "2026-11-21"
+const PricesAsOf = "2026-12-04"
 
 // UnitAudioHour 是以音訊長度（小時）計價的單位。
 const UnitAudioHour = "audio_hour"
@@ -30,6 +30,7 @@ var builtin = []Price{
 	{Provider: "groq", Model: "whisper-large-v3-turbo", Unit: UnitAudioHour, USDPerUnit: 0.04},
 	{Provider: "groq", Model: "whisper-large-v3", Unit: UnitAudioHour, USDPerUnit: 0.111},
 	{Provider: "openai", Model: "whisper-1", Unit: UnitAudioHour, USDPerUnit: 0.36},
+	{Provider: "mistral", Model: "voxtral-mini-transcribe-3", Unit: UnitAudioHour, USDPerUnit: 0.18},
 }
 
 // Lookup 查詢內建單價；表中沒有（未知的 model 或單位）時 ok 為 false。

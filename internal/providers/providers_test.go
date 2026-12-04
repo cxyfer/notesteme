@@ -69,8 +69,8 @@ func TestListIncludesBuiltinsAndConfig(t *testing.T) {
 		if in.Deprecations == nil {
 			t.Errorf("%s：deprecations 是 nil", in.ID)
 		}
-		if in.ID == "oai-asr" && (in.Testable || in.UntestableReason == "") {
-			t.Errorf("openai-compatible 不該提供測試：%+v", in)
+		if in.ID == "oai-asr" && (!in.Testable || in.UntestableReason != "") {
+			t.Errorf("openai-compatible 應該可以測試：%+v", in)
 		}
 		if in.ID == "voxtral" && !in.Testable {
 			t.Errorf("mistral provider 應該可以測試：%+v", in)
@@ -371,15 +371,42 @@ func TestCommandIsCheckedButNotRun(t *testing.T) {
 }
 
 func TestNotFoundAndNotTestable(t *testing.T) {
-	c := &Catalog{ASR: map[string]config.ASRProvider{"oai": {Type: config.ASRTypeOpenAICompatible}}}
+	c := &Catalog{ASR: map[string]config.ASRProvider{"future": {Type: "unknown-future"}}}
 	if _, err := c.Test(context.Background(), "nope", ""); !errors.Is(err, ErrNotFound) {
 		t.Errorf("nope：%v", err)
 	}
-	if _, err := c.Test(context.Background(), "oai", ""); !errors.Is(err, ErrNotTestable) {
-		t.Errorf("oai：%v", err)
+	if _, err := c.Test(context.Background(), "future", ""); !errors.Is(err, ErrNotTestable) {
+		t.Errorf("future：%v", err)
 	}
-	if _, err := c.Test(context.Background(), "oai", KindLLM); !errors.Is(err, ErrNotFound) {
-		t.Errorf("oai 指定 llm：%v", err)
+	if _, err := c.Test(context.Background(), "future", KindLLM); !errors.Is(err, ErrNotFound) {
+		t.Errorf("future 指定 llm：%v", err)
+	}
+}
+
+func TestOpenAICompatibleProviderTest(t *testing.T) {
+	var gotAuth, gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotPath = r.Header.Get("Authorization"), r.URL.Path
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer srv.Close()
+
+	c := &Catalog{
+		ASR: map[string]config.ASRProvider{"speaches": {ID: "speaches", Type: config.ASRTypeOpenAICompatible, BaseURL: srv.URL + "/v1"}},
+		OpenAICompatible: map[string]Pinger{
+			"speaches": &groq.Client{ID: "speaches", Name: "ASR provider speaches", BaseURL: srv.URL + "/v1", APIKey: testKey},
+		},
+		HTTP: srv.Client(),
+	}
+	res, err := c.Test(context.Background(), "speaches", KindASR)
+	if err != nil || res.Message != "連線成功。" || gotPath != "/v1/models" || gotAuth != "Bearer "+testKey {
+		t.Fatalf("speaches test = %+v, err=%v, path=%q, auth=%q", res, err, gotPath, gotAuth)
+	}
+
+	c.OpenAICompatible = map[string]Pinger{"speaches": &groq.Client{ID: "speaches", Name: "ASR provider speaches", BaseURL: srv.URL + "/v1"}}
+	_, err = c.Test(context.Background(), "speaches", KindASR)
+	if ce := needsAction(t, err); !strings.Contains(ce.Message, "speaches") || !slices.Equal(ce.Actions, []string{ActionSetAPIKey}) {
+		t.Errorf("沒有 key：%v", ce)
 	}
 }
 

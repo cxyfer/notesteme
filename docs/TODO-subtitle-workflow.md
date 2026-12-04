@@ -31,7 +31,7 @@
    - 開放 `executor: agent` 認領與回交 `proofread` 任務，並統一雙語校對輸入／輸出契約與驗證守衛。
 3. **Web UI「初譯 vs 校對」Diff 檢視與 `reflection` 面板**
    - 在影音詳情頁的字幕檢視區新增 `translated` 與 `proofread` 的逐句 Diff 模式，並保留／呈現每句反思摘要（`reflection`）供人工審校。
-4. **本機 ASR 執行器接線（`config/asr.go` 的 `command` / `openai-compatible`）**
-   - 將 `internal/config/asr.go` 已定義的 `command` 與 `openai-compatible` 結構接上 `internal/pipeline/asr.go` 執行器，支援自架 Whisper 或本機轉錄工具從無字幕影片擷取原文。
+4. **本機 ASR 執行器接線（`config/asr.go` 的 `command` / `openai-compatible`）**（已完成）
+   - 已實作 `internal/source/cmdasr`（支援 `whisperx-json`、`srt`、`vtt`、`notesteme-cues+json`，嚴格環境隔離與 `os.OpenRoot` 沙盒讀檔），並將 `command` 與 `openai-compatible` 接上 `app`、`providers`（含 `Testable: true`）、`secrets`（`/api/settings/services`）與 `pipeline`（`ResourceASR`、`asr_providers` 快取命名空間、`Estimate`/`EstimateRerun`）。
 5. **先純字幕、後補掛影音（Attach & Re-time）**
    - 允許既有 `sub:...` 純字幕項目事後關聯本機或線上影音來源，並視需要重新對齊時間軸（silence alignment）或啟用畫面擷取與播放預覽。

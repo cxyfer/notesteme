@@ -283,6 +283,41 @@ Feature: Configuration and secrets
       """
     And the response does not contain "notesteme-no-such-asr"
 
+  @M1 @SEC-06 @SEC-R11
+  Scenario: A configured openai-compatible ASR provider is testable and accepts a service key
+    Given the config file contains:
+      """
+      asr:
+        providers:
+          speaches:
+            type: openai-compatible
+            base_url: https://speaches.example.com/v1
+            model: faster-whisper-small
+      """
+    And the server is running
+    And the owner is signed in
+    When the owner sends "GET /api/providers/speaches"
+    Then the response status is 200
+    And the response contains:
+      """
+      { "id": "speaches", "type": "openai-compatible", "kind": "asr", "defined_in": "config_file", "testable": true }
+      """
+    When the owner sends "POST /api/providers/speaches/test"
+    Then the response status is 409
+    And the response contains:
+      """
+      { "code": "needs_action", "message": "ASR provider speaches 沒有設定 API key。", "actions": ["設定 API key"] }
+      """
+    When the owner sends "PUT /api/settings/services" with:
+      """
+      { "providers": { "speaches": { "api_key": "sp_secret_4321" } } }
+      """
+    Then the response status is 200
+    And the response contains:
+      """
+      { "providers": { "speaches": { "api_key_last4": "4321" } } }
+      """
+
   @M1 @SEC-07 @SEC-R12
   Scenario: The cookie status shows when each cookie last worked, never its content
     Given the clock is at "2026-11-25T08:00:00Z"

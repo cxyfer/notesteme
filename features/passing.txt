@@ -309,6 +309,7 @@ SEC-config-secrets.feature: Testing a provider sends one authenticated request t
 SEC-config-secrets.feature: Testing a provider without an API key asks for one
 SEC-config-secrets.feature: A provider failure during the test is reported as an upstream failure
 SEC-config-secrets.feature: A command provider is checked without being run
+SEC-config-secrets.feature: A configured openai-compatible ASR provider is testable and accepts a service key
 SEC-config-secrets.feature: The cookie status shows when each cookie last worked, never its content
 SEC-config-secrets.feature: A cookie that no longer signs in is marked expired until it is uploaded again
 SEC-config-secrets.feature: Reading the cookie status needs the admin scope

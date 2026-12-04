@@ -235,6 +235,9 @@ func (p *Pipeline) isASRSource(sourceID string) bool {
 }
 
 func (p *Pipeline) isPaidSource(sourceID string) bool {
+	if p != nil && p.commandASR[sourceID] != nil {
+		return false
+	}
 	if paidSource(sourceID) {
 		return true
 	}

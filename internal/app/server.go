@@ -288,6 +288,9 @@ func (s *Server) startPipeline(ctx context.Context, env Env, cfg *config.Config,
 		// 本機影音（ING-05）：ffprobe／ffmpeg 與 yt-dlp 共用 runner 與工具位置。
 		Media: media.New(runner, tools),
 		Files: s.fileGuard(),
+		// git、hook 與 command ASR 經同一個 runner；環境變數由各自依規則挑選。
+		Runner: runner,
+		Env:    env.Vars,
 	}
 	if env.Test != nil {
 		deps.ImplVersions = env.Test.ImplVersions

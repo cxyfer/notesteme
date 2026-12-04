@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
 	"github.com/cxyfer/notesteme/internal/source/groq"
@@ -72,7 +73,7 @@ func TestEstimateWithPlatformCaptionsHasNoASRCost(t *testing.T) {
 	if it.Ref != "yt:abc123xxxxx" || it.Title != "PostgreSQL in 100 Seconds" || !near(it.DurationS, 600) || it.RequiresCookie || it.AlreadyInLibrary {
 		t.Errorf("item = %+v", it)
 	}
-	if est.TotalUSD != 0 || est.Currency != "USD" || est.PricesAsOf != "2026-11-21" || len(est.Notes) != 0 {
+	if est.TotalUSD != 0 || est.Currency != "USD" || est.PricesAsOf != cost.PricesAsOf || len(est.Notes) != 0 {
 		t.Errorf("est = %+v", est)
 	}
 	if g.calls() != 0 || sd.calls() != 0 {

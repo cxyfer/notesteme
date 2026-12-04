@@ -149,6 +149,11 @@ func openCore(ctx context.Context, env Env, opts coreOpts) (*Server, error) {
 		return nil, err
 	}
 	s.services = secrets.NewServices(s.store, s.keys)
+	for id, p := range cfg.ASRProviders {
+		if p.Type != config.ASRTypeCommand {
+			s.services.AllowProviders(id)
+		}
+	}
 
 	oidcCfg, err := oidcConfig(cfg, s.netw, env.Clock)
 	if err != nil {
