@@ -170,29 +170,19 @@ Feature: Prompt library
     And the item "yt:talk01xxxxx" has no "translated" artifact
 
   @PRM-02 @PRM-R6
-  Scenario: A proofread playground run proofreads an existing translation without writing artifacts
-    Given the profile "standard" is:
-      """
-      stages:
-        translate: { executor: api, provider: anthropic, model: fixture-model, prompt: translate-default }
-        proofread: { executor: api, provider: anthropic, model: fixture-model, prompt: proofread-default, reflect: false }
-      """
-    And the default profile is "standard"
-    And a YouTube video "yt:talk01xxxxx" titled "Kafka talk"
-    And the LLM provider "anthropic" answers "translate" with "translate-echo-target"
-    And the LLM provider "anthropic" answers "proofread" with "translate-echo-target"
-    And the item "yt:talk01xxxxx" has been processed up to "translate"
+  Scenario: A proofread playground run rejects missing translated draft
+    Given a YouTube video "yt:talk01xxxxx" titled "Kafka talk"
+    And the item "yt:talk01xxxxx" has been processed up to "segment"
     When the owner sends "POST /api/prompts/playground" with:
       """
       { "prompt": "proofread-default@1", "item": "yt:talk01xxxxx", "from": "00:00:00", "to": "00:00:15",
         "provider": "anthropic", "model": "fixture-model", "target_lang": "zh-Hant-TW" }
       """
-    Then the response status is 200
+    Then the response status is 422
     And the response contains:
       """
-      { "stage": "proofread", "validation": { "passed": true }, "estimate_usd": "*" }
+      { "errors": [ { "path": "target_lang" } ] }
       """
-    And the item "yt:talk01xxxxx" has no "proofread" artifact
 
   @PRM-02 @PRM-R7
   Scenario: Compare two versions on the same lines

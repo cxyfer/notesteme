@@ -541,9 +541,41 @@ function CompareDialog({
   );
 }
 
+type CompareCue = NonNullable<PlaygroundResult["output"]>[number];
+
+function alignCompareCues(a: CompareCue[], b: CompareCue[]) {
+  const rows: { timeMS: number; a?: CompareCue; b?: CompareCue }[] = [];
+  let ia = 0;
+  let ib = 0;
+  while (ia < a.length || ib < b.length) {
+    const ca = a[ia];
+    const cb = b[ib];
+    if (ca && cb) {
+      if (ca.start_ms === cb.start_ms) {
+        rows.push({ timeMS: ca.start_ms, a: ca, b: cb });
+        ia++;
+        ib++;
+      } else if (ca.start_ms < cb.start_ms) {
+        rows.push({ timeMS: ca.start_ms, a: ca });
+        ia++;
+      } else {
+        rows.push({ timeMS: cb.start_ms, b: cb });
+        ib++;
+      }
+    } else if (ca) {
+      rows.push({ timeMS: ca.start_ms, a: ca });
+      ia++;
+    } else if (cb) {
+      rows.push({ timeMS: cb.start_ms, b: cb });
+      ib++;
+    }
+  }
+  return rows;
+}
+
 function CompareOutputs({ a, b }: { a: PlaygroundResult; b: PlaygroundResult }) {
   const { t } = useTranslation();
-  const bByIndex = new Map((b.output ?? []).map((c) => [c.index, c]));
+  const rows = alignCompareCues(a.output ?? [], b.output ?? []);
   return (
     <>
       <h3 className="compare__title">{t("prompts.compareOutputs")}</h3>
@@ -566,30 +598,27 @@ function CompareOutputs({ a, b }: { a: PlaygroundResult; b: PlaygroundResult }) 
           </tr>
         </thead>
         <tbody>
-          {(a.output ?? []).map((c) => {
-            const bCue = bByIndex.get(c.index);
-            return (
-              <tr key={c.index}>
-                <td className="num">{formatTimecode(c.start_ms / 1000)}</td>
-                <td>
-                  <div>{c.text}</div>
-                  {c.reflection && (
-                    <p className="run-cues__reflection secondary">
-                      {t("prompts.run.reflection", { text: c.reflection })}
-                    </p>
-                  )}
-                </td>
-                <td>
-                  <div>{bCue?.text ?? ""}</div>
-                  {bCue?.reflection && (
-                    <p className="run-cues__reflection secondary">
-                      {t("prompts.run.reflection", { text: bCue.reflection })}
-                    </p>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
+          {rows.map((row, idx) => (
+            <tr key={idx}>
+              <td className="num">{formatTimecode(row.timeMS / 1000)}</td>
+              <td>
+                <div>{row.a?.text ?? ""}</div>
+                {row.a?.reflection && (
+                  <p className="run-cues__reflection secondary">
+                    {t("prompts.run.reflection", { text: row.a.reflection })}
+                  </p>
+                )}
+              </td>
+              <td>
+                <div>{row.b?.text ?? ""}</div>
+                {row.b?.reflection && (
+                  <p className="run-cues__reflection secondary">
+                    {t("prompts.run.reflection", { text: row.b.reflection })}
+                  </p>
+                )}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </>

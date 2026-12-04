@@ -393,4 +393,65 @@ describe("Prompt 庫：編輯", () => {
       b: 2,
     });
   });
+
+  it("比較版本：segment 輸出句數不同時依時間對齊並完整顯示兩邊所有句子", async () => {
+    promptsApi({
+      "GET /api/prompts": () => ({
+        prompts: [
+          promptSummary("my-segment", { kind: "segment", default_version: 2, latest_version: 2 }),
+        ],
+      }),
+      "GET /api/prompts/{id}/versions": () => ({
+        id: "my-segment",
+        versions: [promptVersion(1, "合併"), promptVersion(2, "切分")],
+      }),
+      "POST /api/prompts/{id}/compare": () => ({
+        a: 1,
+        b: 2,
+        body_diff: [
+          { op: "delete", text: "合併" },
+          { op: "insert", text: "切分" },
+        ],
+        outputs: {
+          a: {
+            stage: "segment",
+            prompt: { id: "my-segment", version: 1, sha256: "a1" },
+            cues: 3,
+            output: [{ index: 1, start_ms: 0, end_ms: 4000, text: "整句合併輸出" }],
+            validation: { passed: true, errors: [] },
+            usage: { input_tokens: 40, output_tokens: 20 },
+            estimate_usd: null,
+          },
+          b: {
+            stage: "segment",
+            prompt: { id: "my-segment", version: 2, sha256: "b2" },
+            cues: 3,
+            output: [
+              { index: 1, start_ms: 0, end_ms: 1500, text: "切分第一句" },
+              { index: 2, start_ms: 1500, end_ms: 2500, text: "切分第二句" },
+              { index: 3, start_ms: 2500, end_ms: 4000, text: "切分第三句" },
+            ],
+            validation: { passed: true, errors: [] },
+            usage: { input_tokens: 40, output_tokens: 25 },
+            estimate_usd: null,
+          },
+        },
+      }),
+    });
+    await openEditor("my-segment");
+    await userEvent.click(screen.getByRole("button", { name: "比較版本" }));
+    const dialog = await screen.findByRole("dialog", { name: "比較 my-segment 的版本" });
+    await userEvent.click(within(dialog).getByLabelText("也用同一段字幕試跑兩個版本"));
+    await screen.findByRole("option", { name: "第一部" });
+    await userEvent.selectOptions(within(dialog).getByLabelText("影音"), "item-1");
+    fireEvent.change(within(dialog).getByLabelText("範圍開始"), { target: { value: "00:00" } });
+    fireEvent.change(within(dialog).getByLabelText("範圍結束"), { target: { value: "00:10" } });
+    fireEvent.change(within(dialog).getByLabelText("Provider"), { target: { value: "anthropic" } });
+    fireEvent.change(within(dialog).getByLabelText("模型"), { target: { value: "m1" } });
+    await userEvent.click(within(dialog).getByRole("button", { name: "比較" }));
+    expect(await within(dialog).findByText("整句合併輸出")).toBeTruthy();
+    expect(within(dialog).getByText("切分第一句")).toBeTruthy();
+    expect(within(dialog).getByText("切分第二句")).toBeTruthy();
+    expect(within(dialog).getByText("切分第三句")).toBeTruthy();
+  });
 });
