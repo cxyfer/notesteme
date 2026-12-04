@@ -112,15 +112,22 @@ describe("AssStylePreview 共用預覽元件", () => {
     expect(revokedList.filter((u) => u === url1)).toHaveLength(1);
   });
 
-  it("未 commit 被新結果取代或卸載時皆精準回收每一個 Object URL（明確斷言計數 > 0）", async () => {
+  it("未 commit 即卸載（空畫布與覆蓋舊圖）以及掛載中取代／清圖皆精準回收每一個 Object URL", async () => {
     const revoked: string[] = [];
     let counter = 0;
-    URL.createObjectURL = vi.fn(() => `blob:uncommitted-${++counter}`);
+    const createSpy = vi.fn(() => `blob:uncommitted-${++counter}`);
+    URL.createObjectURL = createSpy;
     URL.revokeObjectURL = vi.fn((u: string) => {
       revoked.push(u);
     });
 
-    // 情境 1：已呼叫 createObjectURL 並排程 setDisplay，但尚未 commit 即卸載元件
+    const flushUntilCreated = async (expectedCount: number) => {
+      for (let i = 0; i < 20 && createSpy.mock.calls.length < expectedCount; i++) {
+        await Promise.resolve();
+      }
+    };
+
+    // 情境 1a：空畫布狀態，已呼叫 createObjectURL 並排程 setDisplay，但尚未 commit 至 DOM（<img> 不存在）即卸載元件
     let resolveReq: ((r: Response) => void) | undefined;
     mockApi({
       "POST /api/ass-styles/preview": () =>
@@ -131,18 +138,53 @@ describe("AssStylePreview 共用預覽元件", () => {
 
     const { unmount } = wrap(<AssStylePreview style="default" />);
     await waitFor(() => expect(resolveReq).toBeDefined());
-    // 僅推進 microtask（尚未讓 act commit 到 DOM）確認已建立 1 個 URL 且尚未撤銷，接著卸載
-    resolveReq!(pngResponse());
-    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1));
-    expect(revoked).toEqual([]);
-    unmount();
+    await act(async () => {
+      resolveReq!(pngResponse());
+      await flushUntilCreated(1);
+      // 斷言 URL 1 已建立，但仍在同一 act 批次內尚未 commit 到 DOM，故無 <img>
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("img")).toBeNull();
+      expect(revoked).toEqual([]);
+      unmount();
+    });
     expect(revoked).toEqual(["blob:uncommitted-1"]);
 
-    // 情境 2：元件保持掛載期間，URL 1 建立後立刻被新結果 URL 2 取代，以及隨後錯誤清圖，皆在掛載中即時恰好回收一次
+    // 情境 1b：已有 URL 1 commit 在 DOM，切換背景觸發請求 2；URL 2 建立後尚未 commit（DOM 仍顯示 URL 1）即卸載元件
+    // 僅清理 committedUrl 的實作會遺漏未 commit 的 URL 2，此斷言可確實攔截回歸。
     revoked.length = 0;
     counter = 0;
-    (URL.createObjectURL as ReturnType<typeof vi.fn>).mockClear();
-    let mode: "ok" | "err" = "ok";
+    createSpy.mockClear();
+    const queue1b: Array<(r: Response) => void> = [];
+    mockApi({
+      "POST /api/ass-styles/preview": () =>
+        new Promise<Response>((resolve) => {
+          queue1b.push(resolve);
+        }),
+    });
+    const { unmount: unmount1b } = wrap(<AssStylePreview style="default" />);
+    await waitFor(() => expect(queue1b).toHaveLength(1));
+    await act(async () => {
+      queue1b.shift()!(pngResponse());
+    });
+    expect(screen.getByRole("img").getAttribute("src")).toBe("blob:uncommitted-1");
+
+    await userEvent.click(screen.getByRole("button", { name: "淺色" }));
+    await waitFor(() => expect(queue1b).toHaveLength(1));
+    await act(async () => {
+      queue1b.shift()!(pngResponse());
+      await flushUntilCreated(2);
+      // URL 2 已建立但尚未 commit，DOM 仍停留在 URL 1
+      expect(createSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("img").getAttribute("src")).toBe("blob:uncommitted-1");
+      expect(revoked).toEqual([]);
+      unmount1b();
+    });
+    expect(revoked).toEqual(["blob:uncommitted-1", "blob:uncommitted-2"]);
+
+    // 情境 2：元件保持掛載期間，URL 1 被 URL 2 取代與後續 403 清圖，皆於掛載中即時恰好回收一次
+    revoked.length = 0;
+    counter = 0;
+    createSpy.mockClear();
     const queue: Array<(r: Response) => void> = [];
     mockApi({
       "POST /api/ass-styles/preview": () =>
@@ -155,28 +197,23 @@ describe("AssStylePreview 共用預覽元件", () => {
     await act(async () => {
       queue.shift()!(pngResponse());
     });
-    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(createSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("img").getAttribute("src")).toBe("blob:uncommitted-1");
     expect(revoked).toEqual([]);
 
-    // 切換淺色產生 URL 2 -> URL 1 於 commit 後在元件仍掛載時立即回收
     await userEvent.click(screen.getByRole("button", { name: "淺色" }));
     await waitFor(() => expect(queue).toHaveLength(1));
     await act(async () => {
       queue.shift()!(pngResponse());
     });
-    expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+    expect(createSpy).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("img").getAttribute("src")).toBe("blob:uncommitted-2");
     expect(revoked).toEqual(["blob:uncommitted-1"]);
 
-    // 切換深色觸發 403 錯誤清圖 -> URL 2 於元件仍掛載時立即回收
-    mode = "err";
     await userEvent.click(screen.getByRole("button", { name: "深色" }));
     await waitFor(() => expect(queue).toHaveLength(1));
     await act(async () => {
-      queue.shift()!(
-        mode === "err" ? apiError(403, "forbidden", "權限不足：需要 read scope。") : pngResponse(),
-      );
+      queue.shift()!(apiError(403, "forbidden", "權限不足：需要 read scope。"));
     });
     expect(screen.queryByRole("img")).toBeNull();
     expect(revoked).toEqual(["blob:uncommitted-1", "blob:uncommitted-2"]);
@@ -229,28 +266,56 @@ describe("AssStylePreview 共用預覽元件", () => {
     expect(primEl.getAttribute("data-approx-font")).toBe("Noto Sans");
   });
 
-  it("403 / 422 失敗態清除既有圖片、不再殘留「正在渲染預覽…」且透過 role=alert 即時宣告", async () => {
-    let deny = false;
+  it("403 / 422 / 無 styleData 502 與驗證阻擋皆不殘留載入提示，錯誤態透過 role=alert 即時宣告", async () => {
+    let nextResp: () => Response = () => pngResponse();
     mockApi({
-      "POST /api/ass-styles/preview": () =>
-        deny ? apiError(403, "forbidden", "權限不足：需要 read scope。") : pngResponse(),
+      "POST /api/ass-styles/preview": () => nextResp(),
     });
     const st = style("default", {
       builtin: true,
       primary_font_auto: true,
       translation_font_auto: true,
     });
-    const { container } = wrap(<AssStylePreview style="default" styleData={st} />);
+    const { container, unmount } = wrap(<AssStylePreview style="default" styleData={st} />);
     expect(await screen.findByRole("img")).toBeTruthy();
 
-    deny = true;
+    // 1) 403 forbidden
+    nextResp = () => apiError(403, "forbidden", "權限不足：需要 read scope。");
     await userEvent.click(screen.getByRole("button", { name: "淺色" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toMatch(/需要 read scope/);
+    const alert403 = await screen.findByRole("alert");
+    expect(alert403.textContent).toMatch(/需要 read scope/);
     expect(screen.queryByRole("img")).toBeNull();
     expect(container.querySelector('[data-approx-preview="true"]')).toBeNull();
-    // 預覽框內絕不殘留「正在渲染預覽…」
     expect(screen.queryByText("正在渲染預覽…")).toBeNull();
+    expect(container.querySelector(".style-preview__frame .style-preview__empty")).toBeTruthy();
+
+    // 2) 422 validation_error
+    nextResp = () => apiError(422, "validation_error", "字體大小超出範圍");
+    await userEvent.click(screen.getByRole("button", { name: "明暗對照" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/字體大小超出範圍/));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(container.querySelector('[data-approx-preview="true"]')).toBeNull();
+    expect(screen.queryByText("正在渲染預覽…")).toBeNull();
+    unmount();
+
+    // 3) 無 styleData 時的 502：無法顯示近似預覽，但框內顯示失敗空態且框外 role=alert 即時宣告
+    nextResp = () => apiError(502, "upstream_failed", "ffmpeg 無法啟動");
+    const { container: c502, unmount: u502 } = wrap(<AssStylePreview style="default" />);
+    const alert502 = await screen.findByRole("alert");
+    expect(alert502.textContent).toMatch(/ffmpeg 無法啟動/);
+    expect(c502.querySelector('[data-approx-preview="true"]')).toBeNull();
+    expect(c502.querySelector(".style-preview__frame .style-preview__empty")?.textContent).toMatch(
+      /ffmpeg 無法啟動/,
+    );
+    expect(screen.queryByText("正在渲染預覽…")).toBeNull();
+    u502();
+
+    // 4) 無既有圖片且 disabled=true（驗證阻擋）：框內顯示修正欄位提示而非載入中
+    const { container: cDis } = wrap(<AssStylePreview style="default" disabled={true} />);
+    expect(screen.queryByText("正在渲染預覽…")).toBeNull();
+    expect(cDis.querySelector(".style-preview__frame .style-preview__empty")?.textContent).toBe(
+      "先修正標示的欄位，才能更新預覽。",
+    );
   });
 
   it("隱藏的自訂範例文字錯誤不阻斷單語或媒體影格預覽，切回時保留原草稿", async () => {
@@ -386,6 +451,27 @@ describe("AssStylePreview 共用預覽元件", () => {
     expect(
       container.querySelector('[data-approx-layer="primary"]')?.getAttribute("data-approx-align"),
     ).toBe("5");
+
+    // 5) 雙語 + translation_at=top + alignment=8（頂部 7–9）：譯文與原文皆對齊 8，改於單一 stacked 層垂直堆疊（譯文在上、原文在下）不重疊
+    const topAlready = { ...topCenter, layout: { ...topCenter.layout, alignment: 8 } };
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <AssStyleApproxPreview
+          styleName="top-center"
+          styleData={topAlready}
+          background="dark"
+          sampleMode="bilingual"
+        />
+      </QueryClientProvider>,
+    );
+    const stackedLayers = container.querySelectorAll("[data-approx-layer]");
+    expect(stackedLayers).toHaveLength(1);
+    expect(stackedLayers[0]!.getAttribute("data-approx-layer")).toBe("stacked");
+    expect(stackedLayers[0]!.getAttribute("data-approx-align")).toBe("8");
+    const stackedLines = Array.from(stackedLayers[0]!.querySelectorAll("[data-approx-line]")).map(
+      (el) => el.getAttribute("data-approx-line"),
+    );
+    expect(stackedLines).toEqual(["translation", "primary"]);
   });
 
   it("media → sample → media 切換不將 sampleDefaultLang 污染進媒體請求", async () => {

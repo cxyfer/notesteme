@@ -317,10 +317,15 @@ export function AssStyleApproxPreview({
   } else if (layout.show === "primary") {
     layers = [renderLayer("primary", primAlign, [primaryEl])];
   } else if (layout.translation_at === "top") {
-    layers = [
-      renderLayer("translation", transAlign, [translationEl]),
-      renderLayer("primary", primAlign, [primaryEl]),
-    ];
+    // 當 alignment 本身即為頂部（7–9）時，transAlign === primAlign；
+    // libass 會將同對齊位置的兩個事件（先 Translation、後 Primary）垂直堆疊，不可重疊於同一層。
+    layers =
+      transAlign === primAlign
+        ? [renderLayer("stacked", transAlign, [translationEl, primaryEl])]
+        : [
+            renderLayer("translation", transAlign, [translationEl]),
+            renderLayer("primary", primAlign, [primaryEl]),
+          ];
   } else {
     const stackedLines =
       layout.order === "primary-first" ? [primaryEl, translationEl] : [translationEl, primaryEl];
