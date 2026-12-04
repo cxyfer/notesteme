@@ -28,5 +28,5 @@ export function useProviderModels(
     staleTime: STALE_MS,
     retry: false,
   });
-  return id === "" ? [] : (query.data?.models ?? []);
+  return id === "" || query.isError ? [] : (query.data?.models ?? []);
 }

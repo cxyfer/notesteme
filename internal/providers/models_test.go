@@ -38,10 +38,25 @@ func TestModelsLLMProviders(t *testing.T) {
 				]}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4.1-mini"},{"id":"gpt-4.1"},{"id":"gpt-4.1"}]}`))
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"gpt-4.1-mini"},
+				{"id":"gpt-4.1"},
+				{"id":"gpt-4.1"},
+				{"id":"text-embedding-3-large"},
+				{"id":"dall-e-3"},
+				{"id":"tts-1"},
+				{"id":"whisper-1"},
+				{"id":"omni-moderation-latest"},
+				{"id":"babbage-002"},
+				{"id":"davinci-002"},
+				{"id":"gpt-image-1"},
+				{"id":"sora-2"},
+				{"id":"custom-llama-3"}
+			]}`))
 		case "/v1beta/models":
 			_, _ = w.Write([]byte(`{"models":[
-				{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash"},
+				{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent","countTokens"]},
+				{"name":"models/gemini-embedding-001","displayName":"Gemini Embedding","supportedGenerationMethods":["embedContent"]},
 				{"name":"models/gemini-2.0-flash\r\n","displayName":"Gemini 2.0\u0007"}
 			]}`))
 		}
@@ -79,7 +94,7 @@ func TestModelsLLMProviders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("openai: %v", err)
 	}
-	if len(oai.Models) != 2 || oai.Models[0].ID != "gpt-4.1" || oai.Models[1].ID != "gpt-4.1-mini" {
+	if len(oai.Models) != 3 || oai.Models[0].ID != "custom-llama-3" || oai.Models[1].ID != "gpt-4.1" || oai.Models[2].ID != "gpt-4.1-mini" {
 		t.Fatalf("openai models = %+v", oai.Models)
 	}
 
@@ -232,12 +247,102 @@ func TestModelsCacheTTLAndKeyInvalidation(t *testing.T) {
 		t.Fatalf("key rotated: %+v err=%v calls=%d", res4, err, calls)
 	}
 
-	// 清除 API key：立即回傳 needs_action，不回傳舊快取。
+	// 清除 API key：立即回傳 needs_action 並清掉舊快取；即使 5 分鐘內重新存回相同金鑰也會重新驗證。
 	storedKey = ""
 	_, err = c.Models(context.Background(), "openai", KindLLM)
 	needsAction(t, err)
 	if calls != 3 {
 		t.Errorf("缺 key 時不該發出請求，calls = %d", calls)
+	}
+	storedKey = "sk-key-2"
+	res5, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || res5.Cached || res5.Models[0].ID != "model-4" || calls != 4 {
+		t.Fatalf("re-saved same key after clear: %+v err=%v calls=%d", res5, err, calls)
+	}
+}
+
+func TestModels401EvictsCache(t *testing.T) {
+	status := http.StatusOK
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"data":[{"id":"m-%d"}]}`, calls)
+	}))
+	defer srv.Close()
+
+	storedKey := "sk-1"
+	reg := llm.NewRegistry(map[string]llm.ProviderConfig{
+		"openai": {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/v1"},
+	}, nil)
+	reg.StoredKey = func(context.Context, string) (string, bool, error) { return storedKey, true, nil }
+	c := &Catalog{LLM: reg, HTTP: srv.Client()}
+
+	res1, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || res1.Cached || calls != 1 {
+		t.Fatalf("initial = %+v err=%v calls=%d", res1, err, calls)
+	}
+	storedKey = "sk-2"
+	status = http.StatusUnauthorized
+	if _, err := c.Models(context.Background(), "openai", KindLLM); err == nil {
+		t.Fatal("expected 401 error")
+	}
+	storedKey = "sk-1"
+	status = http.StatusOK
+	res2, err := c.Models(context.Background(), "openai", KindLLM)
+	if err != nil || res2.Cached || calls != 3 {
+		t.Fatalf("after 401 eviction = %+v err=%v calls=%d", res2, err, calls)
+	}
+}
+
+func TestModelsPagination(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.Path+"?"+r.URL.RawQuery)
+		switch r.URL.Path {
+		case "/v1/models":
+			switch r.URL.Query().Get("after_id") {
+			case "":
+				_, _ = w.Write([]byte(`{"data":[{"id":"claude-b"}],"has_more":true,"last_id":"cur&1=x"}`))
+			case "cur&1=x":
+				_, _ = w.Write([]byte(`{"data":[{"id":"claude-a"}],"has_more":false,"last_id":"cur2"}`))
+			}
+		case "/v1beta/models":
+			switch r.URL.Query().Get("pageToken") {
+			case "":
+				_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-pro"}],"nextPageToken":"tok-2"}`))
+			case "tok-2":
+				_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-2.5-flash"}],"nextPageToken":"tok-2"}`))
+			}
+		}
+	}))
+	defer srv.Close()
+
+	keys := map[string]string{
+		llm.KeyEnvVar("anthropic"): testKey,
+		llm.KeyEnvVar("gemini"):    testKey,
+	}
+	c := &Catalog{LLM: newLLM(srv.URL, keys), HTTP: srv.Client()}
+
+	anth, err := c.Models(context.Background(), "anthropic", KindLLM)
+	if err != nil || len(anth.Models) != 2 || anth.Models[0].ID != "claude-a" || anth.Models[1].ID != "claude-b" {
+		t.Fatalf("anthropic paginated = %+v err=%v", anth, err)
+	}
+	gem, err := c.Models(context.Background(), "gemini", KindLLM)
+	if err != nil || len(gem.Models) != 2 || gem.Models[0].ID != "gemini-2.5-flash" || gem.Models[1].ID != "gemini-2.5-pro" {
+		t.Fatalf("gemini paginated = %+v err=%v", gem, err)
+	}
+	want := []string{
+		"/v1/models?limit=100",
+		"/v1/models?after_id=cur%261%3Dx&limit=100",
+		"/v1beta/models?pageSize=100",
+		"/v1beta/models?pageSize=100&pageToken=tok-2",
+	}
+	if strings.Join(queries, "|") != strings.Join(want, "|") {
+		t.Errorf("queries = %v, want %v", queries, want)
 	}
 }
 

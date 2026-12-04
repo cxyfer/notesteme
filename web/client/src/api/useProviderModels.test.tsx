@@ -56,4 +56,24 @@ describe("useProviderModels", () => {
     await waitFor(() => expect(r1.current).toEqual([]));
     expect(r2.current).toEqual([]);
   });
+
+  it("重抓失敗時不保留舊金鑰的模型清單", async () => {
+    let fail = false;
+    mockApi({
+      "GET /api/providers/{id}/models": () =>
+        fail
+          ? apiError(409, "needs_action", "沒有設定 API key")
+          : { provider: "openai", kind: "llm", models: [{ id: "gpt-4.1" }], cached: false },
+    });
+    const qc = createQueryClient();
+    const w = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useProviderModels("openai"), { wrapper: w });
+    await waitFor(() => expect(result.current).toEqual([{ id: "gpt-4.1" }]));
+
+    fail = true;
+    await qc.invalidateQueries({ queryKey: ["provider-models"] });
+    await waitFor(() => expect(result.current).toEqual([]));
+  });
 });

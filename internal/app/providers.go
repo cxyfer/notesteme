@@ -80,6 +80,10 @@ func (r catalogRegistry) Test(ctx context.Context, id, kind string) (api.Provide
 	return api.ProviderTestResult{OK: true, LatencyMS: res.Latency.Milliseconds(), Message: res.Message}, nil
 }
 
+func (r catalogRegistry) InvalidateModels() {
+	r.c.InvalidateModels("")
+}
+
 func (r catalogRegistry) Models(ctx context.Context, id, kind string) (api.ProviderModelsResult, error) {
 	res, err := r.c.Models(ctx, id, kind)
 	if err != nil {

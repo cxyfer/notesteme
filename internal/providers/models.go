@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -24,6 +25,8 @@ const (
 	maxModelsBody = 512 << 10
 	// maxModels 是單一 provider 最多回傳的模型數上限。
 	maxModels = 500
+	// maxModelPages 是分頁查詢上游模型清單的頁數上限（每頁 100 筆，最多 5 頁）。
+	maxModelPages = 5
 )
 
 // ModelInfo 是上游 provider 回傳的可用模型資訊（不含敏感資訊）。
@@ -60,6 +63,27 @@ const (
 	formatGemini
 )
 
+// InvalidateModels 清除指定 provider（id 為空時為全部）的記憶體模型清單快取。
+func (c *Catalog) InvalidateModels(id string) {
+	c.modelsMu.Lock()
+	defer c.modelsMu.Unlock()
+	for k := range c.modelsCache {
+		if id == "" || k.id == id {
+			delete(c.modelsCache, k)
+		}
+	}
+}
+
+func (c *Catalog) evictModels(kind, id string) {
+	c.modelsMu.Lock()
+	defer c.modelsMu.Unlock()
+	for k := range c.modelsCache {
+		if k.kind == kind && k.id == id {
+			delete(c.modelsCache, k)
+		}
+	}
+}
+
 // Models 取得指定 provider 的可用模型清單（帶 5 分鐘短期快取，依 kind、id 與 API key 雜湊區分）。
 // 沒有遠端模型端點的 provider（command ASR、supadata）回傳空的 models 陣列與 cached: false。
 // 錯誤分類與 Test 相同：缺 key 或 401/403 為 needs_action；429/5xx/逾時/連線/netguard 擋下為 retryable，
@@ -76,6 +100,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 
 	req, format, hasRemote, err := c.modelsRequest(ctx, in)
 	if err != nil {
+		c.evictModels(in.Kind, in.ID)
 		return ModelsResult{}, err
 	}
 	if !hasRemote {
@@ -94,17 +119,51 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	body, err := c.doRequest(reqCtx, id, timeout, req, maxModelsBody)
+	rawModels, err := c.fetchModelsPages(reqCtx, id, timeout, req, format)
 	if err != nil {
+		var ce *errclass.Error
+		if errors.As(err, &ce) && ce.Class == errclass.ClassNeedsAction {
+			c.evictModels(in.Kind, in.ID)
+		}
 		return ModelsResult{}, err
 	}
-	rawModels, err := parseModelsBody(id, format, body)
-	if err != nil {
-		return ModelsResult{}, err
-	}
-	models := normalizeModels(rawModels, c.deprecationsFor(in.ID))
+	models := normalizeModels(rawModels, in.Kind, format, c.deprecationsFor(in.ID))
 	c.storeCachedModels(cacheKey, models, now())
 	return ModelsResult{Provider: in.ID, Kind: in.Kind, Models: models, Cached: false}, nil
+}
+
+func (c *Catalog) fetchModelsPages(ctx context.Context, id string, timeout time.Duration, req *http.Request, format modelsFormat) ([]ModelInfo, error) {
+	var all []ModelInfo
+	seenCursors := make(map[string]bool)
+	cursor := ""
+	for page := 0; page < maxModelPages; page++ {
+		pageReq := req.Clone(ctx)
+		if cursor != "" {
+			q := pageReq.URL.Query()
+			switch format {
+			case formatAnthropic:
+				q.Set("after_id", cursor)
+			case formatGemini:
+				q.Set("pageToken", cursor)
+			}
+			pageReq.URL.RawQuery = q.Encode()
+		}
+		body, err := c.doRequest(ctx, id, timeout, pageReq, maxModelsBody)
+		if err != nil {
+			return nil, err
+		}
+		items, nextCursor, err := parseModelsPage(id, format, body)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, items...)
+		if nextCursor == "" || seenCursors[nextCursor] {
+			break
+		}
+		seenCursors[nextCursor] = true
+		cursor = nextCursor
+	}
+	return all, nil
 }
 
 func (c *Catalog) modelsRequest(ctx context.Context, in Info) (*http.Request, modelsFormat, bool, error) {
@@ -224,7 +283,7 @@ func (c *Catalog) storeCachedModels(key modelsCacheKey, models []ModelInfo, now 
 	}
 }
 
-func parseModelsBody(id string, format modelsFormat, body []byte) ([]ModelInfo, error) {
+func parseModelsPage(id string, format modelsFormat, body []byte) ([]ModelInfo, string, error) {
 	invalidJSON := func() error {
 		return &errclass.Error{
 			Class: errclass.ClassRetryable, Source: id, Detail: "invalid json",
@@ -238,33 +297,45 @@ func parseModelsBody(id string, format modelsFormat, body []byte) ([]ModelInfo, 
 				ID          string `json:"id"`
 				DisplayName string `json:"display_name"`
 			} `json:"data"`
+			HasMore bool   `json:"has_more"`
+			LastID  string `json:"last_id"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil {
-			return nil, invalidJSON()
+			return nil, "", invalidJSON()
 		}
 		out := make([]ModelInfo, 0, len(payload.Data))
 		for _, m := range payload.Data {
 			out = append(out, ModelInfo{ID: m.ID, DisplayName: m.DisplayName})
 		}
-		return out, nil
+		var next string
+		if payload.HasMore {
+			next = strings.TrimSpace(payload.LastID)
+		}
+		return out, next, nil
 	case formatGemini:
 		var payload struct {
 			Models []struct {
-				Name        string `json:"name"`
-				DisplayName string `json:"displayName"`
+				Name                       string   `json:"name"`
+				DisplayName                string   `json:"displayName"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
 			} `json:"models"`
+			NextPageToken string `json:"nextPageToken"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil {
-			return nil, invalidJSON()
+			return nil, "", invalidJSON()
 		}
 		out := make([]ModelInfo, 0, len(payload.Models))
 		for _, m := range payload.Models {
+			// Gemini 回傳含 embedding 等非生成模型；若明確列出支援方法且不含 generateContent 則排除（GEM-R4）。
+			if len(m.SupportedGenerationMethods) > 0 && !slices.Contains(m.SupportedGenerationMethods, "generateContent") {
+				continue
+			}
 			out = append(out, ModelInfo{
 				ID:          strings.TrimPrefix(m.Name, "models/"),
 				DisplayName: m.DisplayName,
 			})
 		}
-		return out, nil
+		return out, strings.TrimSpace(payload.NextPageToken), nil
 	default:
 		var payload struct {
 			Data []struct {
@@ -272,17 +343,17 @@ func parseModelsBody(id string, format modelsFormat, body []byte) ([]ModelInfo, 
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(body, &payload); err != nil {
-			return nil, invalidJSON()
+			return nil, "", invalidJSON()
 		}
 		out := make([]ModelInfo, 0, len(payload.Data))
 		for _, m := range payload.Data {
 			out = append(out, ModelInfo{ID: m.ID})
 		}
-		return out, nil
+		return out, "", nil
 	}
 }
 
-func normalizeModels(raw []ModelInfo, deps []Deprecation) []ModelInfo {
+func normalizeModels(raw []ModelInfo, kind string, format modelsFormat, deps []Deprecation) []ModelInfo {
 	deprecated := make(map[string]bool, len(deps))
 	for _, d := range deps {
 		if d.Model != "" {
@@ -294,6 +365,9 @@ func normalizeModels(raw []ModelInfo, deps []Deprecation) []ModelInfo {
 	for _, m := range raw {
 		id := sanitizeModelText(m.ID)
 		if id == "" {
+			continue
+		}
+		if format == formatOpenAI && kind == KindLLM && isNonChatOpenAIModel(id) {
 			continue
 		}
 		name := sanitizeModelText(m.DisplayName)
@@ -317,6 +391,31 @@ func normalizeModels(raw []ModelInfo, deps []Deprecation) []ModelInfo {
 		out = out[:maxModels]
 	}
 	return out
+}
+
+// isNonChatOpenAIModel 過濾 OpenAI /models 回傳的非聊天模型（embedding、TTS、圖片、Whisper 等），
+// 同時保留自訂或本地端點回傳的任意模型 ID。
+func isNonChatOpenAIModel(id string) bool {
+	lower := strings.ToLower(id)
+	if lower == "babbage-002" || lower == "davinci-002" {
+		return true
+	}
+	if strings.Contains(lower, "-moderation") {
+		return true
+	}
+	for _, prefix := range []string{
+		"text-embedding-",
+		"dall-e-",
+		"tts-",
+		"whisper-",
+		"gpt-image-",
+		"sora-",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizeModelText(s string) string {
