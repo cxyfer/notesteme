@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -198,18 +199,28 @@ func (p *Pipeline) currentChaptersArtifact(ctx context.Context, itemID string) (
 }
 
 // ItemChapters 回傳影音現行的章節（CHAP-R7）；chapters 步驟沒有產生過產出時 ok 為 false。
-// 產出檔讀不到或內容與 sha256 不符時回傳錯誤，由呼叫端決定是否略過。
+// 產出檔讀不到或內容與 sha256 不符時先確認是否因重對齊輪替新路徑，否則回傳錯誤。
 func (p *Pipeline) ItemChapters(ctx context.Context, itemID string) (doc Chapters, ok bool, err error) {
 	art, ok, err := p.currentChaptersArtifact(ctx, itemID)
 	if err != nil || !ok {
 		return Chapters{}, false, err
 	}
-	b, err := os.ReadFile(filepath.Join(p.dataDir, filepath.FromSlash(art.Path)))
-	if err != nil {
+	var b []byte
+	for attempt := 0; attempt < 2; attempt++ {
+		b, err = os.ReadFile(filepath.Join(p.dataDir, filepath.FromSlash(art.Path)))
+		if err == nil && hex.EncodeToString(sha256Sum(b)) == art.SHA256 {
+			break
+		}
+		if err == nil {
+			err = fmt.Errorf("%s：%w", art.Path, ErrCorruptArtifact)
+		}
+		if attempt == 0 && (errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrCorruptArtifact)) {
+			if cur, rerr := p.refreshArtifactIfRotated(ctx, art); rerr {
+				art = cur
+				continue
+			}
+		}
 		return Chapters{}, false, err
-	}
-	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != art.SHA256 {
-		return Chapters{}, false, fmt.Errorf("%s：%w", art.Path, ErrCorruptArtifact)
 	}
 	if err := json.NewDecoder(bytes.NewReader(b)).Decode(&doc); err != nil {
 		return Chapters{}, false, err
@@ -218,6 +229,11 @@ func (p *Pipeline) ItemChapters(ctx context.Context, itemID string) (doc Chapter
 		doc.Chapters = []Chapter{}
 	}
 	return doc, true, nil
+}
+
+func sha256Sum(b []byte) []byte {
+	sum := sha256.Sum256(b)
+	return sum[:]
 }
 
 // ---- LLM 產生的章節（CHAP-R2～R6） ----

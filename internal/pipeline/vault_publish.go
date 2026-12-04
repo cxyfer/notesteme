@@ -252,7 +252,9 @@ func (p *Pipeline) publishVault(ctx context.Context, it store.Item, cfg output.C
 			if err != nil {
 				return nil, err
 			}
-			if err := vw.writeFrom(ctx, layout.Subtitle(format, lang, multi), store.OutputKindSubtitle, format, sub.lang, sub.render); err != nil {
+			err = vw.writeFrom(ctx, layout.Subtitle(format, lang, multi), store.OutputKindSubtitle, format, sub.lang, sub.render)
+			_ = sub.Close()
+			if err != nil {
 				return nil, err
 			}
 		}

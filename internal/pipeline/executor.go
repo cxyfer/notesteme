@@ -27,6 +27,8 @@ type StageContext struct {
 	PlatformChapters int
 	// AudioOnly 為 true 時影音沒有影像串流（Podcast、只有音訊的本機檔案）：frames 略過（audio_only，FRM-R1）。
 	AudioOnly bool
+	// FramesUnsupported 為 true 時，已關聯的媒體平台不支援擷取關鍵畫面（例如 Bilibili）：frames 略過（not_applicable）。
+	FramesUnsupported bool
 }
 
 // StageResolution 是步驟在一份生效設定下的執行方式。
@@ -192,6 +194,8 @@ func resolveExecutor(eff Effective, stage string, sc StageContext) (StageResolut
 			res.Skip, res.Reason = true, SkipOff
 		case stage == StageFrames && sc.AudioOnly:
 			res.Skip, res.Reason = true, SkipAudioOnly
+		case stage == StageFrames && sc.FramesUnsupported:
+			res.Skip, res.Reason = true, SkipNotApplicable
 		case cfg.Executor == ExecutorAPI && (cfg.Provider == "" || cfg.Model == ""):
 			res.Skip, res.Reason = true, SkipNotConfigured
 		}

@@ -188,6 +188,7 @@ YouTube cookie 已失效，3 部影片無法下載。                 [ 上傳�
   - YouTube 用 IFrame Player API。
   - Bilibili 用官方嵌入播放器，網址帶 `bvid`、`p`、`t`；能否控制播放位置要在 M0 實測，不行時改成「在 Bilibili 開啟這個時間」。
   - 本機檔案與 Podcast 用 HTML5 media，由後端提供並支援 Range 請求。
+  - 純字幕項目（`sub:...`）：未關聯媒體時顯示提示與「關聯媒體／對齊時間軸…」動作；關聯後依 `attached_media.kind` 切換為 HTML5 media（本機／上傳／Podcast）或 YouTube／Bilibili 嵌入播放器，並可原地調整 `offset_ms` 與靜音邊界對齊。
 - **分頁**：
   - **字幕**：使用字幕句列表元件（見設計語言 §6.2）。切換顯示模式不會改變捲動位置。
     - 原文與目標只差字形時（例如 zh-Hans 轉 zh-Hant-TW）：採用 `convert` 時只顯示「原始、校正、差異」；採用 `localize` 時另外顯示「譯文」與「對照」，可以比對在地化前後的用詞。
@@ -227,6 +228,8 @@ YouTube cookie 已失效，3 部影片無法下載。                 [ 上傳�
   - `GET /api/artifacts/:id/content?format=`（讀取一個版本：字幕 `json`／`srt`／`vtt`／`txt`、筆記 `md`，LIB-R25；2026-11-25 前這個端點只寫在這裡、沒有實作）
   - 下載與筆記：`GET /api/items/:id/subtitles?format=&style=`（OUT-R1、R6）、`GET /api/items/:id/note?format=md`（NOTE-R13）
   - `GET /api/items/:id/media`（Range）
+  - `POST /api/items/:id/media`（純字幕項目補掛媒體，支援 JSON 或 multipart 上傳）
+  - `POST /api/items/:id/subtitles/retime`（純字幕項目同步平移或依靜音對齊全部現行字幕版本）
   - `GET /api/items/:id/deletion-preview`、`DELETE /api/items/:id`
 - **實作狀態（收尾 D2，2026-11-24）**：步驟為 `waiting`（等待 YouTube 自動字幕，SRC-R6）時，步驟面板的「現在改用語音轉錄」呼叫 `POST /api/items/:id/use-asr-now`，成功後重新讀取詳情並提示「已改用語音轉錄，不再等待自動字幕。」，失敗（409）顯示錯誤。按鈕依 `Stage.action_codes` 的 `use_asr_now` 決定（沒有代碼時退回比對文字）。之前這個按鈕只會打開設定頁。
 

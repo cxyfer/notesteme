@@ -7,13 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"github.com/cxyfer/notesteme/internal/langtag"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/cxyfer/notesteme/internal/langtag"
 	"github.com/cxyfer/notesteme/internal/sponsorblock"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
@@ -51,6 +50,8 @@ type Detail struct {
 	// Running 是執行中（running）的步驟（以 stage run ID 為 key）的任務完成數與 provider（LIB-R24）；
 	// 其他狀態的步驟不在其中。
 	Running map[string]RunningStage
+	// AttachedMedia 是純字幕項目事後關聯的影音媒體；沒有關聯時是 nil。
+	AttachedMedia *AttachedMedia
 }
 
 // RunningStage 是執行中步驟的補充說明（LIB-R24）：任務完成數的算法同總覽的 progress（LIB-R21，不含取消的任務），
@@ -163,6 +164,9 @@ func (p *Pipeline) Item(ctx context.Context, id string) (Detail, error) {
 	case ok:
 		d.Summary = &sm
 	}
+	if am, ok := readAttachedMedia(it.Metadata); ok {
+		d.AttachedMedia = &am
+	}
 	return d, nil
 }
 
@@ -261,10 +265,23 @@ func (p *Pipeline) CuesWithItem(ctx context.Context, itemID string, q CuesQuery)
 }
 
 // CuesStream 是一份可以逐句讀取的字幕（NFR-RES-3）：Header 有語言、變體與講者，Cues 不使用。
+// 保留已開啟並驗證過的檔案描述子，避免串流讀取期間受舊檔清除影響；呼叫端應在使用完後呼叫 Close。
 type CuesStream struct {
 	Header subtitle.Transcript
 	path   string
+	artSHA string
+	f      *os.File
 	q      CuesQuery
+}
+
+// Close 關閉 CuesStream 持有的檔案描述子（可重複呼叫）。
+func (s *CuesStream) Close() error {
+	if s == nil || s.f == nil {
+		return nil
+	}
+	err := s.f.Close()
+	s.f = nil
+	return err
 }
 
 // Each 依序把時間範圍內的每一句交給 fn（OUT-R3 的範圍規則與 FilterRange 相同）；fn 回傳錯誤時停止。
@@ -294,6 +311,17 @@ type cuesCursor struct {
 }
 
 func (s *CuesStream) cursor() (*cuesCursor, error) {
+	if s.f != nil {
+		if _, err := s.f.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		cr, err := subtitle.NewCuesReader(bufio.NewReaderSize(s.f, 32<<10))
+		if err != nil {
+			return nil, err
+		}
+		// f 由 CuesStream 持有（供 OpenRender 兩遍讀取並於 CuesStream.Close 時關閉）。
+		return &cuesCursor{cr: cr, q: s.q}, nil
+	}
 	f, err := os.Open(s.path)
 	if err != nil {
 		return nil, err
@@ -318,7 +346,11 @@ func (c *cuesCursor) next() (subtitle.Cue, bool, error) {
 	}
 }
 
-func (c *cuesCursor) close() { _ = c.f.Close() }
+func (c *cuesCursor) close() {
+	if c.f != nil {
+		_ = c.f.Close()
+	}
+}
 
 // StreamCuesWithItem 同 CuesWithItem，但不把字幕整份讀進記憶體（單軌的字幕下載使用，NFR-RES-3）：
 // 先以串流計算 sha256（損毀時與 CuesWithItem 一樣標記並重跑），再讀到 cues 陣列的開頭確認格式；
@@ -345,61 +377,83 @@ type streamDecodeError struct{ err error }
 func (e *streamDecodeError) Error() string { return e.err.Error() }
 func (e *streamDecodeError) Unwrap() error { return e.err }
 
-// openCuesStream 驗證產出檔的 sha256（損毀或不存在時標記並重跑，同 readTranscriptArtifact），讀出標頭。
+// openCuesStream 開啟檔案驗證 sha256（若路徑因並行 retime 輪替則改讀新版，否則標記損毀並重跑），讀出標頭並保留檔案描述子給 CuesStream。
 func (p *Pipeline) openCuesStream(ctx context.Context, a store.Artifact, q CuesQuery) (*CuesStream, error) {
-	path := filepath.Join(p.dataDir, filepath.FromSlash(a.Path))
-	if err := verifyFileSHA256(path, a.SHA256); err != nil {
+	for attempt := 0; attempt < 2; attempt++ {
+		path := filepath.Join(p.dataDir, filepath.FromSlash(a.Path))
+		f, err := os.Open(path)
+		if err == nil {
+			err = verifyOpenedSHA256(f, a.SHA256)
+			if err == nil {
+				if _, serr := f.Seek(0, io.SeekStart); serr != nil {
+					_ = f.Close()
+					return nil, serr
+				}
+				cr, rerr := subtitle.NewCuesReader(bufio.NewReaderSize(f, 4<<10))
+				if rerr != nil {
+					_ = f.Close()
+					return nil, &streamDecodeError{rerr}
+				}
+				return &CuesStream{Header: cr.Header, path: path, artSHA: a.SHA256, f: f, q: q}, nil
+			}
+			_ = f.Close()
+		}
 		if errors.Is(err, ErrCorruptArtifact) || errors.Is(err, os.ErrNotExist) {
+			if attempt == 0 {
+				if cur, ok := p.refreshArtifactIfRotated(ctx, a); ok {
+					a = cur
+					continue
+				}
+			}
 			return nil, p.handleCorrupt(ctx, a)
 		}
 		return nil, err
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	cr, err := subtitle.NewCuesReader(bufio.NewReaderSize(f, 4<<10))
-	if err != nil {
-		return nil, &streamDecodeError{err}
-	}
-	return &CuesStream{Header: cr.Header, path: path, q: q}, nil
+	return nil, p.handleCorrupt(ctx, a)
 }
 
-// verifyFileSHA256 以串流比對檔案的 sha256；不符時回傳 ErrCorruptArtifact。
-func verifyFileSHA256(path, want string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
+func verifyOpenedSHA256(f *os.File, want string) error {
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != want {
-		return fmt.Errorf("%s：%w", path, ErrCorruptArtifact)
+		return ErrCorruptArtifact
 	}
 	return nil
 }
 
 // pickTranscript 依 q 選出要讀的字幕產出（OUT-R2 的變體順序、語言規則）。
 func (p *Pipeline) pickTranscript(ctx context.Context, itemID string, q CuesQuery) (store.Item, store.Artifact, error) {
+	it, _, chosen, err := p.snapshotAndPickTranscript(ctx, itemID, q)
+	return it, chosen, err
+}
+
+// snapshotAndPickTranscript 在同一組 CurrentArtifacts 快照中取得 item、全部字幕產出與主要目標產出。
+func (p *Pipeline) snapshotAndPickTranscript(ctx context.Context, itemID string, q CuesQuery) (store.Item, []store.Artifact, store.Artifact, error) {
+	if q.Variant != "" && !subtitle.Variant(q.Variant).Valid() {
+		return store.Item{}, nil, store.Artifact{}, invalidf("variant 必須是 source、normalized、segmented、corrected、translated、proofread 或 edited。")
+	}
 	r := p.st.Read()
 	it, err := r.ItemByID(ctx, itemID)
 	if err != nil {
-		return store.Item{}, store.Artifact{}, err
+		return store.Item{}, nil, store.Artifact{}, err
 	}
 	if it.DeletedAt != nil {
-		return store.Item{}, store.Artifact{}, &InTrashError{ItemID: it.ID}
+		return store.Item{}, nil, store.Artifact{}, &InTrashError{ItemID: it.ID}
 	}
-	if q.Variant != "" && !subtitle.Variant(q.Variant).Valid() {
-		return store.Item{}, store.Artifact{}, invalidf("variant 必須是 source、normalized、segmented、corrected、translated、proofread 或 edited。")
-	}
-	arts, err := r.CurrentArtifacts(ctx, itemID, "transcript")
+	allArts, err := r.CurrentArtifacts(ctx, itemID, "transcript")
 	if err != nil {
-		return store.Item{}, store.Artifact{}, err
+		return store.Item{}, nil, store.Artifact{}, err
 	}
+	chosen, err := pickTranscriptFrom(it, allArts, q)
+	if err != nil {
+		return store.Item{}, nil, store.Artifact{}, err
+	}
+	return it, allArts, chosen, nil
+}
+
+func pickTranscriptFrom(it store.Item, arts []store.Artifact, q CuesQuery) (store.Artifact, error) {
 	// 先依語言篩選，再選變體：沒指定變體時，用篩選後還有的變體中最完整的。
 	if q.Lang != "" {
 		arts = filterArtifacts(arts, func(a store.Artifact) bool { return sameLang(a.Lang, q.Lang) })
@@ -412,13 +466,13 @@ func (p *Pipeline) pickTranscript(ctx context.Context, itemID string, q CuesQuer
 		}
 		v, ok := subtitle.PickVariant(have)
 		if !ok {
-			return store.Item{}, store.Artifact{}, ErrNoTranscript
+			return store.Artifact{}, ErrNoTranscript
 		}
 		variant = v
 	}
 	arts = filterArtifacts(arts, func(a store.Artifact) bool { return a.Variant == string(variant) })
 	if len(arts) == 0 {
-		return store.Item{}, store.Artifact{}, ErrNoTranscript
+		return store.Artifact{}, ErrNoTranscript
 	}
 	chosen := arts[len(arts)-1] // 最近產生的
 	if q.Lang == "" && it.OriginalLang != "" {
@@ -428,7 +482,7 @@ func (p *Pipeline) pickTranscript(ctx context.Context, itemID string, q CuesQuer
 			}
 		}
 	}
-	return it, chosen, nil
+	return chosen, nil
 }
 
 func filterArtifacts(in []store.Artifact, keep func(store.Artifact) bool) []store.Artifact {

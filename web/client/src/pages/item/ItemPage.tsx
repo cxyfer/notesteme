@@ -77,6 +77,7 @@ import {
   type ItemTab,
 } from "./search";
 import { CancelDialog, CookieDialog } from "./SmallDialogs";
+import { AttachMediaDialog } from "./AttachMediaDialog";
 import { StagePanel, orderedStages } from "./StagePanel";
 import { HubOrigin } from "../hub/HubOrigin";
 import { HubShares } from "../hub/HubShares";
@@ -99,6 +100,16 @@ function byStageStatus(stages: readonly { stage: string; status: string }[], sta
 
 /** 更好的字幕來源的預估是從這個步驟開始算的（SRC-R23） */
 const BETTER_SOURCE_FROM = "transcript";
+
+function safeHttpUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 export function ItemPage() {
   const { t } = useTranslation();
@@ -389,6 +400,7 @@ function ItemView({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [hubOpen, setHubOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [attachMediaOpen, setAttachMediaOpen] = useState(false);
   const switchExecutor = useMutation({
     mutationFn: (stage: string) =>
       api.post<"/api/items/{id}/switch-executor">(
@@ -536,6 +548,11 @@ function ItemView({
           {title}
         </h1>
         <div className="item__actions">
+          {d.platform === "subtitle" && (
+            <Button onClick={() => setAttachMediaOpen(true)}>
+              {t("item.actions.attachMedia")}
+            </Button>
+          )}
           <Button onClick={() => setRerunFrom("")}>{t("item.actions.rerun")}</Button>
           <a className="button button--outline" href={downloadUrl(id, "srt")} download>
             {t("item.actions.downloadSrt")}
@@ -646,6 +663,26 @@ function ItemView({
             </dd>
           </div>
         )}
+        {d.attached_media && (
+          <div>
+            <dt>{t("item.meta.attachedMedia")}</dt>
+            <dd>
+              {(() => {
+                const href = safeHttpUrl(d.attached_media.url);
+                const label = t(`item.attachMedia.kinds.${d.attached_media.kind}`, {
+                  defaultValue: d.attached_media.kind,
+                });
+                return href ? (
+                  <a href={href} target="_blank" rel="noreferrer noopener">
+                    {label}
+                  </a>
+                ) : (
+                  label
+                );
+              })()}
+            </dd>
+          </div>
+        )}
       </dl>
       <HubShares shares={d.hub_shares} />
 
@@ -725,6 +762,7 @@ function ItemView({
             title={title}
             start={search.t}
             onTime={setTime}
+            attachedMedia={d.attached_media}
           />
           <ChapterList chapters={chapters} time={time} onSeek={seek} />
         </div>
@@ -832,6 +870,14 @@ function ItemView({
       />
       <CancelDialog open={cancelOpen} onOpenChange={setCancelOpen} itemId={id} />
       <DeleteDialog open={deleteOpen} onOpenChange={setDeleteOpen} itemId={id} title={title} />
+      {d.platform === "subtitle" && (
+        <AttachMediaDialog
+          open={attachMediaOpen}
+          onOpenChange={setAttachMediaOpen}
+          itemId={id}
+          attachedMedia={d.attached_media}
+        />
+      )}
       {hubOpen && (
         <Suspense fallback={null}>
           <HubShareDialog

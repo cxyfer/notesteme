@@ -138,6 +138,20 @@ type ItemDetail struct {
 	ImportedFrom *ItemImportedFrom `json:"imported_from" doc:"最近一次從 bundle 匯入的來源（BND-R8）；沒有從 bundle 匯入過時是 null"`
 	// HubOrigin 是現行的原始字幕從 Hub 重新生成或查詢命中時的來源（HSHR-R9、R13 的 hub_origin）；沒有時是 null。
 	HubOrigin *ItemHubOrigin `json:"hub_origin" doc:"現行的原始字幕來自 Hub 時的來源（HSHR-R9）；不是來自 Hub 時是 null"`
+	// AttachedMedia 是純字幕項目事後關聯的影音媒體資訊；沒有關聯時是 null。
+	AttachedMedia *ItemAttachedMedia `json:"attached_media" doc:"純字幕項目事後關聯的影音媒體；沒有關聯時是 null"`
+}
+
+// ItemAttachedMedia 是純字幕項目事後關聯的影音媒體（給前端播放器與 UI 顯示使用，不含伺服器檔案路徑）。
+type ItemAttachedMedia struct {
+	Kind       string `json:"kind" enum:"local,upload,youtube,bilibili" doc:"關聯媒體來源種類：local、upload、youtube 或 bilibili"`
+	Platform   string `json:"platform,omitempty" doc:"關聯媒體所屬平台"`
+	ExternalID string `json:"external_id,omitempty" doc:"外部平台的影片 ID"`
+	Part       int    `json:"part,omitempty" doc:"Bilibili 的分P"`
+	URL        string `json:"url,omitempty" doc:"外部影片網址"`
+	DurationS  *int   `json:"duration_s,omitempty" doc:"媒體長度（秒）"`
+	HasVideo   bool   `json:"has_video" doc:"是否含有影像串流"`
+	MediaURL   string `json:"media_url,omitempty" doc:"本機或上傳媒體的串流路徑（/api/items/{id}/media）"`
 }
 
 // ItemHubOrigin 是來源紀錄的 hub_origin（HSHR-R9）。uploader 是 Hub 上的顯示名稱，是不可信的文字。
@@ -723,6 +737,25 @@ func toDetail(d pipeline.Detail) ItemDetail {
 	}
 	out.ImportedFrom = importedFromView(d.ImportedFrom)
 	out.HubOrigin = hubOriginView(d.HubOrigin)
+	if am := d.AttachedMedia; am != nil {
+		view := &ItemAttachedMedia{
+			Kind:       am.Kind,
+			Platform:   am.Platform,
+			ExternalID: am.ExternalID,
+			Part:       am.Part,
+			URL:        am.URL,
+			DurationS:  am.DurationS,
+			HasVideo:   am.HasVideo,
+		}
+		if am.Kind == pipeline.AttachedKindLocal || am.Kind == pipeline.AttachedKindUpload {
+			mediaURL := "/api/items/" + d.Item.ID + "/media"
+			if len(am.SHA256) >= 12 {
+				mediaURL += "?v=" + am.SHA256[:12]
+			}
+			view.MediaURL = mediaURL
+		}
+		out.AttachedMedia = view
+	}
 	return out
 }
 

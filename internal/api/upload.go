@@ -11,6 +11,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -98,13 +99,37 @@ func uploadIntercept(d Deps) func(http.Handler) http.Handler {
 	rt := &routes{d: d}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || r.URL.Path != "/api/items" || !isMultipart(r) {
+			if r.Method != http.MethodPost || !isMultipart(r) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			rt.upload(w, r, limit)
+			if r.URL.Path == "/api/items" {
+				rt.upload(w, r, limit)
+				return
+			}
+			if itemID, ok := matchItemMediaPath(r.URL.EscapedPath()); ok {
+				rt.uploadAttachMedia(w, r, itemID, limit)
+				return
+			}
+			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func matchItemMediaPath(escapedPath string) (string, bool) {
+	rest, ok := strings.CutPrefix(escapedPath, "/api/items/")
+	if !ok {
+		return "", false
+	}
+	rawID, ok := strings.CutSuffix(rest, "/media")
+	if !ok || rawID == "" || strings.Contains(rawID, "/") {
+		return "", false
+	}
+	id, err := url.PathUnescape(rawID)
+	if err != nil || id == "" {
+		return "", false
+	}
+	return id, true
 }
 
 func isMultipart(r *http.Request) bool {
@@ -354,4 +379,145 @@ func safeExt(name string) string {
 		}
 	}
 	return ext
+}
+
+// uploadAttachMedia 處理 multipart POST /api/items/{id}/media：
+// scope → Content-Length → 目標檢查（純字幕、非垃圾桶）→ 並行名額 → MaxBytesReader + 閒置逾時 →
+// 寫入暫存檔並算 sha256 → ffprobe 驗證後移至 <data>/uploads/<id>/<cleanName>（0600）→ 入庫與可選時間軸對齊。
+func (rt *routes) uploadAttachMedia(w http.ResponseWriter, r *http.Request, rawID string, limit int64) {
+	ctx := r.Context()
+	if err := requireScope(ctx, auth.ScopeIngest); err != nil {
+		writeError(w, r, asError(err))
+		return
+	}
+	if rt.d.Pipeline == nil || rt.d.DataDir == "" {
+		writeError(w, r, asError(rt.noPipeline(ctx)))
+		return
+	}
+	if r.ContentLength > limit+uploadFormOverhead {
+		writeError(w, r, uploadTooLarge(limit))
+		return
+	}
+	id, err := rt.itemID(ctx, rawID)
+	if err != nil {
+		writeError(w, r, asError(err))
+		return
+	}
+	if _, err := rt.d.Pipeline.CheckAttachMediaTarget(ctx, id); err != nil {
+		writeError(w, r, asError(rt.mapMediaAttachErr(ctx, err)))
+		return
+	}
+
+	release := acquireUploadSlot(rt.d.DataDir)
+	if release == nil {
+		writeError(w, r, newError(http.StatusTooManyRequests, CodeTooManyUploads, "目前有其他上傳正在進行，請稍後再試。"))
+		return
+	}
+	defer release()
+
+	rc := http.NewResponseController(w)
+	r.Body = http.MaxBytesReader(w, idleReader{ReadCloser: r.Body, rc: rc}, limit+uploadFormOverhead)
+
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, r, newError(http.StatusBadRequest, CodeInvalidInput, defaultMessages[http.StatusBadRequest].msg))
+		return
+	}
+	tmp := filepath.Join(rt.d.DataDir, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		rt.d.Log.ErrorContext(ctx, "建立上傳暫存目錄失敗", "error", err)
+		writeError(w, r, asError(nil))
+		return
+	}
+	dir, err := os.MkdirTemp(tmp, "upload-media-*")
+	if err != nil {
+		rt.d.Log.ErrorContext(ctx, "建立上傳暫存目錄失敗", "error", err)
+		writeError(w, r, asError(nil))
+		return
+	}
+	defer os.RemoveAll(dir)
+
+	req, apiErr := rt.readAttachMediaUpload(ctx, mr, dir, id, limit)
+	_ = rc.SetReadDeadline(time.Time{})
+	if apiErr != nil {
+		writeError(w, r, apiErr)
+		return
+	}
+
+	d, err := rt.d.Pipeline.AttachUploadMedia(ctx, req)
+	if err != nil {
+		writeError(w, r, asError(rt.mapMediaAttachErr(ctx, err)))
+		return
+	}
+	out := toDetail(d)
+	if out.HubShares, err = rt.hubShares(ctx, id); err != nil {
+		writeError(w, r, asError(rt.mapErr(ctx, err)))
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (rt *routes) readAttachMediaUpload(ctx context.Context, mr *multipart.Reader, dir, itemID string, limit int64) (pipeline.AttachUploadMediaRequest, *Error) {
+	req := pipeline.AttachUploadMediaRequest{ItemID: itemID}
+	var gotFile bool
+	invalid := func(msg string) *Error { return newError(http.StatusUnprocessableEntity, CodeInvalidInput, msg) }
+	for parts := 0; ; {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return req, readError(err, limit)
+		}
+		if parts++; parts > maxUploadParts {
+			return req, apierr.Newf(http.StatusUnprocessableEntity, CodeInvalidInput, "upload_too_many_parts", strconv.Itoa(maxUploadParts))
+		}
+		switch part.FormName() {
+		case "file":
+			if gotFile {
+				return req, invalid("一次只能上傳一個檔案（file）。")
+			}
+			gotFile = true
+			name := part.FileName()
+			if !pipeline.ValidUploadName(name) {
+				return req, invalid("檔名不正確。")
+			}
+			sum, tmpPath, aerr := rt.saveUpload(ctx, part, dir, name, limit)
+			if aerr != nil {
+				return req, aerr
+			}
+			req.Name, req.TmpPath, req.SHA256 = name, tmpPath, sum
+		case "offset_ms", "align_silence":
+			b, err := io.ReadAll(io.LimitReader(part, maxFieldBytes+1))
+			if err != nil {
+				return req, readError(err, limit)
+			}
+			if len(b) > maxFieldBytes {
+				return req, apierr.Newf(http.StatusUnprocessableEntity, CodeInvalidInput, "upload_field_too_long", part.FormName())
+			}
+			val := strings.TrimSpace(string(b))
+			if val == "" {
+				continue
+			}
+			if part.FormName() == "offset_ms" {
+				n, perr := strconv.ParseInt(val, 10, 64)
+				if perr != nil {
+					return req, invalid("offset_ms 必須是整數。")
+				}
+				req.OffsetMS = &n
+			} else {
+				v, perr := strconv.ParseBool(val)
+				if perr != nil {
+					return req, invalid("align_silence 必須是布林值。")
+				}
+				req.AlignSilence = v
+			}
+		default:
+			return req, apierr.Newf(http.StatusUnprocessableEntity, CodeInvalidInput, "upload_unknown_field", part.FormName())
+		}
+	}
+	if !gotFile {
+		return req, invalid("請提供要上傳的檔案（欄位 file）。")
+	}
+	return req, nil
 }

@@ -67,7 +67,7 @@ func (p *Pipeline) adapterFor(platform string) (platformAdapter, error) {
 	case platform == source.PlatformLocal && p.files != nil:
 		return localAdapter{files: p.files, media: p.media, dataDir: p.dataDir}, nil
 	case platform == source.PlatformSubtitle && p.files != nil:
-		return subtitleAdapter{files: p.files, dataDir: p.dataDir}, nil
+		return subtitleAdapter{files: p.files, media: p.media, dataDir: p.dataDir}, nil
 	case platform == source.PlatformPodcast && p.http != nil:
 		return podcastAdapter{http: p.http}, nil
 	}

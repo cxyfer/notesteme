@@ -192,7 +192,7 @@ func newHumaAPI(mux *http.ServeMux, d Deps) *routes {
 
 	r := &routes{d: d, api: api}
 	r.register(api)
-	nullableRefs(api, "ItemDetail", "reprobe", "better_source", "imported_from", "hub_origin")
+	nullableRefs(api, "ItemDetail", "reprobe", "better_source", "imported_from", "hub_origin", "attached_media")
 	// 來源影音已永久刪除時 item 是 null（GLOS-R5）。
 	nullableRefs(api, "TermCandidateReview", "item")
 	if d.Events != nil {
@@ -325,6 +325,7 @@ func (rt *routes) register(api huma.API) {
 	rt.registerGlossaries(api)
 	rt.registerAssStyles(api)
 	rt.registerSubtitleImport(api)
+	rt.registerMediaAttach(api)
 	rt.registerOutputs(api)
 	rt.registerArtifacts(api)
 	rt.registerChunks(api)

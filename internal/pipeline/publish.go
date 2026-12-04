@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/cxyfer/notesteme/internal/assstyle"
 	"github.com/cxyfer/notesteme/internal/errclass"
@@ -117,6 +118,7 @@ func (p *Pipeline) runPublish(ctx context.Context, it store.Item, eff Effective)
 					ItemID: it.ID, Dir: pd.dir, Name: name,
 					Target: cfg.Target, Format: format, Lang: out.lang, Policy: cfg.Policy(),
 				}, out.render)
+				_ = out.Close()
 				switch {
 				case errors.Is(err, store.ErrNotFound):
 					return result{}, errItemGone // 影音在寫出途中被永久刪除
@@ -319,10 +321,27 @@ func outputName(pd publishDir, target, title, lang, format string) string {
 	return name
 }
 
-// renderedOutput 是一個要寫出的字幕檔：lang 是實際使用的字幕的語言，render 逐句寫出內容。
+// renderedOutput 是一個要寫出的字幕檔：lang 是實際使用的字幕的語言，render 逐句寫出內容，close 確保早期失敗時不洩漏 FD。
 type renderedOutput struct {
 	lang   string
 	render func(io.Writer) error
+	close  func() error
+}
+
+func (o *renderedOutput) Close() error {
+	if o == nil || o.close == nil {
+		return nil
+	}
+	return o.close()
+}
+
+func onceCloser(fn func() error) func() error {
+	var once sync.Once
+	var closeErr error
+	return func() error {
+		once.Do(func() { closeErr = fn() })
+		return closeErr
+	}
 }
 
 // openOutput 選出要寫成 format 的字幕（與 GET /api/items/:id/subtitles 相同的規則），回傳逐句渲染的寫出函式（NFR-RES-3）：
@@ -354,29 +373,34 @@ func (p *Pipeline) openOutput(ctx context.Context, itemID, format, lang, style s
 		if err != nil {
 			return renderedOutput{}, err
 		}
+		closeFn := onceCloser(rs.Close)
 		if format == subtitle.FormatASS {
 			ass = assstyle.ResolveFonts(ass, rs.MainLang, rs.OrigLang)
 			return renderedOutput{lang: rs.MainLang, render: func(w io.Writer) error {
+				defer func() { _ = closeFn() }()
 				aw := subtitle.NewASSWriter(w, ass, rs.Item.Title)
 				if err := rs.Each(aw.Write); err != nil {
 					return err
 				}
 				return aw.Close()
-			}}, nil
+			}, close: closeFn}, nil
 		}
 		return renderedOutput{lang: rs.MainLang, render: func(w io.Writer) error {
+			defer func() { _ = closeFn() }()
 			sw := subtitle.NewBilingualSRTWriter(w)
 			if err := rs.Each(sw.Write); err != nil {
 				return err
 			}
 			return sw.Close()
-		}}, nil
+		}, close: closeFn}, nil
 	}
 	_, cs, err := p.StreamCuesWithItem(ctx, itemID, q)
 	if err != nil {
 		return renderedOutput{}, err
 	}
+	closeFn := onceCloser(cs.Close)
 	return renderedOutput{lang: cs.Header.Lang, render: func(w io.Writer) error {
+		defer func() { _ = closeFn() }()
 		cw, err := subtitle.NewCueWriter(w, format, cs.Header)
 		if err != nil {
 			return err
@@ -385,7 +409,7 @@ func (p *Pipeline) openOutput(ctx context.Context, itemID, format, lang, style s
 			return err
 		}
 		return cw.Close()
-	}}, nil
+	}, close: closeFn}, nil
 }
 
 // Outputs 列出影音已經寫出的檔案（OUT-R11），依寫入時間排列。影音不存在時回傳 store.ErrNotFound，

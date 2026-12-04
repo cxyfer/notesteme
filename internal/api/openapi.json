@@ -220,6 +220,29 @@
         ],
         "type": "object"
       },
+      "AttachMediaInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "align_silence": {
+            "description": "關聯本機／上傳音訊後是否執行靜音邊界對齊（±500ms）",
+            "type": "boolean"
+          },
+          "offset_ms": {
+            "description": "關聯後同步套用的整體時間位移（毫秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "path": {
+            "description": "伺服器上本機影音檔路徑（需在 inbox 或 media_roots 之內）；與 url 擇一",
+            "type": "string"
+          },
+          "url": {
+            "description": "線上影片網址（YouTube 或 Bilibili）；與 path 擇一",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AuthMethodsOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -3192,6 +3215,56 @@
         ],
         "type": "object"
       },
+      "ItemAttachedMedia": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_s": {
+            "description": "媒體長度（秒）",
+            "format": "int64",
+            "type": "integer"
+          },
+          "external_id": {
+            "description": "外部平台的影片 ID",
+            "type": "string"
+          },
+          "has_video": {
+            "description": "是否含有影像串流",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "關聯媒體來源種類：local、upload、youtube 或 bilibili",
+            "enum": [
+              "local",
+              "upload",
+              "youtube",
+              "bilibili"
+            ],
+            "type": "string"
+          },
+          "media_url": {
+            "description": "本機或上傳媒體的串流路徑（/api/items/{id}/media）",
+            "type": "string"
+          },
+          "part": {
+            "description": "Bilibili 的分P",
+            "format": "int64",
+            "type": "integer"
+          },
+          "platform": {
+            "description": "關聯媒體所屬平台",
+            "type": "string"
+          },
+          "url": {
+            "description": "外部影片網址",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "has_video"
+        ],
+        "type": "object"
+      },
       "ItemBetterSource": {
         "additionalProperties": false,
         "properties": {
@@ -3229,6 +3302,17 @@
       "ItemDetail": {
         "additionalProperties": false,
         "properties": {
+          "attached_media": {
+            "description": "純字幕項目事後關聯的影音媒體；沒有關聯時是 null",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ItemAttachedMedia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "availability": {
             "type": "string"
           },
@@ -3413,6 +3497,7 @@
           "better_source",
           "imported_from",
           "hub_origin",
+          "attached_media",
           "id",
           "ref",
           "platform",
@@ -6161,6 +6246,67 @@
           "pinned",
           "previous",
           "message"
+        ],
+        "type": "object"
+      },
+      "RetimeSubtitlesInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "align_silence": {
+            "description": "是否依已關聯本機／上傳音訊的靜音邊界對齊（±500ms）",
+            "type": "boolean"
+          },
+          "offset_ms": {
+            "description": "整體時間位移（毫秒，正值延後、負值提前，最低歸零）",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "RetimeSubtitlesResult": {
+        "additionalProperties": false,
+        "properties": {
+          "align_silence": {
+            "type": "boolean"
+          },
+          "artifacts": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "offset_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "variants": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "item_id",
+          "offset_ms",
+          "align_silence",
+          "updated_count",
+          "artifacts",
+          "variants"
         ],
         "type": "object"
       },
@@ -10379,6 +10525,57 @@
         "summary": "把影音的產出分享到 Hub（HSHR-R2～R8）"
       }
     },
+    "/api/items/{id}/media": {
+      "post": {
+        "description": "支援 JSON（path 或 url，擇一）以及 multipart/form-data 上傳檔案（file，含選填 offset_ms 與 align_silence）。",
+        "operationId": "items-attach-media",
+        "parameters": [
+          {
+            "description": "影音 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "影音 ID",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachMediaInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemDetail"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "為純字幕項目關聯本機、上傳或線上影音媒體，並可同步對齊字幕時間軸"
+      }
+    },
     "/api/items/{id}/note": {
       "get": {
         "operationId": "items-note",
@@ -10716,6 +10913,57 @@
           }
         },
         "summary": "把外部編輯過的 SRT、VTT 或 ASS 匯入成新的 edited 版本（executor: human）；既有的譯文標示過時，不自動重跑下游（OUT-R13、R14、R15）"
+      }
+    },
+    "/api/items/{id}/subtitles/retime": {
+      "post": {
+        "description": "在單一原子交易內調整所有現行字幕變體（source、normalized、segmented、corrected、translated、proofread 等）的時間軸，並更新 sha256 與大小。",
+        "operationId": "items-subtitles-retime",
+        "parameters": [
+          {
+            "description": "影音 ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "影音 ID",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetimeSubtitlesInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetimeSubtitlesResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "同步平移或靜音對齊純字幕項目所有現行字幕變體的時間軸"
       }
     },
     "/api/items/{id}/switch-executor": {

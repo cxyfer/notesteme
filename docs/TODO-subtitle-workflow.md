@@ -33,5 +33,5 @@
    - 在影音詳情頁的字幕檢視區新增 `translated` 與 `proofread` 的逐句 Diff 模式（`proofread-diff`），並保留／呈現每句反思摘要（`reflection`）供人工審校；同步補齊處理方案 `translate.reflect`／`proofread` 設定與上傳 `.srt`/`.vtt`/`.ass`/`.ssa` 控制項。
 4. **本機 ASR 執行器接線（`config/asr.go` 的 `command` / `openai-compatible`）**（已完成）
    - 已實作 `internal/source/cmdasr`（支援 `whisperx-json`、`srt`、`vtt`、`notesteme-cues+json`，嚴格環境隔離與 `os.OpenRoot` 沙盒讀檔），並將 `command` 與 `openai-compatible` 接上 `app`、`providers`（含 `Testable: true`）、`secrets`（`/api/settings/services`）與 `pipeline`（`ResourceASR`、`asr_providers` 快取命名空間、`Estimate`/`EstimateRerun`）。
-5. **先純字幕、後補掛影音（Attach & Re-time）**
-   - 允許既有 `sub:...` 純字幕項目事後關聯本機或線上影音來源，並視需要重新對齊時間軸（silence alignment）或啟用畫面擷取與播放預覽。
+5. ~~**先純字幕、後補掛影音（Attach & Re-time）**~~（已完成）
+   - 已支援在不改動 `sub:...` 外部 ID 的前提下，透過 `POST /api/items/{id}/media`（本機路徑／multipart 上傳／YouTube・Bilibili 網址）、`POST /api/items/{id}/subtitles/retime`、CLI `notesteme items attach-media` 與前端「關聯媒體／對齊時間軸…」對話框補掛影音、以單一原子交易同步平移或對齊全部現行字幕版本，並解鎖 HTML5／IFrame 播放器、Range 串流、靜音檢測與畫面擷取。

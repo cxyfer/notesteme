@@ -96,9 +96,14 @@ func TestOpenOutputMatchesWholeRender(t *testing.T) {
 			seedCues(t, r, it, subtitle.VariantCorrected, "en", 400, sorted)
 			seedCues(t, r, it, subtitle.VariantTranslated, "zh-Hant-TW", 380, sorted)
 			// 確認 fixture 真的走到兩條路：排序的逐句配對、沒排序的整份載入退路。
-			if rs, err := r.p.OpenRender(ctx, it.ID, CuesQuery{ToMS: -1}); err != nil || (rs.pairs == nil) != sorted || !rs.Bilingual {
+			rs, err := r.p.OpenRender(ctx, it.ID, CuesQuery{ToMS: -1})
+			if err != nil || (rs.pairs == nil) != sorted || !rs.Bilingual {
+				if rs != nil {
+					_ = rs.Close()
+				}
 				t.Fatalf("OpenRender：退路 %v、雙語 %v，%v", rs != nil && rs.pairs != nil, rs != nil && rs.Bilingual, err)
 			}
+			_ = rs.Close()
 			for _, format := range []string{"srt", "vtt", "txt", "cues-json", "ass", "bilingual-srt"} {
 				for _, lang := range []string{"", "en", "zh-Hant-TW", "ja"} {
 					want, wtr, werr := r.p.renderOutputWhole(ctx, it.ID, format, lang, "")
@@ -106,6 +111,7 @@ func TestOpenOutputMatchesWholeRender(t *testing.T) {
 					var got bytes.Buffer
 					if gerr == nil {
 						gerr = out.render(&got)
+						_ = out.Close()
 					}
 					if (werr == nil) != (gerr == nil) || (werr != nil && werr.Error() != gerr.Error()) {
 						t.Fatalf("%s lang=%q：錯誤不同：整份 %v、串流 %v", format, lang, werr, gerr)

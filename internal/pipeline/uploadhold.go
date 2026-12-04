@@ -14,9 +14,10 @@ import (
 // 它的原始檔若已被刪掉，還原後就會 media_missing。程序在延後期間結束時，這些目錄沒有對應的影音，
 // 下次啟動時由孤兒上傳目錄的清理刪除。
 type uploadHolds struct {
-	mu      sync.Mutex
-	n       int
-	pending []string
+	mu           sync.Mutex
+	n            int
+	pending      []string
+	pendingFiles []string
 }
 
 // HoldUploads 讓之後的永久刪除先不刪上傳原始檔，直到回傳的 release 被呼叫（可以重複呼叫，只有第一次有效）。
@@ -31,13 +32,19 @@ func (p *Pipeline) HoldUploads() (release func()) {
 		once.Do(func() {
 			h.mu.Lock()
 			h.n--
-			var dirs []string
+			var dirs, files []string
 			if h.n == 0 {
 				dirs, h.pending = h.pending, nil
+				files, h.pendingFiles = h.pendingFiles, nil
 			}
 			h.mu.Unlock()
 			for _, d := range dirs {
 				p.removeDir(context.Background(), d)
+			}
+			for _, f := range files {
+				if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+					p.log.LogAttrs(context.Background(), slog.LevelWarn, "延後清除上傳檔失敗", slog.String("path", f), slog.String("error", err.Error()))
+				}
 			}
 		})
 	}
@@ -51,6 +58,17 @@ func (h *uploadHolds) deferUpload(dir string) bool {
 		return false
 	}
 	h.pending = append(h.pending, dir)
+	return true
+}
+
+// deferUploadFile 在有備份進行中時把單一上傳檔留到備份結束才刪，回報是否延後。
+func (h *uploadHolds) deferUploadFile(path string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.n == 0 {
+		return false
+	}
+	h.pendingFiles = append(h.pendingFiles, path)
 	return true
 }
 

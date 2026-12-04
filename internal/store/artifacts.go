@@ -406,3 +406,85 @@ func (r *Repo) MarkArtifactCorrupt(ctx context.Context, id string) (bool, error)
 	n, err := r.q.MarkArtifactCorrupt(ctx, sqlcdb.MarkArtifactCorruptParams{Now: r.nowMs(), ID: id})
 	return n == 1, err
 }
+
+// UpdateTranscriptMetrics 在交易中更新現有字幕產出的 path、sha256、size、timings_json 與 retimed_at 標記。
+// 供 retime 等只調整時間軸、保留產出 ID 與版本（不作廢下游 LLM 快取）的操作使用。
+func (r *Repo) UpdateTranscriptMetrics(ctx context.Context, id, path, sha256 string, size int64, timings []string, retimedAt time.Time) error {
+	return r.updateRetimedArtifact(ctx, id, path, sha256, size, timings, true, retimedAt)
+}
+
+// UpdateRetimedArtifactFile 在交易中更新非字幕產出（如 chapters）的 path、sha256、size 與 retimed_at 標記。
+func (r *Repo) UpdateRetimedArtifactFile(ctx context.Context, id, path, sha256 string, size int64, retimedAt time.Time) error {
+	return r.updateRetimedArtifact(ctx, id, path, sha256, size, nil, false, retimedAt)
+}
+
+func (r *Repo) updateRetimedArtifact(ctx context.Context, id, path, sha256 string, size int64, timings []string, updateTimings bool, retimedAt time.Time) error {
+	if r.tx == nil {
+		return errors.New("store: UpdateTranscriptMetrics 必須在交易中呼叫")
+	}
+	var provRaw string
+	if err := r.tx.QueryRowContext(ctx, `SELECT provenance_json FROM artifacts WHERE id = ?`, id).Scan(&provRaw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("更新產出 %s：%w", id, ErrNotFound)
+		}
+		return err
+	}
+	provMap := map[string]any{}
+	if provRaw != "" && provRaw != "{}" {
+		if err := json.Unmarshal([]byte(provRaw), &provMap); err != nil || provMap == nil {
+			provMap = map[string]any{}
+		}
+	}
+	provMap["retimed_at"] = retimedAt.UnixMilli()
+	provBytes, err := json.Marshal(provMap)
+	if err != nil {
+		return err
+	}
+	var res sql.Result
+	if updateTimings {
+		tJSON, merr := json.Marshal(normalizeTimings(timings))
+		if merr != nil {
+			return merr
+		}
+		res, err = r.tx.ExecContext(ctx,
+			`UPDATE artifacts SET path = ?, sha256 = ?, size = ?, timings_json = ?, provenance_json = ? WHERE id = ?`,
+			path, sha256, size, string(tJSON), string(provBytes), id,
+		)
+	} else {
+		res, err = r.tx.ExecContext(ctx,
+			`UPDATE artifacts SET path = ?, sha256 = ?, size = ?, provenance_json = ? WHERE id = ?`,
+			path, sha256, size, string(provBytes), id,
+		)
+	}
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("更新產出 %s：%w", id, ErrNotFound)
+	}
+	return nil
+}
+
+// ReindexTranscriptLang 在交易中重建指定語言的全文搜尋索引（例如字幕時間軸調整後）。
+func (r *Repo) ReindexTranscriptLang(ctx context.Context, itemID, lang string) error {
+	if r.tx == nil {
+		return errors.New("store: ReindexTranscriptLang 必須在交易中呼叫")
+	}
+	return r.reindexSearch(ctx, itemID, lang)
+}
+
+// ClearItemStageCacheKeys 在交易中清除項目既有字幕與章節步驟的快取鍵，避免重對齊後由歷史步驟還原舊版字幕（PIPE-R5、R7）。
+func (r *Repo) ClearItemStageCacheKeys(ctx context.Context, itemID string) error {
+	if r.tx == nil {
+		return errors.New("store: ClearItemStageCacheKeys 必須在交易中呼叫")
+	}
+	_, err := r.tx.ExecContext(ctx,
+		`UPDATE stage_runs SET cache_key = '' WHERE item_id = ? AND stage IN ('transcript', 'normalize', 'segment', 'correct', 'translate', 'proofread', 'chapters') AND cache_key <> ''`,
+		itemID,
+	)
+	return err
+}

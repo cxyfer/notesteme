@@ -767,6 +767,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/items/{id}/media": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 為純字幕項目關聯本機、上傳或線上影音媒體，並可同步對齊字幕時間軸
+     * @description 支援 JSON（path 或 url，擇一）以及 multipart/form-data 上傳檔案（file，含選填 offset_ms 與 align_silence）。
+     */
+    post: operations["items-attach-media"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/items/{id}/note": {
     parameters: {
       query?: never;
@@ -866,6 +886,26 @@ export interface paths {
      * @description 可以用 path（伺服器上的字幕檔）或 content（檔案內容）提供字幕。檔案無法解析、時間不單調時回 422，line 是第幾句字幕（從 1 起算），file_line 是檔案中的行號；這時不寫入任何東西。
      */
     post: operations["items-subtitles-import"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/items/{id}/subtitles/retime": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 同步平移或靜音對齊純字幕項目所有現行字幕變體的時間軸
+     * @description 在單一原子交易內調整所有現行字幕變體（source、normalized、segmented、corrected、translated、proofread 等）的時間軸，並更新 sha256 與大小。
+     */
+    post: operations["items-subtitles-retime"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2012,6 +2052,19 @@ export interface components {
     ArtifactsOutputBody: {
       artifacts: components["schemas"]["ArtifactVersionBody"][] | null;
     };
+    AttachMediaInputBody: {
+      /** @description 關聯本機／上傳音訊後是否執行靜音邊界對齊（±500ms） */
+      align_silence?: boolean;
+      /**
+       * Format: int64
+       * @description 關聯後同步套用的整體時間位移（毫秒）
+       */
+      offset_ms?: number;
+      /** @description 伺服器上本機影音檔路徑（需在 inbox 或 media_roots 之內）；與 url 擇一 */
+      path?: string;
+      /** @description 線上影片網址（YouTube 或 Bilibili）；與 path 擇一 */
+      url?: string;
+    };
     AuthMethodsOutputBody: {
       /** @description 以 --insecure-no-auth 啟動、沒有任何登入驗證時是 true；UI 在頂部持續顯示警告（AUTH-R3） */
       insecure_no_auth: boolean;
@@ -3033,6 +3086,33 @@ export interface components {
       until?: string;
       url: string;
     };
+    ItemAttachedMedia: {
+      /**
+       * Format: int64
+       * @description 媒體長度（秒）
+       */
+      duration_s?: number;
+      /** @description 外部平台的影片 ID */
+      external_id?: string;
+      /** @description 是否含有影像串流 */
+      has_video: boolean;
+      /**
+       * @description 關聯媒體來源種類：local、upload、youtube 或 bilibili
+       * @enum {string}
+       */
+      kind: "local" | "upload" | "youtube" | "bilibili";
+      /** @description 本機或上傳媒體的串流路徑（/api/items/{id}/media） */
+      media_url?: string;
+      /**
+       * Format: int64
+       * @description Bilibili 的分P
+       */
+      part?: number;
+      /** @description 關聯媒體所屬平台 */
+      platform?: string;
+      /** @description 外部影片網址 */
+      url?: string;
+    };
     ItemBetterSource: {
       /**
        * Format: double
@@ -3046,6 +3126,8 @@ export interface components {
       source: string;
     };
     ItemDetail: {
+      /** @description 純字幕項目事後關聯的影音媒體；沒有關聯時是 null */
+      attached_media: components["schemas"]["ItemAttachedMedia"] | null;
       availability?: string;
       /** @description 事後發現的更好字幕來源（SRC-R23）；沒有時是 null */
       better_source: components["schemas"]["ItemBetterSource"] | null;
@@ -4016,6 +4098,25 @@ export interface components {
       rolled_back: boolean;
       skipped: boolean;
       version: string;
+    };
+    RetimeSubtitlesInputBody: {
+      /** @description 是否依已關聯本機／上傳音訊的靜音邊界對齊（±500ms） */
+      align_silence?: boolean;
+      /**
+       * Format: int64
+       * @description 整體時間位移（毫秒，正值延後、負值提前，最低歸零）
+       */
+      offset_ms?: number;
+    };
+    RetimeSubtitlesResult: {
+      align_silence: boolean;
+      artifacts: string[] | null;
+      item_id: string;
+      /** Format: int64 */
+      offset_ms: number;
+      /** Format: int64 */
+      updated_count: number;
+      variants: string[] | null;
     };
     ReviewOutputBody: {
       candidates: components["schemas"]["TermCandidateReview"][] | null;
@@ -6434,6 +6535,42 @@ export interface operations {
       };
     };
   };
+  "items-attach-media": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 影音 ID */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AttachMediaInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ItemDetail"];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
   "items-note": {
     parameters: {
       query?: {
@@ -6638,6 +6775,42 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ImportedSubtitle"];
+        };
+      };
+      /** @description Error */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Error"];
+        };
+      };
+    };
+  };
+  "items-subtitles-retime": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description 影音 ID */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RetimeSubtitlesInputBody"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RetimeSubtitlesResult"];
         };
       };
       /** @description Error */

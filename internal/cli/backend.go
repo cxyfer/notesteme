@@ -203,6 +203,8 @@ func openSocket(path string, env app.Env) *backend {
 var (
 	remoteDialTimeout   = 10 * time.Second
 	remoteHeaderTimeout = 30 * time.Second
+	// attachMediaTimeout 供 --upload 與 --align-silence 等需上傳或執行 FFmpeg 靜音偵測的長請求使用。
+	attachMediaTimeout = 10 * time.Minute
 )
 
 // envToken 是 --token 的環境變數版本；兩者都有時以 --token 為準。
@@ -272,6 +274,10 @@ func (b *backend) openRaw(ctx context.Context, method, path, contentType string,
 	if body != nil {
 		r = bytes.NewReader(body)
 	}
+	return b.openReader(ctx, method, path, contentType, r)
+}
+
+func (b *backend) openReader(ctx context.Context, method, path, contentType string, r io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, b.base+path, r)
 	if err != nil {
 		return nil, err
@@ -322,6 +328,35 @@ func (b *backend) callRaw(ctx context.Context, method, path, contentType string,
 		return nil, 0, err
 	}
 	return readResponse(resp)
+}
+
+// callStream 同 callRaw，但以串流讀取送出大型請求體（例如上傳媒體檔）。
+func (b *backend) callStream(ctx context.Context, method, path, contentType string, r io.Reader) (raw []byte, status int, err error) {
+	resp, err := b.openReader(ctx, method, path, contentType, r)
+	if err != nil {
+		return nil, 0, err
+	}
+	return readResponse(resp)
+}
+
+// withHeaderTimeout 回傳使用較長 ResponseHeaderTimeout（至少為 d）的 backend 淺拷貝，不更動原 Transport。
+func (b *backend) withHeaderTimeout(d time.Duration) *backend {
+	if b == nil || b.hc == nil {
+		return b
+	}
+	tr, ok := b.hc.Transport.(*http.Transport)
+	if !ok || (tr.ResponseHeaderTimeout > 0 && tr.ResponseHeaderTimeout >= d) {
+		return b
+	}
+	tr2 := tr.Clone()
+	tr2.ResponseHeaderTimeout = d
+	nb := *b
+	nb.hc = &http.Client{
+		Transport:     tr2,
+		CheckRedirect: b.hc.CheckRedirect,
+		Timeout:       b.hc.Timeout,
+	}
+	return &nb
 }
 
 // readResponse 讀完回應並關閉；非 2xx 回傳 *apiError。

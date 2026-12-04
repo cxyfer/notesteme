@@ -389,10 +389,34 @@ func (p *Pipeline) ItemNote(ctx context.Context, itemID, lang string) (NoteView,
 	}
 	if cur, ok, err := translateSource(ctx, r, it.ID, ""); err != nil {
 		return NoteView{}, err
-	} else if ok && len(art.Parents) > 0 && cur.ID != art.Parents[0] {
+	} else if ok && ((len(art.Parents) > 0 && cur.ID != art.Parents[0]) || noteInputRetimed(art, cur)) {
 		v.Stale, v.StaleReason = true, NoteStaleReason
 	}
 	return v, nil
+}
+
+// noteInputRetimed 檢查筆記的輸入字幕是否曾被重新對齊時間軸（同 ArtifactID 但 sha256 或 retimed_at 已更新）。
+func noteInputRetimed(noteArt, curTranscript store.Artifact) bool {
+	var np struct {
+		DerivedFrom []struct {
+			Artifact string `json:"artifact"`
+			SHA256   string `json:"sha256"`
+		} `json:"derived_from"`
+	}
+	if len(noteArt.Provenance) > 0 && json.Unmarshal(noteArt.Provenance, &np) == nil {
+		for _, df := range np.DerivedFrom {
+			if df.Artifact == curTranscript.ID && df.SHA256 != "" {
+				return df.SHA256 != curTranscript.SHA256
+			}
+		}
+	}
+	var tp struct {
+		RetimedAt int64 `json:"retimed_at"`
+	}
+	if len(curTranscript.Provenance) > 0 && json.Unmarshal(curTranscript.Provenance, &tp) == nil && tp.RetimedAt > 0 {
+		return tp.RetimedAt > noteArt.CreatedAt.UnixMilli()
+	}
+	return false
 }
 
 // NotePreview 是模板預覽的結果（NOTE-R12）。

@@ -133,6 +133,14 @@ type RenderStream struct {
 	pairs []subtitle.Pair
 }
 
+// Close 關閉 RenderStream 持有的字幕檔案描述子（可重複呼叫）。
+func (rs *RenderStream) Close() error {
+	if rs == nil {
+		return nil
+	}
+	return errors.Join(rs.main.Close(), rs.orig.Close())
+}
+
 // Each 依序交出每一句的配對；fn 回傳錯誤時停止。
 func (rs *RenderStream) Each(fn func(subtitle.Pair) error) error {
 	if rs.pairs != nil || rs.main == nil {
@@ -181,6 +189,7 @@ func (p *Pipeline) OpenRender(ctx context.Context, itemID string, q CuesQuery) (
 			return rs, nil
 		}
 	}
+	_ = rs.Close()
 	// 退回整份載入：沒有排序（subtitle.ErrUnsorted）或串流解碼失敗。
 	ri, err := p.RenderInput(ctx, itemID, q)
 	if err != nil {
@@ -197,37 +206,53 @@ func (p *Pipeline) OpenRender(ctx context.Context, itemID string, q CuesQuery) (
 }
 
 // openRenderStream 是 OpenRender 選字幕的部分（規則同 RenderInput）。標頭解碼失敗時回傳 *streamDecodeError（退回整份載入）。
+// 從同一份 CurrentArtifacts 快照挑選主字幕與原文，若開啟期間發生並行輪替則重試一次，避免雙語配對跨版混用。
 func (p *Pipeline) openRenderStream(ctx context.Context, itemID string, q CuesQuery) (*RenderStream, error) {
 	q, err := p.renderQuery(ctx, itemID, q)
 	if err != nil {
 		return nil, err
 	}
-	it, chosen, err := p.pickTranscript(ctx, itemID, q)
-	if err != nil {
-		return nil, err
-	}
-	main, err := p.openCuesStream(ctx, chosen, q)
-	if err != nil {
-		return nil, err
-	}
-	rs := &RenderStream{Item: it, main: main, MainLang: main.Header.Lang, OrigLang: main.Header.Lang}
-	if it.OriginalLang != "" && langtag.SameBase(main.Header.Lang, it.OriginalLang) {
+	for attempt := range 2 {
+		it, arts, chosen, err := p.snapshotAndPickTranscript(ctx, itemID, q)
+		if err != nil {
+			return nil, err
+		}
+		main, err := p.openCuesStream(ctx, chosen, q)
+		if err != nil {
+			return nil, err
+		}
+		if main.artSHA != chosen.SHA256 {
+			_ = main.Close()
+			if attempt == 0 {
+				continue
+			}
+			return nil, &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+		}
+		rs := &RenderStream{Item: it, main: main, MainLang: main.Header.Lang, OrigLang: main.Header.Lang}
+		if it.OriginalLang != "" && langtag.SameBase(main.Header.Lang, it.OriginalLang) {
+			return rs, nil
+		}
+		origArt, ok := pickOriginal(arts, it.OriginalLang, main.Header.Lang)
+		if !ok {
+			return rs, nil
+		}
+		orig, err := p.openCuesStream(ctx, origArt, q)
+		if err != nil {
+			_ = main.Close()
+			return nil, err
+		}
+		if orig.artSHA != origArt.SHA256 {
+			_ = orig.Close()
+			_ = main.Close()
+			if attempt == 0 {
+				continue
+			}
+			return nil, &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+		}
+		rs.orig, rs.OrigLang = orig, orig.Header.Lang
 		return rs, nil
 	}
-	arts, err := p.st.Read().CurrentArtifacts(ctx, itemID, "transcript")
-	if err != nil {
-		return nil, err
-	}
-	origArt, ok := pickOriginal(arts, it.OriginalLang, main.Header.Lang)
-	if !ok {
-		return rs, nil
-	}
-	orig, err := p.openCuesStream(ctx, origArt, q)
-	if err != nil {
-		return nil, err
-	}
-	rs.orig, rs.OrigLang = orig, orig.Header.Lang
-	return rs, nil
+	return nil, &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
 }
 
 // pickOriginal 在現行產出中挑雙語的原文：非 translated、語言與 mainLang 的主語言不同，變體依 OUT-R2 的順序；
@@ -548,11 +573,23 @@ func previewFailureMsg(err error) string {
 
 // previewVideo 回傳可以抽幀的影片檔路徑（已解析的絕對路徑）；沒有可用的影片時回傳空字串，改用合成畫布。
 func (p *Pipeline) previewVideo(ctx context.Context, it store.Item) string {
-	if it.Platform != source.PlatformLocal || p.files == nil {
+	if p.files == nil {
+		return ""
+	}
+	sourcePath, externalID := it.SourcePath, it.ExternalID
+	switch it.Platform {
+	case source.PlatformLocal:
+	case source.PlatformSubtitle:
+		am, ok := readAttachedMedia(it.Metadata)
+		if !ok || (am.Kind != AttachedKindLocal && am.Kind != AttachedKindUpload) || !am.HasVideo {
+			return ""
+		}
+		sourcePath, externalID = am.Path, ""
+	default:
 		return ""
 	}
 	a := localAdapter{files: p.files, media: p.media, dataDir: p.dataDir}
-	f, abs, err := a.open(it.SourcePath, it.ExternalID)
+	f, abs, err := a.open(sourcePath, externalID)
 	if err != nil {
 		return ""
 	}

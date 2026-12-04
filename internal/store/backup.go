@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-
-	"github.com/cxyfer/notesteme/internal/store/sqlcdb"
 )
 
 // 這個檔案放備份與還原需要的資料庫操作（OPS-R1、R2、R3）：一致的快照、schema 版本、原子寫檔。
@@ -130,11 +128,7 @@ func SnapshotUploadFiles(ctx context.Context, path string) ([]UploadFile, error)
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := sqlcdb.New(db).ListUploadFiles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return toUploadFiles(rows), nil
+	return queryUploadFiles(ctx, db)
 }
 
 var migrationFile = regexp.MustCompile(`^(\d+)_.*\.sql$`)
