@@ -2,10 +2,11 @@
 // OAuth callback 一律轉到 /（HACC A11），所以登入前的頁面記在 sessionStorage，由 HubShell 取用。
 // 外觀與 Client 的登入頁相同（Liquid Glass，owner 2026-12-01）：玻璃卡片壓在產品自己的時間帶上
 // （web/shared 的 LoginBackdrop、login-glass.css）。背景是固定的示意資料、純裝飾，不呼叫任何 API。
-import { followGlassGlow } from "@shared/loginGlow";
+import { followGlassGlow, resetGlassGlow } from "@shared/loginGlow";
+import { LoginMotionToggle } from "@shared/LoginMotionToggle";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
-import { lazy, Suspense, type ComponentType } from "react";
+import { lazy, Suspense, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "../api/client";
@@ -28,6 +29,7 @@ export function LoginPage() {
   const { t } = useTranslation();
   usePageTitle(t("login.title"));
   const { redirect } = useSearch({ from: "/login" });
+  const [motionPaused, setMotionPaused] = useState(false);
   const me = useMe();
   const providers = useQuery({
     queryKey: queryKeys.providers,
@@ -35,7 +37,7 @@ export function LoginPage() {
   });
   const list = providers.data?.providers ?? [];
   return (
-    <div className="login">
+    <div className="login" data-motion={motionPaused ? "paused" : undefined}>
       <Suspense fallback={null}>
         <LoginBackdrop />
       </Suspense>
@@ -43,6 +45,7 @@ export function LoginPage() {
         className="login__card"
         aria-labelledby="login-title"
         onPointerMove={followGlassGlow}
+        onPointerLeave={resetGlassGlow}
       >
         <h1 id="login-title">{t("login.title")}</h1>
         {me.data ? (
@@ -78,6 +81,11 @@ export function LoginPage() {
           <Link to="/takedown">{t("login.takedown")}</Link>
         </p>
       </section>
+      <LoginMotionToggle
+        paused={motionPaused}
+        label={t("login.pauseBackdrop")}
+        onToggle={() => setMotionPaused((p) => !p)}
+      />
     </div>
   );
 }

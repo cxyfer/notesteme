@@ -91,7 +91,8 @@
     "lockedNotice_one": "Too many failed attempts. Sign-in is paused for {{count}} second.",
     "lockedNotice_other": "Too many failed attempts. Sign-in is paused for {{count}} seconds.",
     "retryIn": "Try again in {{seconds}} s",
-    "or": "or"
+    "or": "or",
+    "pauseBackdrop": "Pause background motion"
   },
   "errors": {
     "unauthorized": "You are not signed in, or your session has expired.",

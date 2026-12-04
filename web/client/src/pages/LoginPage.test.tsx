@@ -111,6 +111,8 @@ describe("登入頁", () => {
       true,
     );
     expect(container.querySelector(".login__well")?.hasAttribute("data-invalid")).toBe(true);
+    // 錯誤後把焦點帶回密碼欄，方便立即重新輸入
+    expect(document.activeElement).toBe(input);
     const [url, init] = loginCall();
     expect(url).toBe("/api/auth/login");
     expect(init!.body).toBe('{"password":"wrong"}');
@@ -295,6 +297,23 @@ describe("登入頁", () => {
     await screen.findByLabelText("密碼");
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("背景動態可以暫停與恢復（名稱固定、以 aria-pressed 表示狀態）", async () => {
+    fetchMock.mockImplementation(async () => json(200, {}));
+    const { container } = renderRoute("/login");
+    await screen.findByLabelText("密碼");
+    const toggle = screen.getByRole("button", { name: "暫停背景動態" });
+    const main = container.querySelector("main.login")!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(main.getAttribute("data-motion")).toBeNull();
+    await userEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(main.getAttribute("data-motion")).toBe("paused");
+    await userEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(main.getAttribute("data-motion")).toBeNull();
+    await expectNoA11yViolations(container);
   });
 });
 

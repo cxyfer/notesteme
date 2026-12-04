@@ -20,6 +20,14 @@
     color-mix(in srgb, var(--color-ink) 8%, transparent),
     color-mix(in srgb, var(--color-cue) 16%, transparent)
   );
+  --backdrop-vignette: light-dark(
+    color-mix(in srgb, var(--surface-app) 84%, transparent),
+    color-mix(in srgb, var(--color-booth) 78%, transparent)
+  );
+  --backdrop-grid: light-dark(
+    color-mix(in srgb, var(--color-ink) 7%, transparent),
+    color-mix(in srgb, var(--color-paper) 7%, transparent)
+  );
   --glass-radius: 36px;
   --pill: 999px;
   --motion-liquid: 420ms cubic-bezier(0.2, 0.9, 0.1, 1.15);
@@ -29,25 +37,93 @@
   /* 欄寬不取內容的 min-content（密碼欄的固有寬度）：窄螢幕上卡片才不會比視窗寬、被 overflow 切掉 */
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
-  padding: var(--space-6) var(--space-4)
-    calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+  padding: var(--space-8) var(--space-4)
+    calc(72px + env(safe-area-inset-bottom, 0px));
   overflow: hidden;
   isolation: isolate;
 }
 
-/* ---------- 背景：時間帶（LoginBackdrop.tsx） ---------- */
+/* ---------- 滿版多軌時間帶背景（LoginBackdrop.tsx） ---------- */
 .login__backdrop {
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
   user-select: none;
+  overflow: hidden;
+}
+/* 滿版邊緣暗角與柔和焦點罩幕：上下與四角自然融進燈箱／放映室，讓中央液態玻璃更聚焦 */
+.login__backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 72% 62% at 50% 50%,
+      transparent 38%,
+      var(--backdrop-vignette) 100%
+    ),
+    linear-gradient(
+      180deg,
+      var(--backdrop-vignette) 0%,
+      transparent 16%,
+      transparent 84%,
+      var(--backdrop-vignette) 100%
+    );
+  pointer-events: none;
 }
 .login__backdrop svg {
   display: block;
   width: 100%;
   height: 100%;
 }
+.login__grid line {
+  stroke: var(--backdrop-grid);
+  stroke-width: 1;
+}
+
+/* 輔助軌道層級：越靠近中央越清晰、越靠上下邊緣越柔和 */
+.login__lane--t1 {
+  opacity: 0.62;
+}
+.login__lane--t2 {
+  opacity: 0.38;
+}
+.login__lane--t3 {
+  opacity: 0.22;
+}
+.login__lane-track {
+  fill: var(--surface-hover);
+}
+.login__lane-density {
+  fill: var(--density-fill);
+  stroke: var(--density-line);
+  stroke-width: 1;
+}
+.login__lane-chapter {
+  stroke: var(--chapter);
+  stroke-width: 1;
+  opacity: 0.7;
+}
+.login__lane-frame {
+  fill: var(--mark-now);
+  stroke: var(--mark-edge);
+  stroke-width: 0.75;
+  opacity: 0.75;
+}
+.login__lane-band--done {
+  fill: var(--state-done-quiet);
+}
+.login__lane-band--active {
+  fill: var(--state-done);
+}
+.login__lane-pending {
+  stroke: var(--state-pending);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+}
+
+/* 主軌道 */
 .login__axis text {
   font-family: "Barlow Semi Condensed", sans-serif;
   font-weight: 600;
@@ -77,6 +153,11 @@
 .login__band--active {
   fill: var(--state-done);
 }
+.login__develop {
+  fill: var(--surface-panel);
+  opacity: 0.65;
+  animation: login-develop-sweep 2.4s ease-in-out infinite;
+}
 .login__pending {
   stroke: var(--state-pending);
   stroke-width: 2;
@@ -92,6 +173,75 @@
 }
 .login__playhead-edge {
   fill: var(--mark-edge);
+}
+
+/* 滿版走帶與播放頭掃描（只動畫 transform／opacity，compositor-friendly） */
+.login__drift {
+  animation: login-ribbon-drift var(--drift-dur, 68s) linear
+    var(--drift-delay, 0s) infinite;
+  will-change: transform;
+}
+.login__drift--main {
+  --drift-dur: 64s;
+  --drift-delay: 0s;
+}
+.login__playhead-group {
+  animation: login-playhead-sweep 26s ease-in-out infinite;
+  will-change: transform;
+}
+.login__playhead-glow {
+  animation: login-playhead-breathe 5.5s ease-in-out infinite alternate;
+}
+
+@keyframes login-ribbon-drift {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(calc(var(--drift-w, 1280px) * -1), 0, 0);
+  }
+}
+@keyframes login-playhead-sweep {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  25% {
+    transform: translate3d(var(--playhead-sweep, 150px), 0, 0);
+  }
+  75% {
+    transform: translate3d(calc(var(--playhead-sweep, 150px) * -1), 0, 0);
+  }
+}
+@keyframes login-playhead-breathe {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes login-develop-sweep {
+  from {
+    transform: translate3d(calc(var(--active-w, 64px) * -0.6), 0, 0);
+    opacity: 0;
+  }
+  20%,
+  80% {
+    opacity: 0.72;
+  }
+  to {
+    transform: translate3d(calc(var(--active-w, 64px) * 1.1), 0, 0);
+    opacity: 0;
+  }
+}
+
+/* 使用者暫停背景動態（WCAG 2.2.2） */
+.login[data-motion="paused"] .login__drift,
+.login[data-motion="paused"] .login__playhead-group,
+.login[data-motion="paused"] .login__playhead-glow,
+.login[data-motion="paused"] .login__develop {
+  animation-play-state: paused;
 }
 
 /* ---------- 玻璃卡片 ---------- */
@@ -112,6 +262,17 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  animation: login-card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes login-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 /* 邊緣的高光：一圈由上往下變淡的 1px 光邊 */
 .login__card::before {
@@ -134,7 +295,7 @@
   mask-composite: exclude;
   pointer-events: none;
 }
-/* 跟著指標的柔光（loginGlow.ts 寫入 --glow-x／--glow-y）：只回應指標，不會自己動 */
+/* 跟著指標的柔光（loginGlow.ts 寫入 --glow-x／--glow-y／--glow-opacity）：只回應指標，不會自己動 */
 .login__card::after {
   content: "";
   position: absolute;
@@ -145,6 +306,8 @@
     var(--glass-glow),
     transparent 70%
   );
+  opacity: var(--glow-opacity, 0.45);
+  transition: opacity 240ms ease-out;
   mix-blend-mode: soft-light;
   pointer-events: none;
 }
@@ -170,6 +333,10 @@
   line-height: 1;
   font-weight: 600;
   letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.login__card h1 {
+  text-wrap: balance;
 }
 .login .secondary,
 .login .spinner,
@@ -199,7 +366,9 @@
   border: 1px solid var(--glass-edge);
   background: var(--glass-control);
   box-shadow: inset 0 2px 4px -2px var(--glass-shade);
-  transition: box-shadow var(--motion-liquid);
+  transition:
+    box-shadow var(--motion-liquid),
+    border-color var(--motion-fast);
 }
 .login__well:focus-within {
   outline: 2px solid var(--focus);
@@ -224,6 +393,7 @@
   /* iOS 不放大 */
   font-size: var(--font-16);
   letter-spacing: 0.04em;
+  touch-action: manipulation;
 }
 /* 焦點框畫在 .login__well 上 */
 .login__input:focus,
@@ -243,6 +413,7 @@
   background: transparent;
   color: var(--on-glass-secondary);
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color var(--motion-fast),
     color var(--motion-fast);
@@ -277,9 +448,11 @@
   border-radius: var(--pill);
   font-size: var(--font-16);
   text-decoration: none;
+  touch-action: manipulation;
   transition:
     transform var(--motion-fast),
-    background-color var(--motion-fast);
+    background-color var(--motion-fast),
+    border-color var(--motion-fast);
 }
 .login .button:active:not(:disabled) {
   transform: scale(0.985);
@@ -331,17 +504,57 @@
   background: var(--glass-edge);
 }
 
+/* ---------- 背景動態暫停鈕（頁角低調玻璃圓鈕，不干擾登入表單） ---------- */
+.login__motion {
+  position: absolute;
+  right: var(--space-4);
+  bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  z-index: 2;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: var(--pill);
+  border: 1px solid var(--glass-edge);
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: blur(9px) saturate(1.6);
+  backdrop-filter: blur(9px) saturate(1.6);
+  color: var(--on-glass-secondary);
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    0 6px 18px -8px var(--glass-drop);
+  transition:
+    color var(--motion-fast),
+    background-color var(--motion-fast),
+    transform var(--motion-fast);
+}
+.login__motion:hover {
+  color: var(--text-primary);
+  background: var(--surface-panel);
+}
+.login__motion:active {
+  transform: scale(0.95);
+}
+.login__motion[aria-pressed="true"] {
+  color: var(--text-primary);
+}
+
 /* ---------- 偏好設定與退路 ---------- */
 /* 不支援 backdrop-filter：改回不透明的 Sheet／Panel */
 @supports not (
   (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
 ) {
-  .login__card {
+  .login__card,
+  .login__motion {
     background: var(--surface-panel);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .login__card {
+  .login__card,
+  .login__motion {
     background: var(--surface-panel);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -360,7 +573,18 @@
   .login {
     --motion-liquid: 0s;
   }
-  .login .button:active:not(:disabled) {
+  .login__drift,
+  .login__playhead-group,
+  .login__playhead-glow,
+  .login__develop,
+  .login__card {
+    animation: none;
+  }
+  .login__motion {
+    display: none;
+  }
+  .login .button:active:not(:disabled),
+  .login__motion:active {
     transform: none;
   }
 }
@@ -368,7 +592,8 @@
 @media (forced-colors: active) {
   .login__backdrop,
   .login__card::before,
-  .login__card::after {
+  .login__card::after,
+  .login__motion {
     display: none;
   }
   .login__card {

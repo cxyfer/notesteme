@@ -79,7 +79,8 @@
     "none": "This Hub has no sign-in method enabled yet. Contact the admin.",
     "already": "You're signed in as {{name}}.",
     "noEmailMerge": "Signing in with a different method for the first time creates a separate account. To use several, sign in and link them on the Account page.",
-    "takedown": "No account needed: file a takedown request"
+    "takedown": "No account needed: file a takedown request",
+    "pauseBackdrop": "Pause background motion"
   },
   "browse": {
     "title": "Browse shared subtitles and notes",

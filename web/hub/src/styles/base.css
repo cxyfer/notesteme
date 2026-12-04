@@ -186,8 +186,13 @@ h3 {
 
 /* ---------- 登入（pages.md §14；玻璃與背景時間帶在 web/shared/src/login-glass.css） ---------- */
 /* 玻璃 token 依 Hub 的配色，疊在最壞的背景色上驗證對比（src/styles/contrast.test.ts）。 */
+.main:has(> .login) {
+  max-width: none;
+  padding: 0;
+}
 .login {
-  min-height: 70vh;
+  min-height: calc(100vh - 52px);
+  min-height: calc(100svh - 52px);
   /* 玻璃本身：Sheet／Panel 半透明（mockup 是 0.62／0.64，為了對比加厚） */
   --glass-fill: light-dark(rgb(253 251 246 / 0.78), rgb(28 37 33 / 0.84));
   /* 欄位與玻璃按鈕的底 */
@@ -201,10 +206,8 @@ h3 {
   --on-glass-failed: light-dark(#922e1c, #ffbaa9);
 }
 /* 共用的 .login（login-glass.css）經由 hub.css 在這個檔案之後載入，所以用 .main .login 提高權重。
-   Hub 的 .login 只是內容區裡的一塊：不裁切（overflow: visible），卡片的落影（往下約 68px）才不會在盒子底緣
-   被切成一條硬邊；上下各留 72px，播放頭在卡片外露出一段，落影也落在盒子裡。 */
+   滿版背景鋪滿頂端列與頁尾之間，上下各留 72px 讓卡片落影與背景暫停鈕都在滿版畫布內。 */
 .main .login {
-  overflow: visible;
   padding-bottom: calc(72px + env(safe-area-inset-bottom, 0px));
 }
 /* 手機的 padding-top（34dvh）沿用共用的規則，只改桌面 */
