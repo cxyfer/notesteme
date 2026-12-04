@@ -457,7 +457,7 @@ func TestAgentTimeoutFallsBackToAPI(t *testing.T) {
 	}
 	r.run()
 	st := latestStage(t, r, it.ID, StageCorrect)
-	if st.Status != store.StatusDone || fake.callCount() != 4 {
+	if st.Status != store.StatusDone || st.Executor != ExecutorAPI || fake.callCount() != 4 {
 		t.Fatalf("correct = %+v，provider 呼叫 %d 次", st, fake.callCount())
 	}
 	art, _ := r.st.Read().Artifact(ctx, st.ArtifactID)
@@ -521,7 +521,7 @@ func TestSwitchStageExecutor(t *testing.T) {
 	}
 	agentErr(t, r.p.SubmitAgentTask(ctx, "a1", at.TaskID, at.LeaseToken, AgentSubmission{Output: echoOutput(at, false)}), AgentCodeLeaseExpired)
 	r.run()
-	if st := latestStage(t, r, it.ID, StageCorrect); st.Status != store.StatusDone || fake.callCount() != 4 {
+	if st := latestStage(t, r, it.ID, StageCorrect); st.Status != store.StatusDone || st.Executor != ExecutorAPI || fake.callCount() != 4 {
 		t.Fatalf("correct = %+v，provider 呼叫 %d 次", st, fake.callCount())
 	}
 	if _, err := r.p.SwitchStageExecutor(ctx, it.ID, StageCorrect, ExecutorAPI); !errors.Is(err, ErrNoAgentTasks) {
@@ -959,7 +959,7 @@ func TestTranslateAndProofreadTimeoutAndSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.run()
-	if st := latestStage(t, r, it.ID, StageTranslate); st.Status != store.StatusDone || len(fake.requests()) != 1 {
+	if st := latestStage(t, r, it.ID, StageTranslate); st.Status != store.StatusDone || st.Executor != ExecutorAPI || len(fake.requests()) != 1 {
 		t.Fatalf("translate fallback = %+v, calls=%d", st, len(fake.requests()))
 	}
 
@@ -1038,8 +1038,8 @@ func TestSwitchedAPIExecutorPreservedAfterBudgetBlockedRetry(t *testing.T) {
 		t.Fatalf("RetryTask：%v", err)
 	}
 	cr.run()
-	if st := latestStage(t, cr.rig, cr.it.ID, StageCorrect); st.Status != store.StatusDone {
-		t.Fatalf("恢復後 correct = %+v，預期 done（保留 builtin executor）", st)
+	if st := latestStage(t, cr.rig, cr.it.ID, StageCorrect); st.Status != store.StatusDone || st.Executor != ExecutorAPI {
+		t.Fatalf("恢復後 correct = %+v，預期 done 且 executor=api", st)
 	}
 	if fake.callCount() != 4 {
 		t.Errorf("API 呼叫次數 = %d，預期 4", fake.callCount())
@@ -1160,6 +1160,88 @@ func TestTranslateAndProofreadAgentFreezeGlossary(t *testing.T) {
 	good := json.RawMessage(`{"cues":[{"i":1,"text":"プロンプトキャッシュを使います。"}]}`)
 	if err := r.p.SubmitAgentTask(ctx, "claude-code", at.TaskID, at.LeaseToken, AgentSubmission{Output: good}); err != nil {
 		t.Fatalf("凍結詞彙表後提交應通過：%v", err)
+	}
+}
+
+// 審查修正 Round 2 #1：多目標下某目標先重用快取、另一目標因 budget_blocked 停下後修改詞彙表再重試，
+// 應從既有 plan_json 還原凍結的 Targets 與 Glossary，不混入新詞彙表的快取鍵。
+func TestBlockedTranslateRetryRestoresFrozenPlanAndKeys(t *testing.T) {
+	ctx := context.Background()
+	fake := &trnLLM{}
+	cr := newCostRig(t, &costLLM{}, cost.Options{}, map[string]any{"per_item_usd": 10.0})
+	// 讓 trnLLM 用在 costRig：覆蓋 Prompts 與 LLM client（保留 cost 記帳）。
+	cr.p.prompts = trnPrompts{}
+	cr.p.llm.NewClient = func(llm.ProviderConfig, string) llm.Client { return fake }
+	seedVariant(t, cr.rig, cr.it, subtitle.VariantCorrected, "en", "We use Prompt Caching.")
+	if _, err := cr.p.PutGlossary(ctx, "global", "default", []string{
+		"[zh-Hant] Prompt Caching => 提示快取",
+		"[ja] Prompt Caching => プロンプトキャッシュ",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fake.answer = func(_ int, req trnReq) []llm.Cue {
+		if req.target == "ja" {
+			return []llm.Cue{{I: 1, Text: "プロンプトキャッシュを使います。"}}
+		}
+		return []llm.Cue{{I: 1, Text: "我們使用提示快取。"}}
+	}
+	// 先只跑 zh-Hant-TW，使該目標已有現行譯文快取。
+	if _, err := cr.p.Rerun(ctx, cr.it.ID, RerunRequest{
+		From: StageTranslate, Until: StageTranslate,
+		Overrides: map[string]any{
+			"stages":   map[string]any{"translate": map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "prompt": "translate-default"}},
+			"language": map[string]any{"targets": []any{"zh-Hant-TW"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cr.run()
+
+	// 改用多目標 [zh-Hant-TW, ja] 且設定低預算：zh-Hant-TW 命中快取（未建 chunk），ja 建 chunk 1 並觸發 budget_blocked。
+	cr.setBudget(map[string]any{"per_item_usd": 0.0001})
+	if _, err := cr.p.Rerun(ctx, cr.it.ID, RerunRequest{
+		From: StageTranslate, Until: StageTranslate,
+		Overrides: map[string]any{
+			"stages":   map[string]any{"translate": map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "prompt": "translate-default"}},
+			"language": map[string]any{"targets": []any{"zh-Hant-TW", "ja"}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cr.run()
+	st := latestStage(t, cr.rig, cr.it.ID, StageTranslate)
+	if st.Status != store.StatusBlocked || st.BlockReason != "budget_blocked" {
+		t.Fatalf("預期 budget_blocked：%+v", st)
+	}
+	blockedTask, err := cr.st.Read().TaskByStageRun(ctx, st.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 停住期間修改全域詞彙表（兩個目標都改）。
+	if _, err := cr.p.PutGlossary(ctx, "global", "default", []string{
+		"[zh-Hant] Prompt Caching => 快取提示詞",
+		"[ja] Prompt Caching => キャッシュ機構",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 調高預算並重試：應沿用凍結計畫，只送出 ja（使用舊詞彙表「プロンプトキャッシュ」），不新增 zh-Hant-TW 的 chunk。
+	cr.setBudget(map[string]any{"per_item_usd": 10.0})
+	beforeReqs := len(fake.requests())
+	if _, err := cr.p.RetryTask(ctx, blockedTask.ID); err != nil {
+		t.Fatalf("RetryTask：%v", err)
+	}
+	cr.run()
+	if st := latestStage(t, cr.rig, cr.it.ID, StageTranslate); st.Status != store.StatusDone {
+		t.Fatalf("重試後 translate = %+v，預期 done", st)
+	}
+	afterReqs := fake.requests()[beforeReqs:]
+	if len(afterReqs) != 1 || afterReqs[0].target != "ja" || !strings.Contains(afterReqs[0].prefix, "プロンプトキャッシュ") {
+		t.Fatalf("重試請求應沿用凍結計畫與詞彙表：%+v", afterReqs)
+	}
+	chunks, err := cr.st.Read().LLMChunks(ctx, st.ID)
+	if err != nil || len(chunks) != 1 {
+		t.Fatalf("不應為 zh-Hant-TW 建立新 chunk：%+v, %v", chunks, err)
 	}
 }
 
