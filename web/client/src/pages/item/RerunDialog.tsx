@@ -165,14 +165,15 @@ function RerunForm({
   const promptList = (prompts.data?.prompts ?? []).filter((p) => p.kind === from);
   const chosenPrompt = promptList.find((p) => p.id === prompt);
 
-  // provider 的建議值：處理方案中非 Gemini 專用筆記步驟出現過的 provider（遵守 GEM-R1）
+  // provider 的建議值：僅收錄非 note 步驟出現過的 provider，
+  // 避免省略 engine 而繼承全域 gemini 的 note 步驟在目錄未載入前將自訂 Gemini provider 混入建議清單（GEM-R1）。
   const providerHints = useMemo(() => {
     const set = new Set<string>();
     for (const p of profiles.data?.profiles ?? []) {
       const st = (p.config as { stages?: Record<string, { engine?: unknown; provider?: unknown }> })
         .stages;
       for (const [stageName, v] of Object.entries(st ?? {})) {
-        if (stageName === "note" && v?.engine === "gemini") continue;
+        if (stageName === "note") continue;
         if (typeof v?.provider === "string" && v.provider && v.provider.toLowerCase() !== "gemini")
           set.add(v.provider);
       }

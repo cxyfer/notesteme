@@ -244,7 +244,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	}
 	models := normalizeModels(rawModels, in, format, c.deprecationsFor(in.ID))
 	// 階段二：normalizeModels 移除控制字元與前後空白後再次掃描最終輸出，攔截被控制字元拆散重組的憑證回顯。
-	if err := checkCredentialEcho(ctx, in.ID, apiKey, models, ""); err != nil {
+	if err := checkCredentialEcho(reqCtx, in.ID, apiKey, models, ""); err != nil {
 		return ModelsResult{}, err
 	}
 	c.storeCachedModels(snap, cacheKey, models, now())
@@ -459,14 +459,31 @@ func checkCredentialEcho(ctx context.Context, id, apiKey string, models []ModelI
 			Message: fmt.Sprintf("provider %s 回傳了異常的模型清單。", id),
 		}
 	}
-	if nextCursor != "" && containsCredentialEcho(nextCursor, apiKey) {
-		return echoErr()
+	if nextCursor != "" {
+		hit, err := containsCredentialEcho(ctx, nextCursor, apiKey)
+		if err != nil {
+			return err
+		}
+		if hit {
+			return echoErr()
+		}
 	}
 	for _, m := range models {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if containsCredentialEcho(m.ID, apiKey) || containsCredentialEcho(m.DisplayName, apiKey) {
+		hitID, err := containsCredentialEcho(ctx, m.ID, apiKey)
+		if err != nil {
+			return err
+		}
+		if hitID {
+			return echoErr()
+		}
+		hitName, err := containsCredentialEcho(ctx, m.DisplayName, apiKey)
+		if err != nil {
+			return err
+		}
+		if hitName {
 			return echoErr()
 		}
 	}
@@ -475,29 +492,33 @@ func checkCredentialEcho(ctx context.Context, id, apiKey string, models []ModelI
 
 // containsCredentialEcho 判定 field 是否包含憑證回顯：
 //   - len(apiKey) >= 8：大小寫敏感子字串比對，攔截一切前後綴與拼接回顯；
-//   - len(apiKey) < 8：全等或獨立 token 邊界（前後非英數字元）比對，避免誤殺正常短模型名（如 o1）同時封堵直接回吐短測試金鑰。
-func containsCredentialEcho(field, apiKey string) bool {
+//   - len(apiKey) < 8：全等或獨立 token 邊界（前後非英數字元）比對，避免誤殺正常短模型名（如 o1）同時封堵直接回吐短測試金鑰；
+//     內圈即時檢查 ctx.Err()，避免長欄位掃描延遲取消。
+func containsCredentialEcho(ctx context.Context, field, apiKey string) (bool, error) {
 	if field == "" || apiKey == "" {
-		return false
+		return false, nil
 	}
 	if len(apiKey) >= 8 {
-		return strings.Contains(field, apiKey)
+		return strings.Contains(field, apiKey), nil
 	}
 	if field == apiKey {
-		return true
+		return true, nil
 	}
 	offset := 0
 	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		idx := strings.Index(field[offset:], apiKey)
 		if idx < 0 {
-			return false
+			return false, nil
 		}
 		start := offset + idx
 		end := start + len(apiKey)
 		beforeOK := start == 0 || !isAlnumByteOrRune(lastRuneBefore(field, start))
 		afterOK := end == len(field) || !isAlnumByteOrRune(firstRuneAt(field, end))
 		if beforeOK && afterOK {
-			return true
+			return true, nil
 		}
 		offset = start + 1
 	}

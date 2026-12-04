@@ -441,19 +441,24 @@ printf 'fake-audio-payload' > "$last"
 	baseURL := "http://" + srv.Addr()
 	cookie, csrf := loginOwner(t, baseURL)
 
-	// --- Fix #10：純空白 api_key 在 POST / PATCH / discover-models 皆回 422 ---
-	code, raw := doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers", `{
-		"id": "ws-test", "kind": "llm", "type": "openai", "base_url": "`+dbLLMSrv.URL+`", "api_key": "   "
-	}`)
-	if code != http.StatusUnprocessableEntity {
-		t.Fatalf("POST 空白 api_key 應回 422，得到 %d %s", code, raw)
+	// --- Fix #10 & Round 2 m3：純空白或含前後控制字元之 api_key 在 POST / PATCH / discover-models 皆回 422 ---
+	for _, badKey := range []string{"   ", "\nsk-with-newline", "sk-with-tab\t"} {
+		bodyKey, _ := json.Marshal(badKey)
+		code, raw := doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers", `{
+			"id": "ws-test", "kind": "llm", "type": "openai", "base_url": "`+dbLLMSrv.URL+`", "api_key": `+string(bodyKey)+`
+		}`)
+		if code != http.StatusUnprocessableEntity {
+			t.Fatalf("POST bad api_key %q 應回 422，得到 %d %s", badKey, code, raw)
+		}
+		code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers/discover-models", `{
+			"kind": "llm", "type": "openai", "base_url": "`+dbLLMSrv.URL+`", "api_key": `+string(bodyKey)+`
+		}`)
+		if code != http.StatusUnprocessableEntity {
+			t.Fatalf("POST discover-models bad api_key %q 應回 422，得到 %d %s", badKey, code, raw)
+		}
 	}
-	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers/discover-models", `{
-		"kind": "llm", "type": "openai", "base_url": "`+dbLLMSrv.URL+`", "api_key": "   "
-	}`)
-	if code != http.StatusUnprocessableEntity {
-		t.Fatalf("POST discover-models 空白 api_key 應回 422，得到 %d %s", code, raw)
-	}
+	var code int
+	var raw []byte
 
 	// --- Fix #1 (BLOCKING)：建立 DB ASR provider 並實際透過 StartServer + worker 完成本機音檔轉錄 ---
 	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers", `{
@@ -641,25 +646,42 @@ printf 'fake-audio-payload' > "$last"
 	baseURL2 := "http://" + srv2.Addr()
 	cookie2, csrf2 := loginOwner(t, baseURL2)
 
-	// 1) 重啟後因 b-shadow-open 仍處於 submitted，runtime LLM client 必須維持 DB 定義（dbLLMSrv.URL）
+	// 1) 重啟後 Init 遞增 snapSeq=1；且因 b-shadow-open 仍處於 submitted，runtime LLM client 必須維持 DB 定義（dbLLMSrv.URL）並標記 DrainingBatch
+	initRev := srv2.providerCoord.runtime.Load().rev
+	if initRev != 1 {
+		t.Fatalf("Round 2 M1：重啟後初始快照 rev = %d，預期 1", initRev)
+	}
 	_, activeCfg, _, relActive, err := srv2.providerCoord.llmReg.ClientWithConfigAndVersion(ctx, "batch-shadow")
 	if err != nil {
 		t.Fatalf("restart ClientWithConfigAndVersion: %v", err)
 	}
 	relActive()
-	if activeCfg.BaseURL != dbLLMSrv.URL {
-		t.Fatalf("Fix #4：有開放中 DB Batch 時重啟不得被 config_file 遮蔽！got BaseURL=%q want=%q", activeCfg.BaseURL, dbLLMSrv.URL)
+	if activeCfg.BaseURL != dbLLMSrv.URL || !activeCfg.DrainingBatch {
+		t.Fatalf("Fix #4：有開放中 DB Batch 時重啟不得被 config_file 遮蔽且應標記 DrainingBatch！got %+v", activeCfg)
 	}
 	// 2) 即使已被 config_file 同名定義，DELETE ?source=database 仍必回 409 in_use
 	code, raw = doAuthedJSON(t, baseURL2, cookie2, csrf2, http.MethodDelete, "/api/providers/batch-shadow?kind=llm&source=database", "")
 	if code != http.StatusConflict || !strings.Contains(string(raw), "batch:b-shadow-open") {
 		t.Fatalf("Fix #4：有開放中 Batch 時 DELETE ?source=database 必回 409 in_use，得到 %d %s", code, raw)
 	}
-	// 3) 關閉 Batch 後再刪除 ?source=database 成功（204），且 runtime 切回 config_file 定義（cfgLLMSrv.URL）
+	// 3) 關閉 Batch 後由 RefreshAfterBatchSettled 立即切回 config_file 定義（無須等刪除或重啟），且快照版本前進至 > 1
 	endedAt := env.Clock.Now()
 	if err := srv2.store.Write().SetBatchState(ctx, "b-shadow-open", store.BatchEnded, &endedAt, ""); err != nil {
 		t.Fatal(err)
 	}
+	srv2.providerCoord.RefreshAfterBatchSettled(ctx, "batch-shadow")
+	if nextRev := srv2.providerCoord.runtime.Load().rev; nextRev <= initRev {
+		t.Fatalf("Round 2 M1：首次發布快照 rev = %d，必須大於初始 rev %d", nextRev, initRev)
+	}
+	_, switchedCfg, _, relSwitched, err := srv2.providerCoord.llmReg.ClientWithConfigAndVersion(ctx, "batch-shadow")
+	if err != nil {
+		t.Fatalf("after settle ClientWithConfigAndVersion: %v", err)
+	}
+	relSwitched()
+	if switchedCfg.BaseURL != cfgLLMSrv.URL || switchedCfg.DrainingBatch {
+		t.Fatalf("Round 2 M2：Batch 結算後應立即自動切回 config_file 定義：got %+v want BaseURL=%q", switchedCfg, cfgLLMSrv.URL)
+	}
+	// 4) 再刪除 ?source=database 成功（204）
 	code, raw = doAuthedJSON(t, baseURL2, cookie2, csrf2, http.MethodDelete, "/api/providers/batch-shadow?kind=llm&source=database", "")
 	if code != http.StatusNoContent {
 		t.Fatalf("Fix #4：Batch 結束後 DELETE ?source=database 應成功（204），得到 %d %s", code, raw)

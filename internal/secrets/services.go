@@ -167,7 +167,7 @@ func (s *Services) PreparePut(update ServiceSettingsUpdate) ([]PreparedServiceOp
 	ops := make([]PreparedServiceOp, 0, len(update.Providers))
 	for id, u := range update.Providers {
 		if !s.validProvider(id) {
-			return nil, fmt.Errorf("%w: %s", ErrUnknownProvider, id)
+			return nil, ErrUnknownProvider
 		}
 		if u.APIKey == nil {
 			continue

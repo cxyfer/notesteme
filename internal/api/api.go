@@ -359,7 +359,7 @@ func (rt *routes) register(api huma.API) {
 		OperationID: "settings-put", Method: http.MethodPut, Path: "/api/settings/{section}",
 		Summary:          "取代全域設定區段（language、timing、llm、agent、subtitle_rules、stages、supadata、services 與 budget）；內容不正確回 422 與逐欄位的 errors",
 		SkipValidateBody: true,
-		MaxBodyBytes:     (256 << 10) + 1,
+		MaxBodyBytes:     (1 << 20) + 1,
 		BodyReadTimeout:  5 * time.Second,
 	}, auth.ScopeAdmin, rt.putSettings)
 	setOpenAPIJSONRequestBody(api, "/api/settings/{section}", http.MethodPut, reflect.TypeOf(map[string]any{}), "")

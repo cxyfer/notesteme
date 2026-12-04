@@ -21,6 +21,8 @@ type ProviderConfig struct {
 	Limits  Limits
 	// LimitKey 是該版本在 Limiter 中使用的限流鍵（例如 "<id>@<configRev>"）；空字串時退回 ID。
 	LimitKey string
+	// DrainingBatch 為 true 表示此 DB provider 已被設定檔同名遮蔽，僅為消化既有開放中 Batch 暫留，不得再提交新 Batch。
+	DrainingBatch bool
 }
 
 // EffectiveLimitKey 回傳限流器應使用的鍵值（版本化 LimitKey 優先，未設定時為 ID）。

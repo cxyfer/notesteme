@@ -220,7 +220,7 @@ func (p *Pipeline) trySubmitBatch(ctx context.Context, t store.Task, run store.S
 			return false, nil
 		}
 		defer release()
-		if !llm.BatchSupported(prov) {
+		if !llm.BatchSupported(prov) || prov.DrainingBatch {
 			return false, nil
 		}
 		bc := llm.NewBatchClient(client)
@@ -643,6 +643,9 @@ func (p *Pipeline) abandonBatch(ctx context.Context, b store.Batch, now time.Tim
 	if err != nil {
 		return time.Time{}, false, err
 	}
+	if p.onBatchSettled != nil {
+		p.onBatchSettled(wctx, b.Provider)
+	}
 	p.wake()
 	return time.Time{}, true, nil
 }
@@ -753,6 +756,9 @@ func (p *Pipeline) finishBatch(ctx context.Context, api BatchAPI, b store.Batch,
 	})
 	if err != nil {
 		return err
+	}
+	if p.onBatchSettled != nil {
+		p.onBatchSettled(wctx, b.Provider)
 	}
 	if wake {
 		p.wake()

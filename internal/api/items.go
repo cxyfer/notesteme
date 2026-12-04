@@ -1012,7 +1012,11 @@ func (rt *routes) putSettings(ctx context.Context, in *putSettingsInput) (*setti
 	if err := requireScope(ctx, auth.ScopeAdmin); err != nil {
 		return nil, err
 	}
-	if len(in.RawBody) > maxProviderBodyBytes {
+	limit := 1 << 20
+	if in.Section == "services" {
+		limit = maxProviderBodyBytes
+	}
+	if len(in.RawBody) > limit {
 		return nil, newError(http.StatusRequestEntityTooLarge, CodeInvalidInput, "內容超過大小上限。")
 	}
 	var parsed *map[string]any

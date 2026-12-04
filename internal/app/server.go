@@ -337,6 +337,7 @@ func (s *Server) startPipeline(ctx context.Context, env Env, cfg *config.Config,
 		return err
 	}
 	deps.SourcesSnapshot = s.providerCoord.SourcesSnapshot
+	deps.OnBatchSettled = s.providerCoord.RefreshAfterBatchSettled
 	if !skipProviderDB {
 		deps.TxProviders = s.providerCoord.TxProviderCatalog
 	}

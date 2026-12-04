@@ -78,11 +78,12 @@ func (c *Catalog) DiscoverModels(ctx context.Context, req DiscoverRequest) (Disc
 	sourceID := strings.TrimSpace(req.ProviderID)
 	definedIn := DefinedInDatabase
 	var effectiveURL string
-	apiKey := strings.TrimSpace(req.APIKey)
-	if req.APIKey != "" && apiKey == "" {
+	// 先檢查原始輸入是否含換行或控制字元（含前後換行或 tab），再做空白裁切，與 POST/PATCH 一致。
+	if strings.IndexFunc(req.APIKey, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 		return DiscoverResult{}, ErrInvalidAPIKey
 	}
-	if strings.IndexFunc(apiKey, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+	apiKey := strings.TrimSpace(req.APIKey)
+	if req.APIKey != "" && apiKey == "" {
 		return DiscoverResult{}, ErrInvalidAPIKey
 	}
 

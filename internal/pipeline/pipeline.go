@@ -164,6 +164,8 @@ type Deps struct {
 	// SecretValues 回傳資料庫中所有 secret 的明文（API key、cookie、Hub token），只用於匯出與分享前的洩漏掃描；
 	// nil 代表沒有。
 	SecretValues func(ctx context.Context) ([]string, error)
+	// OnBatchSettled 在一個批次進入終態（ended/cancelled/failed）提交後呼叫，讓協調器可立即重建快照切回設定檔遮蔽。
+	OnBatchSettled func(ctx context.Context, providerID string)
 }
 
 // Pipeline 是影音處理的入口：API 呼叫 Ingest 與查詢方法，worker 呼叫 Handle。
@@ -215,6 +217,7 @@ type Pipeline struct {
 	providers       ProviderCatalog
 	txProviders     func(ctx context.Context, r *store.Repo) (ProviderCatalog, error)
 	sourcesSnapshot func() *SourcesSnapshot
+	onBatchSettled  func(ctx context.Context, providerID string)
 	outputs         OutputCatalog
 	prompts         PromptResolver
 	// vaults、hooks 見 Deps.Vaults、Deps.Hooks。
@@ -291,7 +294,7 @@ func New(d Deps) *Pipeline {
 			}
 		}
 	}
-	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, openAICompat: openAICompatClients, commandASR: commandClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, txProviders: d.TxProviders, sourcesSnapshot: d.SourcesSnapshot, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
+	return &Pipeline{trashRetention: retention, impl: impl, st: d.Store, clock: d.Clock, dataDir: d.DataDir, log: log, yt: d.YouTube, bili: d.Bilibili, fetchers: newFetchers(d), asr: asrSpecs(d), mistral: mistralClients, openAICompat: openAICompatClients, commandASR: commandClients, http: d.HTTP, checkFn: d.CheckURL, media: d.Media, files: d.Files, wake: wake, version: d.Version, providers: d.Providers, txProviders: d.TxProviders, sourcesSnapshot: d.SourcesSnapshot, onBatchSettled: d.OnBatchSettled, outputs: d.Outputs, prompts: d.Prompts, llm: d.LLM, sponsor: d.SponsorBlock, sponsorBase: d.SponsorBlockBaseURL, notify: d.Notify, vaults: d.Vaults, hooks: d.Hooks, runner: d.Runner, env: d.Env, cost: d.Cost,
 		hub: d.Hub, hubPrecheck: d.HubPrecheck, secretValues: d.SecretValues,
 		previewSlots: make(chan struct{}, maxPreviews), previewCache: newPreviewCache()}
 }

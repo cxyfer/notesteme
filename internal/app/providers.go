@@ -157,8 +157,26 @@ func (c *ProviderCoordinator) Init(ctx context.Context, skipDB bool) error {
 	if err != nil {
 		return err
 	}
+	c.snapSeq = snap.rev
 	c.runtime.Store(snap)
 	return nil
+}
+
+// RefreshAfterBatchSettled 在批次進入終態後呼叫：若該 provider 正處於設定檔遮蔽暫緩狀態，立即重建快照切回設定檔定義。
+func (c *ProviderCoordinator) RefreshAfterBatchSettled(ctx context.Context, providerID string) {
+	if !c.isShadowed(providerID) {
+		return
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	nextSnap, retiredKeys, err := c.buildSnapshotIn(ctx, c.store.Read(), false, nil, false)
+	if err != nil {
+		if c.log != nil {
+			c.log.WarnContext(ctx, "批次結算後重建 provider 快照失敗", slog.String("id", providerID), slog.Any("error", err))
+		}
+		return
+	}
+	c.publishSnapshot(nextSnap, retiredKeys, false, providers.CatalogKey{Kind: providers.KindLLM, ID: providerID})
 }
 
 // isShadowed 檢查一個 DB provider ID 是否與內建、白名單槽位或設定檔定義衝突（含精確 ID 與環境變數名稱）。
@@ -302,9 +320,6 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 				pe.Config.BaseURL == st.cfg.BaseURL && pe.Config.Limits == st.cfg.Limits {
 				cfgRev = pe.ConfigRev
 				client = pe.Client
-			} else if ok {
-				cfgRev = c.nextConfigRev()
-				retiredLimitKeys = append(retiredLimitKeys, pe.Config.EffectiveLimitKey())
 			} else {
 				cfgRev = c.nextConfigRev()
 			}
@@ -505,10 +520,10 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 	activeDB := make([]dbRuntimeMeta, 0, len(dbProviders))
 
 	for _, dbp := range dbProviders {
+		keepForOpenBatch := false
 		if c.isShadowed(dbp.ID) {
 			// Codex #3：若被設定檔同名遮蔽的 DB LLM provider 仍有開放中 Batch（submitted / cancelling），
-			// 在批次完成前保留原 DB 定義供 PollBatch 使用，避免改以新端點／金鑰輪詢誤走 abandonBatch。
-			keepForOpenBatch := false
+			// 在批次完成前保留原 DB 定義供 PollBatch 使用，並標記 DrainingBatch 禁止再提交新 Batch。
 			if !skipDB && dbp.Kind == providers.KindLLM {
 				openBatches, berr := r.OpenBatchesByProvider(ctx, dbp.ID)
 				if berr != nil {
@@ -572,9 +587,6 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 					pe.Config.Limits.RPM == dbp.RPM && pe.Config.Limits.TPM == dbp.TPM {
 					cfgRev = pe.ConfigRev
 					client = pe.Client
-				} else if ok {
-					cfgRev = c.nextConfigRev()
-					retiredLimitKeys = append(retiredLimitKeys, pe.Config.EffectiveLimitKey())
 				} else {
 					cfgRev = c.nextConfigRev()
 				}
@@ -582,11 +594,12 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 				cfgRev = c.nextConfigRev()
 			}
 			cfg := llm.ProviderConfig{
-				ID:       dbp.ID,
-				Type:     dbp.Type,
-				BaseURL:  effURL,
-				Limits:   llm.Limits{RPM: dbp.RPM, TPM: dbp.TPM},
-				LimitKey: fmt.Sprintf("%s@%d", dbp.ID, cfgRev),
+				ID:            dbp.ID,
+				Type:          dbp.Type,
+				BaseURL:       effURL,
+				Limits:        llm.Limits{RPM: dbp.RPM, TPM: dbp.TPM},
+				LimitKey:      fmt.Sprintf("%s@%d", dbp.ID, cfgRev),
+				DrainingBatch: keepForOpenBatch,
 			}
 			if client == nil && resolvedKey != "" {
 				client = c.llmReg.NewHTTPClientForConfig(cfg, resolvedKey)
@@ -636,11 +649,12 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 		activeDB = append(activeDB, meta)
 	}
 
-	// 若前一份快照中有已被刪除的 DB LLM provider，標記回收其舊 limitKey。
+	// 依最終 llmEntries 統一比對前一份快照，只回收實際已退場或更換 LimitKey 的限流桶（絕不誤刪仍在沿用的桶）。
 	if prev != nil {
 		for id, pe := range prev.llm.Entries {
-			if _, still := llmEntries[id]; !still {
-				retiredLimitKeys = append(retiredLimitKeys, pe.Config.EffectiveLimitKey())
+			oldKey := pe.Config.EffectiveLimitKey()
+			if ne, ok := llmEntries[id]; !ok || ne.Config.EffectiveLimitKey() != oldKey {
+				retiredLimitKeys = append(retiredLimitKeys, oldKey)
 			}
 		}
 	}
@@ -940,7 +954,17 @@ func (c *ProviderCoordinator) TxProviderCatalog(ctx context.Context, r *store.Re
 	}
 	for _, dbp := range dbps {
 		if c.isShadowed(dbp.ID) {
-			continue
+			keepForOpenBatch := false
+			if dbp.Kind == providers.KindLLM {
+				openBatches, berr := r.OpenBatchesByProvider(ctx, dbp.ID)
+				if berr != nil {
+					return nil, berr
+				}
+				keepForOpenBatch = len(openBatches) > 0
+			}
+			if !keepForOpenBatch {
+				continue
+			}
 		}
 		if dbp.Kind == providers.KindLLM {
 			llmTypes[dbp.ID] = dbp.Type
@@ -977,8 +1001,9 @@ func (c *ProviderCoordinator) Put(ctx context.Context, update secrets.ServiceSet
 	defer c.writeMu.Unlock()
 
 	var (
-		out      secrets.ServiceSettings
-		nextSnap *providerRuntimeSnapshot
+		out         secrets.ServiceSettings
+		nextSnap    *providerRuntimeSnapshot
+		retiredKeys []string
 	)
 	err = c.store.Tx(ctx, func(tx *store.Repo) error {
 		for _, op := range ops {
@@ -1030,13 +1055,13 @@ func (c *ProviderCoordinator) Put(ctx context.Context, update secrets.ServiceSet
 		if err != nil {
 			return err
 		}
-		nextSnap, _, err = c.buildSnapshotIn(ctx, tx, false, nil, false)
+		nextSnap, retiredKeys, err = c.buildSnapshotIn(ctx, tx, false, nil, false)
 		return err
 	})
 	if err != nil {
 		return secrets.ServiceSettings{}, err
 	}
-	c.publishSnapshot(nextSnap, nil, true)
+	c.publishSnapshot(nextSnap, retiredKeys, true)
 	return out, nil
 }
 
@@ -1156,6 +1181,10 @@ func (c *ProviderCoordinator) createProvider(ctx context.Context, req api.Provid
 	var sealed secrets.SealedKey
 	hasKey := req.APIKey != ""
 	if hasKey {
+		// 先檢查原始輸入是否含控制字元（含前後換行或 tab），再做空白裁切，與 discover-models 行為一致。
+		if hasControlChar(req.APIKey) {
+			return api.AdminProviderConfig{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
+		}
 		trimmedKey := strings.TrimSpace(req.APIKey)
 		if trimmedKey == "" {
 			return api.AdminProviderConfig{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
@@ -1252,6 +1281,9 @@ func (c *ProviderCoordinator) createProvider(ctx context.Context, req api.Provid
 func (c *ProviderCoordinator) updateProvider(ctx context.Context, id, kind string, req api.ProviderUpdateRequest) (api.AdminProviderConfig, error) {
 	var sealed secrets.SealedKey
 	if req.APIKey != nil && *req.APIKey != "" {
+		if hasControlChar(*req.APIKey) {
+			return api.AdminProviderConfig{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
+		}
 		trimmedKey := strings.TrimSpace(*req.APIKey)
 		if trimmedKey == "" {
 			return api.AdminProviderConfig{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
@@ -1620,7 +1652,7 @@ func (c *ProviderCoordinator) discoverModels(ctx context.Context, req api.Provid
 			}
 		}
 	}
-	if req.APIKey != "" && strings.ContainsFunc(req.APIKey, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+	if req.APIKey != "" && hasControlChar(req.APIKey) {
 		return api.ProviderDiscoverResult{}, &api.ProviderInvalidError{Message: secrets.ErrInvalidAPIKey.Error()}
 	}
 
@@ -1644,6 +1676,10 @@ func (c *ProviderCoordinator) discoverModels(ctx context.Context, req api.Provid
 }
 
 // ---- 輔助型別轉換 ----
+
+func hasControlChar(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
 
 func toStoreModelEntries(in []api.ProviderModel) []store.ProviderModelEntry {
 	if len(in) == 0 {

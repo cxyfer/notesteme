@@ -15,6 +15,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/auth"
 	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/pipeline"
+	"github.com/cxyfer/notesteme/internal/secrets"
 	"github.com/cxyfer/notesteme/internal/store"
 )
 
@@ -382,7 +383,20 @@ func TestRound1APIHardeningServicesAndDecoder(t *testing.T) {
 	reg := stubManageProviders{fakeProviders: fakeProviders{
 		"p1": {ID: "p1", Kind: "llm", Type: "openai", DefinedIn: "database", Editable: true, Testable: true, Deprecations: []ProviderDeprecation{}, EnabledModels: []ProviderModel{}},
 	}}
-	h := New(Deps{Store: st, Auth: svc, Clock: clk, Log: slog.New(slog.NewJSONHandler(io.Discard, nil)), Providers: reg})
+	kr, err := secrets.Open(context.Background(), st, "test-master-key", secrets.TestKDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe := pipeline.New(pipeline.Deps{Store: st, Clock: clk})
+	h := New(Deps{
+		Store:     st,
+		Auth:      svc,
+		Clock:     clk,
+		Log:       slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Providers: reg,
+		Services:  secrets.NewServices(st, kr),
+		Pipeline:  pipe,
+	})
 
 	const secret = "sk-NEVER-ECHO-IN-400-OR-422-SECRET"
 	call := func(method, path, body string) *httptest.ResponseRecorder {
@@ -406,6 +420,7 @@ func TestRound1APIHardeningServicesAndDecoder(t *testing.T) {
 		{"trailing garbage", `{"providers":{}} "` + secret + `"`, http.StatusBadRequest},
 		{"non-object array", `["` + secret + `"]`, http.StatusUnprocessableEntity},
 		{"non-object string", `"` + secret + `"`, http.StatusUnprocessableEntity},
+		{"unknown provider key", `{"providers":{"` + secret + `":{"api_key":"x"}}}`, http.StatusUnprocessableEntity},
 	} {
 		rec := call(http.MethodPut, "/api/settings/services", tc.body)
 		if rec.Code != tc.want {
@@ -414,6 +429,16 @@ func TestRound1APIHardeningServicesAndDecoder(t *testing.T) {
 		if strings.Contains(rec.Body.String(), `"details"`) {
 			t.Errorf("PUT /api/settings/services (%s): 不可回傳 Huma details[]：%s", tc.name, rec.Body.String())
 		}
+	}
+
+	// Round 2 M5：/api/settings/services 超過 256 KiB 回 413，但其他區段（如 language）仍維持 1 MiB 上限
+	over256K := `{"providers":{"openai":{"api_key":"` + strings.Repeat("x", 260*1024) + `"}}}`
+	if rec := call(http.MethodPut, "/api/settings/services", over256K); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("PUT /api/settings/services > 256 KiB: status=%d，預期 413", rec.Code)
+	}
+	over256KLang := `{"targets":["zh-Hant"],"padding":"` + strings.Repeat("a", 270*1024) + `"}`
+	if rec := call(http.MethodPut, "/api/settings/language", over256KLang); rec.Code == http.StatusRequestEntityTooLarge {
+		t.Errorf("PUT /api/settings/language 270 KiB 不應回 413，得到 %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Fix #10：字串 rpm/tpm 必須回 422，不可靜默轉型
