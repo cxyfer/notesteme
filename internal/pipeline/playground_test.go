@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -166,16 +167,17 @@ func TestPlaygroundInputErrors(t *testing.T) {
 	if _, err := stageOfPrompt("summary"); !errors.As(err, &inv) {
 		t.Errorf("summary 提示詞：err = %v，預期 422", err)
 	}
-	// LLM 步驟的提示詞類型：登記在 llmStages 而且是一對一輸出的可以試跑（correct），其餘（自己處理多個目標的 translate、
-	// 輸出不是一對一的 segment）回 501。
-	var ni *NotImplementedError
-	for _, kind := range []string{StageSegment, StageCorrect, StageTranslate} {
-		_, err := stageOfPrompt(kind)
-		def, registered := llmStages[kind]
-		usable := registered && def.assemble == nil && def.apply != nil && def.fallback != nil
-		if usable != (err == nil) || (!usable && !errors.As(err, &ni)) {
-			t.Errorf("提示詞類型 %s：usable = %v，err = %v", kind, usable, err)
+	// segment、correct、translate、proofread 皆可試跑。
+	for _, kind := range []string{StageSegment, StageCorrect, StageTranslate, StageProofread} {
+		if got, err := stageOfPrompt(kind); err != nil || got != kind {
+			t.Errorf("提示詞類型 %s：got = %q, err = %v", kind, got, err)
 		}
+	}
+	// target_lang 格式不正確：422。
+	badLang := playgroundReq(it)
+	badLang.TargetLang = "english language"
+	if _, err := r.p.Playground(ctx, badLang); !errors.As(err, &inv) || len(inv.Fields) == 0 || inv.Fields[0].Path != "target_lang" {
+		t.Errorf("無效 target_lang：err = %v，預期 422 且 path 是 target_lang", err)
 	}
 }
 
@@ -273,4 +275,249 @@ func TestPlaygroundProviderError(t *testing.T) {
 		t.Errorf("err = %v，預期 retryable", err)
 	}
 	_ = time.Second
+}
+
+type mapPrompts map[string]ResolvedPrompt
+
+func (m mapPrompts) ResolvePrompt(_ context.Context, ref string) (ResolvedPrompt, error) {
+	id, _ := splitPromptRef(ref)
+	if rp, ok := m[id]; ok {
+		return rp, nil
+	}
+	return ResolvedPrompt{}, ErrPromptNotFound
+}
+
+type fnLLM func(ctx context.Context, req llm.Request) (llm.Response, error)
+
+func (f fnLLM) Complete(ctx context.Context, req llm.Request) (llm.Response, error) {
+	return f(ctx, req)
+}
+
+func newPlaygroundStageRig(t *testing.T, prompts map[string]ResolvedPrompt, fn fnLLM) (*rig, store.Item) {
+	t.Helper()
+	r, it := newLLMRig(t, &chunkLLM{behave: map[int]string{}})
+	r.p.prompts = mapPrompts(prompts)
+	reg := llm.NewRegistry(nil, r.clk)
+	reg.Env = map[string]string{llm.KeyEnvVar("anthropic"): "k"}
+	reg.NewClient = func(llm.ProviderConfig, string) llm.Client { return fn }
+	r.p.llm = reg
+	return r, it
+}
+
+// segment 試跑：依斷點重新分段並插值計算時間（不呼叫 ffmpeg），產出 N:M 且省略 Original。
+func TestPlaygroundSegment(t *testing.T) {
+	var calls int
+	r, it := newPlaygroundStageRig(t, map[string]ResolvedPrompt{
+		"segment-default": {ID: "segment-default", Kind: StageSegment, Version: 1, SHA256: "s1", Body: "分段 {{source_lang}}"},
+	}, func(_ context.Context, req llm.Request) (llm.Response, error) {
+		calls++
+		// 兩句合併後的文字為 "Hello world How are you"，在 "How" 之前（index 12）與 "are" 之前（index 16）切出 3 句。
+		out, _ := json.Marshal(map[string]any{
+			"text":   "Hello world How are you",
+			"breaks": []int{12, 16},
+		})
+		return llm.Response{Output: out, Usage: llm.Usage{InputTokens: 50, OutputTokens: 15}}, nil
+	})
+
+	// 設定成兩個 cue 放進同一個 chunk，使用 split_timing: free，且沒有 ffmpeg（r.p.media == nil）。
+	it2 := r.ingest("https://www.youtube.com/watch?v=seg001xxxxx", map[string]any{
+		"timing": map[string]any{"split_timing": SplitFree},
+		"llm":    map[string]any{"chunk": map[string]any{"max_tokens": 500, "overlap_cues": 0, "context_cues": 0}, "max_validation_retries": 0},
+	}, "metadata")
+	seedVariant(t, r, it2, subtitle.VariantNormalized, "en", "Hello world", "How are you")
+	before := dbState(t, r, it2)
+
+	res, err := r.p.Playground(context.Background(), PlaygroundRequest{
+		Prompt: "segment-default@1", Item: it2.ID, FromMS: 0, ToMS: 4000, Provider: "anthropic", Model: "m",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stage != StageSegment || !res.Passed || len(res.Errors) != 0 || res.Inputs != 2 {
+		t.Fatalf("結果 = %+v", res)
+	}
+	if len(res.Output) != 3 {
+		t.Fatalf("預期 2:3 切分，實際 %d 句：%+v", len(res.Output), res.Output)
+	}
+	if res.Output[0].Text != "Hello world" || res.Output[1].Text != "How" || res.Output[2].Text != "are you" {
+		t.Errorf("斷句文字 = %+v", res.Output)
+	}
+	for i, c := range res.Output {
+		if c.Original != "" {
+			t.Errorf("segment 的第 %d 句應省略 Original，卻有 %q", i, c.Original)
+		}
+		if c.StartMS >= c.EndMS {
+			t.Errorf("segment 第 %d 句時間不合法：%d..%d", i, c.StartMS, c.EndMS)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("calls = %d, want 1", calls)
+	}
+	if after := dbState(t, r, it2); after != before {
+		t.Errorf("segment 試跑改變了資料庫：\n之前：%s\n之後：%s", before, after)
+	}
+	_ = it
+}
+
+// translate 試跑：目標語言推斷、{{target_lang}} 與雙語詞彙表、句群 ⟨|⟩ 切分、reflect 與驗證失敗退回原文。
+func TestPlaygroundTranslate(t *testing.T) {
+	var seenFixed llm.Fixed
+	var calls int
+	r, it := newPlaygroundStageRig(t, map[string]ResolvedPrompt{
+		"translate-default":   {ID: "translate-default", Kind: StageTranslate, Version: 1, SHA256: "t1", Body: "翻成 {{target_lang}} {{glossary}}"},
+		"localize-zh-hant-tw": {ID: "localize-zh-hant-tw", Kind: StageTranslate, Version: 1, SHA256: "l1", Body: "在地化成 {{target_lang}}"},
+	}, func(_ context.Context, req llm.Request) (llm.Response, error) {
+		calls++
+		seenFixed = req.Fixed
+		var data struct {
+			Cues []llm.Cue `json:"cues"`
+		}
+		raw := req.Data[len(llm.DataOpen) : len(req.Data)-len(llm.DataClose)]
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			return llm.Response{}, err
+		}
+		outCues := make([]map[string]any, len(data.Cues))
+		for k, c := range data.Cues {
+			if strings.Contains(c.Text, llm.SplitMarker) {
+				outCues[k] = map[string]any{
+					"i":                   c.I,
+					"initial_translation": "初譯一 " + llm.SplitMarker + " 初譯二",
+					"reflection":          "讓語氣更自然",
+					"text":                "這是第一句關於主題的繁體翻譯 " + llm.SplitMarker + " 這是第二句的繁體翻譯。",
+				}
+			} else {
+				outCues[k] = map[string]any{"i": c.I, "text": "這是單句的繁體翻譯。"}
+			}
+		}
+		out, _ := json.Marshal(map[string]any{"cues": outCues})
+		return llm.Response{Output: out, Usage: llm.Usage{InputTokens: 80, OutputTokens: 40}}, nil
+	})
+
+	// 1. 句群 + reflect: true + 指定 target_lang + 雙語詞彙表。
+	it2 := r.ingest("https://www.youtube.com/watch?v=trn001xxxxx", map[string]any{
+		"glossary": []string{"[zh-Hant-TW] topic => 主題", "[ja] topic => トピック"},
+		"stages":   map[string]any{"translate": map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "reflect": true}},
+		"llm":      map[string]any{"chunk": map[string]any{"max_tokens": 500, "overlap_cues": 0, "context_cues": 0}, "max_validation_retries": 0},
+	}, "metadata")
+	seedVariant(t, r, it2, subtitle.VariantSegmented, "en", "Let us talk about topic", "in streaming pipelines.")
+	before := dbState(t, r, it2)
+
+	res, err := r.p.Playground(context.Background(), PlaygroundRequest{
+		Prompt: "translate-default@1", Item: it2.ID, FromMS: 0, ToMS: 4000, Provider: "anthropic", Model: "m", TargetLang: "zh-Hant-TW",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stage != StageTranslate || !res.Passed || len(res.Output) != 2 {
+		t.Fatalf("結果 = %+v", res)
+	}
+	if !strings.Contains(seenFixed.System, "翻成 zh-Hant-TW") {
+		t.Errorf("未渲染 {{target_lang}}：%s", seenFixed.System)
+	}
+	if !strings.Contains(seenFixed.Prefix, "主題") || strings.Contains(seenFixed.Prefix, "トピック") {
+		t.Errorf("雙語詞彙表應只保留目標語言規則：%s", seenFixed.Prefix)
+	}
+	if res.Output[0].Text != "這是第一句關於主題的繁體翻譯" || res.Output[1].Text != "這是第二句的繁體翻譯。" ||
+		res.Output[0].Original != "Let us talk about topic" || res.Output[1].Original != "in streaming pipelines." ||
+		res.Output[0].Reflection != "讓語氣更自然" {
+		t.Errorf("translate 輸出不符：%#v", res.Output)
+	}
+	if after := dbState(t, r, it2); after != before {
+		t.Errorf("translate 試跑改變了資料庫")
+	}
+
+	// 2. localize-* 自動推斷目標語言，且將簡體原文 OpenCC 轉為繁體後才送出，但 Original 保留原文字串。
+	itZh := r.ingest("https://www.youtube.com/watch?v=loc001xxxxx", nil, "metadata")
+	seedVariant(t, r, itZh, subtitle.VariantSegmented, "zh-Hans", "这个视频的软件质量很好。")
+	resLoc, err := r.p.Playground(context.Background(), PlaygroundRequest{
+		Prompt: "localize-zh-hant-tw@1", Item: itZh.ID, FromMS: 0, ToMS: 2000, Provider: "anthropic", Model: "m",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(seenFixed.System, "在地化成 zh-Hant-TW") {
+		t.Errorf("localize 應推斷 zh-Hant-TW：%s", seenFixed.System)
+	}
+	if resLoc.Output[0].Original != "这个视频的软件质量很好。" {
+		t.Errorf("Original 應保留原本字幕：%q", resLoc.Output[0].Original)
+	}
+
+	// 3. 原文已是預設目標語言且未指定 target_lang：422 target_lang。
+	itSame := r.ingest("https://www.youtube.com/watch?v=same01xxxxx", nil, "metadata")
+	seedVariant(t, r, itSame, subtitle.VariantSegmented, "zh-Hant-TW", "這是原本的繁體字幕。")
+	var inv *InvalidError
+	if _, err := r.p.Playground(context.Background(), PlaygroundRequest{
+		Prompt: "translate-default@1", Item: itSame.ID, FromMS: 0, ToMS: 2000, Provider: "anthropic", Model: "m",
+	}); !errors.As(err, &inv) || len(inv.Fields) == 0 || inv.Fields[0].Path != "target_lang" {
+		t.Errorf("沒有可用的目標語言應回 422 target_lang：err = %v", err)
+	}
+	_ = it
+	_ = calls
+}
+
+// proofread 試跑：缺少初譯回 422；通過句子帶回 Reflection 與 Original=Draft；失敗句子退回 Draft。
+func TestPlaygroundProofread(t *testing.T) {
+	r, it := newPlaygroundStageRig(t, map[string]ResolvedPrompt{
+		"proofread-default": {ID: "proofread-default", Kind: StageProofread, Version: 1, SHA256: "p1", Body: "校對 {{source_lang}} -> {{target_lang}}"},
+	}, func(_ context.Context, req llm.Request) (llm.Response, error) {
+		var data struct {
+			Cues []llm.ProofreadCue `json:"cues"`
+		}
+		raw := req.Data[len(llm.DataOpen) : len(req.Data)-len(llm.DataClose)]
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			return llm.Response{}, err
+		}
+		outCues := make([]map[string]any, len(data.Cues))
+		for k, c := range data.Cues {
+			if c.Source == "" || c.Draft == "" {
+				return llm.Response{}, fmt.Errorf("proofread 缺少 source 或 draft：%+v", c)
+			}
+			if c.I == 2 {
+				// 第 2 句故意回空字串，觸發驗證失敗後單句退回 Draft
+				outCues[k] = map[string]any{"i": c.I, "reflection": "會被丟棄的理由", "text": ""}
+				continue
+			}
+			outCues[k] = map[string]any{"i": c.I, "reflection": "修正翻譯腔，改為更口語的繁體說法", "text": "這是潤飾後的繁體翻譯一"}
+		}
+		out, _ := json.Marshal(map[string]any{"cues": outCues})
+		return llm.Response{Output: out, Usage: llm.Usage{InputTokens: 60, OutputTokens: 30}}, nil
+	})
+
+	it2 := r.ingest("https://www.youtube.com/watch?v=prf001xxxxx", map[string]any{
+		"llm": map[string]any{"chunk": map[string]any{"max_tokens": 500, "overlap_cues": 0, "context_cues": 0}, "max_validation_retries": 0},
+	}, "metadata")
+	seedVariant(t, r, it2, subtitle.VariantSegmented, "en", "First streaming sentence.", "Second streaming sentence.")
+
+	// 1. 還沒有 VariantTranslated 初譯：422 target_lang。
+	var inv *InvalidError
+	if _, err := r.p.Playground(context.Background(), PlaygroundRequest{
+		Prompt: "proofread-default@1", Item: it2.ID, FromMS: 0, ToMS: 4000, Provider: "anthropic", Model: "m", TargetLang: "zh-Hant-TW",
+	}); !errors.As(err, &inv) || len(inv.Fields) == 0 || inv.Fields[0].Path != "target_lang" {
+		t.Fatalf("沒有初譯應回 422 target_lang：err = %v", err)
+	}
+
+	// 2. 寫入初譯後試跑：第 1 句通過並帶 Reflection、Original=Draft；第 2 句退回 Draft 且不含 Reflection。
+	seedVariant(t, r, it2, subtitle.VariantTranslated, "zh-Hant-TW", "這是初譯一", "這是初譯二")
+	before := dbState(t, r, it2)
+
+	res, err := r.p.Playground(context.Background(), PlaygroundRequest{
+		Prompt: "proofread-default@1", Item: it2.ID, FromMS: 0, ToMS: 4000, Provider: "anthropic", Model: "m", TargetLang: "zh-Hant-TW",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stage != StageProofread || res.Passed || len(res.Errors) != 1 || len(res.Output) != 2 {
+		t.Fatalf("結果 = %+v", res)
+	}
+	if res.Output[0].Text != "這是潤飾後的繁體翻譯一" || res.Output[0].Original != "這是初譯一" ||
+		res.Output[0].Reflection != "修正翻譯腔，改為更口語的繁體說法" {
+		t.Errorf("第 1 句 = %#v", res.Output[0])
+	}
+	if res.Output[1].Text != "這是初譯二" || res.Output[1].Original != "這是初譯二" || res.Output[1].Reflection != "" {
+		t.Errorf("第 2 句應退回初譯並省略 reflection：%#v", res.Output[1])
+	}
+	if after := dbState(t, r, it2); after != before {
+		t.Errorf("proofread 試跑改變了資料庫：\n之前：%s\n之後：%s", before, after)
+	}
+	_ = it
 }

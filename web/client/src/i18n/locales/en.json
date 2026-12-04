@@ -1740,6 +1740,8 @@
       "rangeHint": "MM:SS or HH:MM:SS; sends lines that start in the range, up to 200 lines.",
       "provider": "Provider",
       "model": "Model",
+      "targetLang": "Target language (optional)",
+      "targetLangHint": "BCP-47 tag, e.g. zh-Hant-TW. Leave blank to infer from the prompt or item settings.",
       "usesVersion": "Tries v{{version}}.",
       "usesSaved": "Tries the saved v{{version}}, without your unsaved changes.",
       "noWrite": "Trying doesn't write any output or change step status.",
@@ -1754,6 +1756,8 @@
       "estimate": "About {{amount}}.",
       "noEstimate": "Cost unknown: the price table has no price for this model.",
       "notSupported": "This type of prompt can't be tried yet ({{reason}}).",
+      "unsupportedKind": "This type of prompt does not support playground runs (only segment, correct, translate and proofread).",
+      "reflection": "Reflection: {{text}}",
       "rateLimited": "Over the model's rate limit. Try again in {{seconds}} seconds.",
       "actions": "To fix it: {{actions}}."
     }

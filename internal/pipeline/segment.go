@@ -217,13 +217,21 @@ func (p *Pipeline) assembleSegment(ctx context.Context, it store.Item, job *llmJ
 // mergeSegmentMarks 依 chunk 順序合併斷點：每句的結果取自第一個包含它的 chunk（重疊區以前一個 chunk 為準，LLM-R1）。
 // 退回的 chunk（outputs[k] 是 nil）保留原本的切法（SEG-R3）。
 func mergeSegmentMarks(job *llmJob, outputs []json.RawMessage) ([]llm.CueMarks, error) {
-	if len(outputs) != len(job.chunks) {
-		return nil, fmt.Errorf("chunk 數 %d 與輸出數 %d 不同", len(job.chunks), len(outputs))
+	return mergeSegmentMarksFrom(job.cues, job.chunks, outputs)
+}
+
+// mergeSegmentMarksFrom 依 chunk 順序合併斷點，供正式步驟與試跑共用。
+func mergeSegmentMarksFrom(cues []llm.Cue, chunks []llm.Chunk, outputs []json.RawMessage) ([]llm.CueMarks, error) {
+	if len(outputs) != len(chunks) {
+		return nil, fmt.Errorf("chunk 數 %d 與輸出數 %d 不同", len(chunks), len(outputs))
 	}
-	out := make([]llm.CueMarks, 0, len(job.cues))
+	out := make([]llm.CueMarks, 0, len(cues))
 	next := 1
-	for k, c := range job.chunks {
-		in := job.chunkInput(c)
+	for k, c := range chunks {
+		in := llm.ChunkInput{Chunk: c, Chunks: len(chunks), Cues: cues[c.From-1 : c.To], Context: []llm.Cue{}}
+		if c.HasContext() {
+			in.Context = cues[c.ContextFrom-1 : c.ContextTo]
+		}
 		marks := llm.KeepMarks(in.Cues)
 		if outputs[k] != nil {
 			var verr *llm.ValidationError
@@ -243,8 +251,8 @@ func mergeSegmentMarks(job *llmJob, outputs []json.RawMessage) ([]llm.CueMarks, 
 			next++
 		}
 	}
-	if len(out) != len(job.cues) {
-		return nil, fmt.Errorf("合併後有 %d 句，輸入有 %d 句", len(out), len(job.cues))
+	if len(out) != len(cues) {
+		return nil, fmt.Errorf("合併後有 %d 句，輸入有 %d 句", len(out), len(cues))
 	}
 	return out, nil
 }

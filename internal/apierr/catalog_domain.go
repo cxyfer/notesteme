@@ -251,6 +251,7 @@ var domainMessages = map[string]translation{
 	"這個播放清單沒有可新增的影片。":                                                                  {"这个播放列表没有可添加的视频。", "This playlist has no videos to add."},
 	"這是 Podcast feed，請在 episodes 指定要新增的集。":                                             {"这是 Podcast feed，请在 episodes 指定要添加的集。", "This is a podcast feed; specify the episodes to add in episodes."},
 	"這部影片沒有可新增的分P。":                                                                    {"这个视频没有可添加的分P。", "This video has no parts to add."},
+	"無法決定目標語言，請指定 target_lang。":                                                        {"无法确定目标语言，请指定 target_lang。", "Cannot determine the target language; specify target_lang."},
 	"這部影音還沒有可以試跑的字幕，請先完成前面的步驟。":                                                        {"这个媒体还没有可以试跑的字幕，请先完成前面的步骤。", "This item has no subtitles to try yet; finish the earlier stages first."},
 	"這部本機影音還沒有算出內容的 sha256，檔案也無法讀取，不能匯出成 bundle。":                                      {"这个本地媒体还没有算出内容的 sha256，文件也无法读取，不能导出成 bundle。", "This local item has no content sha256 yet and its file cannot be read, so it cannot be exported as a bundle."},
 	// 防護、通知端點、外部工具與服務提供者的訊息
@@ -444,7 +445,9 @@ var domainFormats = []struct{ hant, hans, en string }{
 	{"這部影片沒有第 %d 個分P（共 %d 個）。", "这个视频没有第 {0} 个分P（共 {1} 个）。", "This video has no part {0} (it has {1})."},
 	{"這部影音已花費 %s，這個步驟預估 %s，超過單部上限 %s。", "这个媒体已花费 {0}，这个步骤预估 {1}，超过单个上限 {2}。", "This item has already cost {0}; this stage is estimated at {1}, which exceeds the per-item limit of {2}."},
 	{"鍵重複（第 %d 行）。", "键重复（第 {0} 行）。", "Duplicate key (line {0})."},
-	{"類型 %s 的提示詞不能試跑（只有 segment、correct、translate）。", "类型 {0} 的提示词不能试跑（只有 segment、correct、translate）。", "Prompts of type {0} cannot be tried (only segment, correct and translate)."},
+	{"類型 %s 的提示詞不能試跑（只有 segment、correct、translate、proofread）。", "类型 {0} 的提示词不能试跑（只有 segment、correct、translate、proofread）。", "Prompts of type {0} cannot be tried (only segment, correct, translate and proofread)."},
+	{"這部影音還沒有 %s 的初譯字幕，請先完成翻譯。", "这个媒体还没有 {0} 的初译字幕，请先完成翻译。", "This item does not have draft translated subtitles in {0} yet; finish translation first."},
+	{"%s 的初譯句數（%d）與原文（%d）不符，無法雙語校對", "{0} 的初译句数（{1}）与原文（{2}）不符，无法双语校对", "The draft translation in {0} has {1} cues, which does not match the source ({2}), so bilingual proofreading cannot run."},
 	{"不認識的時區 %s，請用 IANA 時區名稱，例如 Asia/Taipei。", "不认识的时区 {0}，请用 IANA 时区名称，例如 Asia/Taipei。", "Unknown time zone {0}; use an IANA time zone name, for example Asia/Taipei."},
 	{"轉址超過 %d 次。", "重定向超过 {0} 次。", "More than {0} redirects."},
 	{"回應超過大小上限（%s）。", "响应超过大小上限（{0}）。", "The response exceeds the size limit ({0})."},

@@ -4,24 +4,68 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/prompts"
+	"github.com/cxyfer/notesteme/internal/subtitle"
 )
 
-// echoLLM 是假的 provider：每句加一個驚嘆號，用量固定。
+// echoLLM 是假的 provider：依 stage（segment / translate / proofread / correct）產生符合 schema 的輸出，用量固定。
 type echoLLM struct{ calls int }
 
 func (e *echoLLM) Complete(_ context.Context, req llm.Request) (llm.Response, error) {
 	e.calls++
+	raw := req.Data[len(llm.DataOpen) : len(req.Data)-len(llm.DataClose)]
+	if req.Spec != nil && req.Spec.Stage == pipeline.StageSegment {
+		var data struct {
+			Cues []llm.Cue `json:"cues"`
+		}
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			return llm.Response{}, err
+		}
+		parts := make([]string, len(data.Cues))
+		breaks := make([]int, 0, len(data.Cues))
+		pos := 0
+		for i, c := range data.Cues {
+			if i > 0 {
+				breaks = append(breaks, pos)
+			}
+			parts[i] = c.Text
+			pos += len([]rune(c.Text)) + 1
+		}
+		out, _ := json.Marshal(map[string]any{"text": strings.Join(parts, " "), "breaks": breaks})
+		return llm.Response{Output: out, Usage: llm.Usage{InputTokens: 100, OutputTokens: 20}}, nil
+	}
+	if req.Spec != nil && req.Spec.Stage == pipeline.StageProofread {
+		var data struct {
+			Cues []llm.ProofreadCue `json:"cues"`
+		}
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			return llm.Response{}, err
+		}
+		outCues := make([]map[string]any, len(data.Cues))
+		for i, c := range data.Cues {
+			outCues[i] = map[string]any{"i": c.I, "reflection": "更口語", "text": "潤飾：" + c.Draft}
+		}
+		out, _ := json.Marshal(map[string]any{"cues": outCues})
+		return llm.Response{Output: out, Usage: llm.Usage{InputTokens: 100, OutputTokens: 25}}, nil
+	}
 	var data struct {
 		Cues []llm.Cue `json:"cues"`
 	}
-	raw := req.Data[len(llm.DataOpen) : len(req.Data)-len(llm.DataClose)]
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
 		return llm.Response{}, err
+	}
+	if req.Spec != nil && req.Spec.Stage == pipeline.StageTranslate {
+		outCues := make([]map[string]any, len(data.Cues))
+		for i, c := range data.Cues {
+			outCues[i] = map[string]any{"i": c.I, "text": "譯：" + c.Text + "繁體"}
+		}
+		out, _ := json.Marshal(map[string]any{"cues": outCues})
+		return llm.Response{Output: out, Usage: llm.Usage{InputTokens: 100, OutputTokens: 20}}, nil
 	}
 	for i := range data.Cues {
 		data.Cues[i].Text += "!"
@@ -43,6 +87,7 @@ func (a promptsAdapter) ResolvePrompt(ctx context.Context, ref string) (pipeline
 
 type playgroundRig struct {
 	*itemsRig
+	p    *pipeline.Pipeline
 	fake *echoLLM
 	reg  *llm.Registry
 	id   string
@@ -54,6 +99,7 @@ func newPlaygroundRig(t *testing.T) *playgroundRig {
 	pr := &playgroundRig{fake: &echoLLM{}}
 	pr.itemsRig = newItemsRigAPI(t, func(d *Deps) {
 		d.Prompts = prompts.New(prompts.Deps{Store: d.Store, Clock: d.Clock})
+		pr.p = d.Pipeline
 	}, func(d *pipeline.Deps) {
 		pr.reg = llm.NewRegistry(nil, d.Clock)
 		pr.reg.Env = map[string]string{llm.KeyEnvVar("anthropic"): "k"}
@@ -212,5 +258,67 @@ func TestCompareRoute(t *testing.T) {
 	rec = r.owner("POST", "/api/prompts/my-correct/compare", `{"a":1,"b":2,"item":"yt:abc123xxxxx","provider":"anthropic","model":"m"}`)
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("沒有範圍 = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// PRM-R6 / R7：segment、translate（target_lang 與 compare）、proofread（reflection 與缺初譯 422）皆可試跑。
+func TestPlaygroundRouteAllStages(t *testing.T) {
+	r := newPlaygroundRig(t)
+
+	// 1. segment：不輸出 original
+	rec := r.owner("POST", "/api/prompts/playground", `{"prompt":"segment-default@1","item":"yt:abc123xxxxx","from":"00:00:02","to":"00:00:06","provider":"anthropic","model":"fixture-model"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("segment status = %d %s", rec.Code, rec.Body)
+	}
+	segBody := decode[PlaygroundBody](t, rec)
+	if segBody.Stage != "segment" || len(segBody.Output) != 2 || segBody.Output[0].Original != "" {
+		t.Errorf("segment 回應 = %+v", segBody)
+	}
+
+	// 2. translate + compare with target_lang
+	if rec := r.owner("POST", "/api/prompts", `{"id":"my-trn","kind":"translate","body":"翻成 {{target_lang}}"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("建立 translate prompt = %d %s", rec.Code, rec.Body)
+	}
+	if rec := r.owner("POST", "/api/prompts/my-trn/versions", `{"body":"自然翻成 {{target_lang}}"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("新增 translate 版本 = %d %s", rec.Code, rec.Body)
+	}
+	rec = r.owner("POST", "/api/prompts/playground", `{"prompt":"my-trn@1","item":"yt:abc123xxxxx","from":"00:00:02","to":"00:00:06","provider":"anthropic","model":"fixture-model","target_lang":"zh-Hant-TW"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("translate status = %d %s", rec.Code, rec.Body)
+	}
+	trnBody := decode[PlaygroundBody](t, rec)
+	if trnBody.Stage != "translate" || len(trnBody.Output) != 2 || trnBody.Output[0].Original != "two" {
+		t.Errorf("translate 回應 = %+v", trnBody)
+	}
+	rec = r.owner("POST", "/api/prompts/my-trn/compare", `{"a":1,"b":2,"item":"yt:abc123xxxxx","from":"00:00:02","to":"00:00:06","provider":"anthropic","model":"fixture-model","target_lang":"zh-Hant-TW"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("compare translate status = %d %s", rec.Code, rec.Body)
+	}
+
+	// 3. proofread：缺初譯時 422；寫入初譯後回傳 reflection 與 original=draft
+	rec = r.owner("POST", "/api/prompts/playground", `{"prompt":"proofread-default@1","item":"yt:abc123xxxxx","from":"00:00:02","to":"00:00:06","provider":"anthropic","model":"fixture-model","target_lang":"zh-Hant-TW"}`)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("proofread 缺初譯應為 422，實際 %d %s", rec.Code, rec.Body)
+	}
+	err := r.p.SeedTranscript(context.Background(), pipeline.SeedRequest{
+		ItemID: r.id, Variant: subtitle.VariantTranslated, Lang: "zh-Hant-TW",
+		Cues: []subtitle.Cue{
+			{Index: 1, StartMS: 0, EndMS: 2000, Text: "初譯一", Timing: subtitle.TimingSource},
+			{Index: 2, StartMS: 2000, EndMS: 4000, Text: "初譯二", Timing: subtitle.TimingSource},
+			{Index: 3, StartMS: 4000, EndMS: 6000, Text: "初譯三", Timing: subtitle.TimingSource},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = r.owner("POST", "/api/prompts/playground", `{"prompt":"proofread-default@1","item":"yt:abc123xxxxx","from":"00:00:02","to":"00:00:06","provider":"anthropic","model":"fixture-model","target_lang":"zh-Hant-TW"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("proofread status = %d %s", rec.Code, rec.Body)
+	}
+	prfBody := decode[PlaygroundBody](t, rec)
+	if prfBody.Stage != "proofread" || len(prfBody.Output) != 2 ||
+		prfBody.Output[0].Original != "初譯二" || prfBody.Output[0].Text != "潤飾：初譯二" ||
+		prfBody.Output[0].Reflection != "更口語" {
+		t.Errorf("proofread 回應 = %+v", prfBody)
 	}
 }

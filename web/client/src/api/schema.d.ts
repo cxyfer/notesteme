@@ -2193,6 +2193,8 @@ export interface components {
       item?: string;
       model?: string;
       provider?: string;
+      /** @description 目標語言（BCP-47，只用於 translate 與 proofread；未指定時由提示詞或設定推斷） */
+      target_lang?: string;
       to?: string;
     };
     CompareOutputBody: {
@@ -3595,8 +3597,10 @@ export interface components {
       end_ms: number;
       /** Format: int64 */
       index: number;
-      /** @description 輸入的同一句（輸出與輸入一對一時才有） */
+      /** @description 輸入的同一句（correct、translate、proofread 才有） */
       original?: string;
+      /** @description 模型在反思潤飾中記下的理由（僅在啟用 reflect 時出現） */
+      reflection?: string;
       /** Format: int64 */
       start_ms: number;
       text: string;
@@ -3610,6 +3614,8 @@ export interface components {
       /** @description 提示詞引用：<id>、<id>@default 或 <id>@<N>；它的類型決定要試跑哪個步驟 */
       prompt?: string;
       provider?: string;
+      /** @description 目標語言（BCP-47，只用於 translate 與 proofread；未指定時由提示詞或設定推斷） */
+      target_lang?: string;
       /** @description 範圍結束（不含）；範圍內最多 200 句，超過回 422 */
       to?: string;
     };

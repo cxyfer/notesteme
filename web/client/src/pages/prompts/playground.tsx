@@ -9,6 +9,7 @@ import type { components } from "../../api/schema";
 import { ItemPicker, TextField } from "../../components";
 import { currentLanguage, formatNumber, formatTimecode } from "../../i18n";
 import { KNOWN_PROVIDERS } from "../profiles/profileModel";
+import { supportsTargetLang } from "./promptModel";
 
 export type PlaygroundResult = components["schemas"]["PlaygroundBody"];
 
@@ -18,19 +19,47 @@ export interface RunParams {
   to: string;
   provider: string;
   model: string;
+  target_lang: string;
 }
 
-export const EMPTY_PARAMS: RunParams = { item: "", from: "", to: "", provider: "", model: "" };
+export const EMPTY_PARAMS: RunParams = {
+  item: "",
+  from: "",
+  to: "",
+  provider: "",
+  model: "",
+  target_lang: "",
+};
 
-/** 缺少的參數（全部有才可以送出） */
-export function missingParams(p: RunParams): (keyof RunParams)[] {
-  return (Object.keys(p) as (keyof RunParams)[]).filter((k) => !p[k].trim());
+const REQUIRED_PARAM_KEYS = ["item", "from", "to", "provider", "model"] as const;
+
+/** 缺少的參數（全部必填欄位都有才可以送出；target_lang 為選填） */
+export function missingParams(p: RunParams): (typeof REQUIRED_PARAM_KEYS)[number][] {
+  return REQUIRED_PARAM_KEYS.filter((k) => !p[k].trim());
+}
+
+/** 組出送到 playground / compare API 的參數（未填 target_lang 或非目標語言步驟時省略） */
+export function playgroundPayloadParams(p: RunParams, kind: string) {
+  const base = {
+    item: p.item,
+    from: p.from,
+    to: p.to,
+    provider: p.provider,
+    model: p.model,
+  };
+  const targetLang = p.target_lang.trim();
+  if (supportsTargetLang(kind) && targetLang) {
+    return { ...base, target_lang: targetLang };
+  }
+  return base;
 }
 
 export function RunParamsFields({
+  kind,
   params,
   onChange,
 }: {
+  kind?: string;
   params: RunParams;
   onChange: (p: RunParams) => void;
 }) {
@@ -77,6 +106,15 @@ export function RunParamsFields({
           autoComplete="off"
         />
       </div>
+      {kind && supportsTargetLang(kind) && (
+        <TextField
+          label={t("prompts.run.targetLang")}
+          value={params.target_lang}
+          onChange={(e) => set("target_lang")(e.target.value)}
+          hint={t("prompts.run.targetLangHint")}
+          autoComplete="off"
+        />
+      )}
     </div>
   );
 }
@@ -125,16 +163,23 @@ export function RunResult({ result, compact }: { result: PlaygroundResult; compa
           {cues.map((c) => (
             <li key={c.index} className="run-cues__row">
               <span className="run-cues__time num">{formatTimecode(c.start_ms / 1000)}</span>
-              <span className="run-cues__text">
-                {c.original !== undefined ? (
-                  <DiffText
-                    parts={diffChars(c.original, c.text)}
-                    labels={{ del: t("diff.deleted"), ins: t("diff.inserted") }}
-                  />
-                ) : (
-                  c.text
+              <div className="run-cues__body">
+                <span className="run-cues__text">
+                  {c.original !== undefined ? (
+                    <DiffText
+                      parts={diffChars(c.original, c.text)}
+                      labels={{ del: t("diff.deleted"), ins: t("diff.inserted") }}
+                    />
+                  ) : (
+                    c.text
+                  )}
+                </span>
+                {c.reflection && (
+                  <p className="run-cues__reflection secondary">
+                    {t("prompts.run.reflection", { text: c.reflection })}
+                  </p>
                 )}
-              </span>
+              </div>
             </li>
           ))}
         </ol>

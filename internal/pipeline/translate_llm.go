@@ -826,9 +826,14 @@ func (j *trnJob) chunkOutput(c llm.Chunk, units []llm.Unit, results map[int]trnC
 // collect 把一次 RunChunk 的結果分回各 cue。通過驗證的輸出：單句直接採用，句群依標記切分，切不開的句群放進 redo。
 // 重試用盡（Output 是 nil）時，最後一次符合 schema 的輸出中通過驗證的句子照樣採用，其餘退回原文（TRN-R7）。
 func (j *trnJob) collect(units []llm.Unit, sent []llm.Cue, res llm.ChunkResult, results map[int]trnCueOut, redo *[]llm.Unit) {
+	collectTranslateUnits(j.opts, j.srcTexts, units, sent, res, results, redo)
+}
+
+// collectTranslateUnits 是 collect 的共用實作，供正式步驟與試跑共用。
+func collectTranslateUnits(opts llm.TranslateOptions, srcTexts []string, units []llm.Unit, sent []llm.Cue, res llm.ChunkResult, results map[int]trnCueOut, redo *[]llm.Unit) {
 	fallback := func(u llm.Unit, reason string) {
 		for k := u.First; k < u.First+u.Count; k++ {
-			results[k] = trnCueOut{I: k + 1, Text: j.fallbackText(k), Reason: reason}
+			results[k] = trnCueOut{I: k + 1, Text: srcTexts[k], Reason: reason}
 		}
 	}
 	take := func(u llm.Unit, text string) {
@@ -863,7 +868,7 @@ func (j *trnJob) collect(units []llm.Unit, sent []llm.Cue, res llm.ChunkResult, 
 			continue
 		}
 		if res.Output == nil {
-			if reason, _ := j.opts.CheckUnit(sent[k].Text, got[k].Text); reason != "" {
+			if reason, _ := opts.CheckUnit(sent[k].Text, got[k].Text); reason != "" {
 				fallback(u, reason)
 				continue
 			}

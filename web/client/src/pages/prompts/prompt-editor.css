@@ -136,6 +136,14 @@
   color: var(--text-secondary);
   font-size: var(--font-12);
 }
+.run-cues__body {
+  display: grid;
+  gap: 2px;
+}
+.run-cues__reflection {
+  margin: 0;
+  font-size: var(--font-12);
+}
 .compare {
   display: grid;
   gap: var(--space-3);

@@ -1681,6 +1681,8 @@
       "rangeHint": "MM:SS 或 HH:MM:SS；送出開始時間在範圍內的句子，最多 200 句。",
       "provider": "Provider",
       "model": "模型",
+      "targetLang": "目標語言（選填）",
+      "targetLangHint": "BCP-47 語言標記，例如 zh-Hant-TW。留空時依提示詞或影音設定決定。",
       "usesVersion": "試跑 v{{version}}。",
       "usesSaved": "試跑已儲存的 v{{version}}，不含編輯器中未儲存的修改。",
       "noWrite": "試跑不會寫入任何產出，也不會改變步驟狀態。",
@@ -1694,6 +1696,8 @@
       "estimate": "花費約 {{amount}}。",
       "noEstimate": "無法預估花費：計價表沒有這個模型的價格。",
       "notSupported": "這個類型的 prompt 還不能試跑（{{reason}}）。",
+      "unsupportedKind": "這個類型的 prompt 不支援試跑（只有分段、校正、翻譯與潤飾校對）。",
+      "reflection": "校對理由：{{text}}",
       "rateLimited": "超過模型的速率限制。{{seconds}} 秒後再試。",
       "actions": "可以這樣處理：{{actions}}。"
     }

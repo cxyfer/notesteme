@@ -135,6 +135,55 @@ Feature: Prompt library
     And the "corrected" artifact of "yt:talk01xxxxx" has 1 version
     And the stage "correct" of "yt:talk01xxxxx" is "done"
 
+  @PRM-02 @PRM-R6
+  Scenario: A segment playground run segments cues without writing artifacts
+    Given a YouTube video "yt:talk01xxxxx" titled "Kafka talk"
+    And the item "yt:talk01xxxxx" has been processed up to "normalize"
+    And the LLM provider "openai" answers "segment" with "segment-keep-all"
+    When the owner sends "POST /api/prompts/playground" with:
+      """
+      { "prompt": "segment-default@1", "item": "yt:talk01xxxxx", "from": "00:00:00", "to": "00:00:20",
+        "provider": "openai", "model": "fixture-model" }
+      """
+    Then the response status is 200
+    And the response contains:
+      """
+      { "stage": "segment", "validation": { "passed": true }, "estimate_usd": "*" }
+      """
+    And the item "yt:talk01xxxxx" has no "segmented" artifact
+
+  @PRM-02 @PRM-R6
+  Scenario: A translate playground run uses target_lang and writes nothing
+    Given a YouTube video "yt:talk01xxxxx" titled "Kafka talk"
+    And the item "yt:talk01xxxxx" has been processed up to "segment"
+    And the LLM provider "anthropic" answers "translate" with "translate-echo-target"
+    When the owner sends "POST /api/prompts/playground" with:
+      """
+      { "prompt": "translate-default@1", "item": "yt:talk01xxxxx", "from": "00:00:00", "to": "00:00:15",
+        "provider": "anthropic", "model": "fixture-model", "target_lang": "ja" }
+      """
+    Then the response status is 200
+    And the response contains:
+      """
+      { "stage": "translate", "validation": { "passed": true }, "estimate_usd": "*" }
+      """
+    And the item "yt:talk01xxxxx" has no "translated" artifact
+
+  @PRM-02 @PRM-R6
+  Scenario: A proofread playground run rejects missing translated draft
+    Given a YouTube video "yt:talk01xxxxx" titled "Kafka talk"
+    And the item "yt:talk01xxxxx" has been processed up to "segment"
+    When the owner sends "POST /api/prompts/playground" with:
+      """
+      { "prompt": "proofread-default@1", "item": "yt:talk01xxxxx", "from": "00:00:00", "to": "00:00:15",
+        "provider": "anthropic", "model": "fixture-model", "target_lang": "zh-Hant-TW" }
+      """
+    Then the response status is 422
+    And the response contains:
+      """
+      { "errors": [ { "path": "target_lang" } ] }
+      """
+
   @PRM-02 @PRM-R7
   Scenario: Compare two versions on the same lines
     Given the prompt "my-correct" version 2 is:
