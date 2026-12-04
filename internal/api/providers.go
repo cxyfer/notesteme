@@ -66,10 +66,11 @@ type ProviderModel struct {
 
 // ProviderModelsResult 是 GET /api/providers/{id}/models 的回應。
 type ProviderModelsResult struct {
-	Provider string          `json:"provider"`
-	Kind     string          `json:"kind" enum:"llm,asr,transcript"`
-	Models   []ProviderModel `json:"models"`
-	Cached   bool            `json:"cached"`
+	Provider     string          `json:"provider"`
+	ProviderType string          `json:"provider_type,omitempty"`
+	Kind         string          `json:"kind" enum:"llm,asr,transcript"`
+	Models       []ProviderModel `json:"models"`
+	Cached       bool            `json:"cached"`
 }
 
 // ProviderRegistry 是 provider 目錄（SEC-R3、SEC-R11）：內建與設定檔定義的 provider。

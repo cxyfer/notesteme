@@ -537,4 +537,33 @@ describe("處理方案：編輯", () => {
     const body = JSON.parse(String(api.calls("PATCH", "/api/profiles/standard")[0]!.init.body));
     expect(body.config.stages.proofread.model).toBe("custom-local-model");
   });
+
+  it("筆記步驟未指定 engine 時依全域設定判斷是否允許 Gemini 模型建議", async () => {
+    const api = profilesApi({
+      "GET /api/settings/{section}": () => ({ note: { engine: "pipeline" } }),
+      "GET /api/providers/{id}/models": () => ({
+        provider: "gemini",
+        provider_type: "gemini",
+        kind: "llm",
+        models: [{ id: "gemini-2.5-flash" }],
+        cached: false,
+      }),
+    });
+    await openStandard();
+    const note = within(screen.getByRole("heading", { name: /筆記/ }).closest("li")!);
+    await userEvent.selectOptions(note.getByLabelText("執行方式"), "api");
+    fireEvent.change(note.getByLabelText("Provider"), { target: { value: "gemini" } });
+    // 繼承全域 pipeline 時不可提供 Gemini 建議。
+    await waitFor(() => expect(api.calls("GET", "/api/settings/stages")).toHaveLength(1));
+    expect(api.calls("GET", "/api/providers/gemini/models")).toHaveLength(0);
+
+    // 改選筆記的寫法為 gemini 時才取得 Gemini 模型清單。
+    await userEvent.selectOptions(note.getByLabelText("筆記的寫法"), "gemini");
+    const noteModel = note.getByLabelText("模型") as HTMLInputElement;
+    const noteList = noteModel.getAttribute("list");
+    await waitFor(() => {
+      const opts = [...document.getElementById(noteList!)!.querySelectorAll("option")];
+      expect(opts.map((o) => o.value)).toEqual(["gemini-2.5-flash"]);
+    });
+  });
 });

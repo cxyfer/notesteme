@@ -98,10 +98,11 @@ func (r catalogRegistry) Models(ctx context.Context, id, kind string) (api.Provi
 		})
 	}
 	return api.ProviderModelsResult{
-		Provider: res.Provider,
-		Kind:     res.Kind,
-		Models:   models,
-		Cached:   res.Cached,
+		Provider:     res.Provider,
+		ProviderType: res.ProviderType,
+		Kind:         res.Kind,
+		Models:       models,
+		Cached:       res.Cached,
 	}, nil
 }
 

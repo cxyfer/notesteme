@@ -69,6 +69,12 @@ func TestModelsLLMProviders(t *testing.T) {
 			_, _ = w.Write([]byte(`{"models":[
 				{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent","countTokens"]},
 				{"name":"models/gemini-embedding-001","displayName":"Gemini Embedding","supportedGenerationMethods":["embedContent"]},
+				{"name":"models/gemini-2.5-flash-preview-tts","displayName":"Gemini TTS","supportedGenerationMethods":["generateContent"]},
+				{"name":"models/gemini-2.5-flash-image","displayName":"Gemini Image","supportedGenerationMethods":["generateContent"]},
+				{"name":"models/imagen-3.0-generate-002","displayName":"Imagen 3","supportedGenerationMethods":["generateContent"]},
+				{"name":"models/veo-2.0-generate-001","displayName":"Veo 2","supportedGenerationMethods":["generateContent"]},
+				{"name":"models/aqa","displayName":"AQA","supportedGenerationMethods":["generateContent"]},
+				{"name":"models/gemma-3-27b-it","displayName":"Gemma 3","supportedGenerationMethods":["generateContent"]},
 				{"name":"models/gemini-2.0-flash\r\n","displayName":"Gemini 2.0\u0007"}
 			]}`))
 		}
@@ -147,7 +153,11 @@ func TestModelsASRAndNonRemoteProviders(t *testing.T) {
 		case "/compat/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"faster-whisper-large"},{"id":"custom-asr-v1"}]}`))
 		case "/mistral/v1/models":
-			_, _ = w.Write([]byte(`{"data":[{"id":"voxtral-mini-transcribe-3"}]}`))
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"voxtral-mini-transcribe-3","capabilities":{"audio_transcription":true}},
+				{"id":"mistral-small-latest","capabilities":{"completion_chat":true}},
+				{"id":"voxtral-legacy-fallback"}
+			]}`))
 		}
 	}))
 	defer srv.Close()
@@ -175,7 +185,7 @@ func TestModelsASRAndNonRemoteProviders(t *testing.T) {
 		{"groq", KindASR, []string{"whisper-large-v3-turbo"}},
 		{"whisper-1", KindASR, []string{"whisper-1"}},
 		{"speaches", KindASR, []string{"custom-asr-v1", "faster-whisper-large"}},
-		{"voxtral", KindASR, []string{"voxtral-mini-transcribe-3"}},
+		{"voxtral", KindASR, []string{"voxtral-legacy-fallback", "voxtral-mini-transcribe-3"}},
 	} {
 		res, err := c.Models(context.Background(), tc.id, tc.kind)
 		if err != nil {
@@ -405,6 +415,45 @@ func TestModelsGemini400InvalidKeyAndStaleInflightGen(t *testing.T) {
 	}
 }
 
+func TestModelsPerProviderGenIsolation(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4"}]}`))
+	}))
+	defer srv.Close()
+	defer closeRelease()
+
+	reg := llm.NewRegistry(map[string]llm.ProviderConfig{
+		"anthropic": {Type: llm.TypeAnthropic, BaseURL: srv.URL},
+		"openai":    {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/v1"},
+	}, nil)
+	reg.Env = map[string]string{llm.KeyEnvVar("anthropic"): testKey}
+	c := &Catalog{LLM: reg, HTTP: srv.Client()}
+
+	doneAnth := make(chan error, 1)
+	go func() {
+		_, err := c.Models(context.Background(), "anthropic", KindLLM)
+		doneAnth <- err
+	}()
+	<-started
+	// 同時查詢缺少金鑰的 openai，不可使並行中的 anthropic 失去快取寫入資格。
+	_, err := c.Models(context.Background(), "openai", KindLLM)
+	needsAction(t, err)
+	closeRelease()
+	if err := <-doneAnth; err != nil {
+		t.Fatalf("anthropic err = %v", err)
+	}
+	cachedAnth, err := c.Models(context.Background(), "anthropic", KindLLM)
+	if err != nil || !cachedAnth.Cached {
+		t.Fatalf("expected anthropic cached=true despite concurrent openai 409, got %+v err=%v", cachedAnth, err)
+	}
+}
+
 func TestModelsPagination(t *testing.T) {
 	var queries []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -468,6 +517,8 @@ func TestModelsCap500AndErrors(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":[{"id":"` + strings.Repeat("a", maxModelsBody+10) + `"}]}`))
 		case "/badjson/models":
 			_, _ = w.Write([]byte(`not-json ` + testKey))
+		case "/missingarray/models":
+			_, _ = w.Write([]byte(`{"object":"list"}`))
 		case "/redirect/models":
 			w.Header().Set("Location", "http://"+r.Host+"/elsewhere")
 			w.WriteHeader(http.StatusFound)
@@ -483,22 +534,24 @@ func TestModelsCap500AndErrors(t *testing.T) {
 	defer srv.Close()
 
 	reg := llm.NewRegistry(map[string]llm.ProviderConfig{
-		"cap":      {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/cap"},
-		"huge":     {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/huge"},
-		"badjson":  {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/badjson"},
-		"redirect": {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/redirect"},
-		"unauth":   {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/401"},
-		"rate":     {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/429"},
-		"boom":     {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/500"},
+		"cap":          {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/cap"},
+		"huge":         {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/huge"},
+		"badjson":      {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/badjson"},
+		"missingarray": {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/missingarray"},
+		"redirect":     {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/redirect"},
+		"unauth":       {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/401"},
+		"rate":         {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/429"},
+		"boom":         {Type: llm.TypeOpenAI, BaseURL: srv.URL + "/500"},
 	}, nil)
 	reg.Env = map[string]string{
-		llm.KeyEnvVar("cap"):      testKey,
-		llm.KeyEnvVar("huge"):     testKey,
-		llm.KeyEnvVar("badjson"):  testKey,
-		llm.KeyEnvVar("redirect"): testKey,
-		llm.KeyEnvVar("unauth"):   testKey,
-		llm.KeyEnvVar("rate"):     testKey,
-		llm.KeyEnvVar("boom"):     testKey,
+		llm.KeyEnvVar("cap"):          testKey,
+		llm.KeyEnvVar("huge"):         testKey,
+		llm.KeyEnvVar("badjson"):      testKey,
+		llm.KeyEnvVar("missingarray"): testKey,
+		llm.KeyEnvVar("redirect"):     testKey,
+		llm.KeyEnvVar("unauth"):       testKey,
+		llm.KeyEnvVar("rate"):         testKey,
+		llm.KeyEnvVar("boom"):         testKey,
 	}
 	c := &Catalog{LLM: reg, HTTP: srv.Client()}
 
@@ -507,7 +560,7 @@ func TestModelsCap500AndErrors(t *testing.T) {
 		t.Fatalf("cap = len=%d err=%v", len(capped.Models), err)
 	}
 
-	for _, id := range []string{"huge", "badjson", "redirect", "rate", "boom"} {
+	for _, id := range []string{"huge", "badjson", "missingarray", "redirect", "rate", "boom"} {
 		_, err := c.Models(context.Background(), id, KindLLM)
 		ce := retryable(t, err)
 		if strings.Contains(err.Error(), testKey) || strings.Contains(ce.Message, srv.URL) {

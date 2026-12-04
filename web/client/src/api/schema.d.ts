@@ -3854,6 +3854,7 @@ export interface components {
       kind: "llm" | "asr" | "transcript";
       models: components["schemas"]["ProviderModel"][] | null;
       provider: string;
+      provider_type?: string;
     };
     ProviderTestResult: {
       /** Format: int64 */

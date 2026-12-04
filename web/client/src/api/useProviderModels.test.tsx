@@ -77,32 +77,38 @@ describe("useProviderModels", () => {
     await waitFor(() => expect(result.current).toEqual([]));
   });
 
-  it("非 stages.note 場景抑制 Gemini 模型建議（GEM-R1）", async () => {
+  it("非 stages.note 場景依目錄實際 type 抑制或允許 Gemini 模型建議（GEM-R1）", async () => {
     const api = mockApi({
+      "GET /api/providers": () => ({
+        providers: [
+          { id: "my-gem", type: "gemini", kind: "llm" },
+          { id: "gemini", type: "openai", kind: "llm" },
+        ],
+      }),
       "GET /api/providers/{id}/models": (req) => ({
         provider: req.params.id,
         kind: "llm",
-        models: [{ id: "gemini-2.5-flash" }],
+        models: req.params.id === "gemini" ? [{ id: "gpt-4.1" }] : [{ id: "gemini-2.5-flash" }],
         cached: false,
       }),
     });
     const qc = createQueryClient();
-    qc.setQueryData(["providers"], {
-      providers: [{ id: "my-gem", type: "gemini", kind: "llm" }],
-    });
     const w = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={qc}>{children}</QueryClientProvider>
     );
-    const { result: blockedBuiltin } = renderHook(() => useProviderModels("gemini"), {
+    const { result: blockedCustom } = renderHook(() => useProviderModels("my-gem"), { wrapper: w });
+    // 未先造訪設定頁時仍自動查目錄；自訂 type=gemini 應被擋下，而覆寫為 type=openai 的 gemini 允許建議。
+    await waitFor(() => expect(api.calls("GET", "/api/providers")).toHaveLength(1));
+    expect(blockedCustom.current).toEqual([]);
+    expect(api.calls("GET", "/api/providers/my-gem/models")).toHaveLength(0);
+
+    const { result: overriddenToOpenAI } = renderHook(() => useProviderModels("gemini"), {
       wrapper: w,
     });
-    const { result: blockedCustom } = renderHook(() => useProviderModels("my-gem"), { wrapper: w });
-    expect(blockedBuiltin.current).toEqual([]);
-    expect(blockedCustom.current).toEqual([]);
-    expect(api.calls("GET", "/api/providers/{id}/models")).toHaveLength(0);
+    await waitFor(() => expect(overriddenToOpenAI.current).toEqual([{ id: "gpt-4.1" }]));
 
     const { result: allowedNote } = renderHook(
-      () => useProviderModels("gemini", { allowGemini: true }),
+      () => useProviderModels("my-gem", { allowGemini: true }),
       { wrapper: w },
     );
     await waitFor(() => expect(allowedNote.current).toEqual([{ id: "gemini-2.5-flash" }]));

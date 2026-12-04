@@ -146,9 +146,10 @@ type Catalog struct {
 	// Now 量測延遲與模型快取過期時間；nil 時用 time.Now。
 	Now func() time.Time
 
-	modelsMu    sync.Mutex
-	modelsGen   uint64
-	modelsCache map[modelsCacheKey]modelsCacheEntry
+	modelsMu          sync.Mutex
+	modelsGen         uint64
+	modelsProviderGen map[modelsProviderKey]uint64
+	modelsCache       map[modelsCacheKey]modelsCacheEntry
 }
 
 // kindOrder 是同一個 id 出現在多個種類時，單一 id 的查詢順序：asr.providers 先（維持 GET /api/providers/{id} 原本的行為）、

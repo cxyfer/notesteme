@@ -78,4 +78,5 @@ export const reconnectInvalidations: QueryKey[] = [
   queryKeys.subscriptions.all,
   queryKeys.queue,
   queryKeys.trash,
+  queryKeys.providerModelsAll,
 ];

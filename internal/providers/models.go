@@ -38,10 +38,21 @@ type ModelInfo struct {
 
 // ModelsResult 是 Catalog.Models 的回傳結果。
 type ModelsResult struct {
-	Provider string
-	Kind     string
-	Models   []ModelInfo
-	Cached   bool
+	Provider     string
+	ProviderType string
+	Kind         string
+	Models       []ModelInfo
+	Cached       bool
+}
+
+type modelsProviderKey struct {
+	kind string
+	id   string
+}
+
+type modelsGenSnapshot struct {
+	global uint64
+	byKey  uint64
 }
 
 type modelsCacheKey struct {
@@ -61,30 +72,48 @@ const (
 	formatOpenAI modelsFormat = iota
 	formatAnthropic
 	formatGemini
+	formatMistral
 )
+
+func (c *Catalog) ensureProviderGenLocked(pk modelsProviderKey) {
+	if c.modelsProviderGen == nil {
+		c.modelsProviderGen = make(map[modelsProviderKey]uint64)
+	}
+	c.modelsProviderGen[pk]++
+}
 
 // InvalidateModels 清除指定 provider（id 為空時為全部）的記憶體模型清單快取。
 func (c *Catalog) InvalidateModels(id string) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
-	c.modelsGen++
+	if id == "" {
+		c.modelsGen++
+		clear(c.modelsCache)
+		return
+	}
+	for _, k := range kindOrder {
+		c.ensureProviderGenLocked(modelsProviderKey{kind: k, id: id})
+	}
 	for k := range c.modelsCache {
-		if id == "" || k.id == id {
+		if k.id == id {
 			delete(c.modelsCache, k)
 		}
 	}
 }
 
-func (c *Catalog) currentModelsGen() uint64 {
+func (c *Catalog) currentModelsGen(kind, id string) modelsGenSnapshot {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
-	return c.modelsGen
+	return modelsGenSnapshot{
+		global: c.modelsGen,
+		byKey:  c.modelsProviderGen[modelsProviderKey{kind: kind, id: id}],
+	}
 }
 
 func (c *Catalog) evictModels(kind, id string) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
-	c.modelsGen++
+	c.ensureProviderGenLocked(modelsProviderKey{kind: kind, id: id})
 	for k := range c.modelsCache {
 		if k.kind == kind && k.id == id {
 			delete(c.modelsCache, k)
@@ -92,13 +121,14 @@ func (c *Catalog) evictModels(kind, id string) {
 	}
 }
 
-func (c *Catalog) evictModelsIfGen(gen uint64, kind, id string) {
+func (c *Catalog) evictModelsIfGen(snap modelsGenSnapshot, kind, id string) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
-	if c.modelsGen != gen {
+	pk := modelsProviderKey{kind: kind, id: id}
+	if c.modelsGen != snap.global || c.modelsProviderGen[pk] != snap.byKey {
 		return
 	}
-	c.modelsGen++
+	c.ensureProviderGenLocked(pk)
 	for k := range c.modelsCache {
 		if k.kind == kind && k.id == id {
 			delete(c.modelsCache, k)
@@ -120,20 +150,20 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 		now = time.Now
 	}
 
-	// 在讀取金鑰前先取得世代計數，避免讀取與使快取失效交錯時把舊金鑰的結果寫回快取。
-	gen := c.currentModelsGen()
+	// 在讀取金鑰前先取得世代快照，避免讀取與使快取失效交錯時把舊金鑰的結果寫回快取。
+	snap := c.currentModelsGen(in.Kind, in.ID)
 	req, format, hasRemote, err := c.modelsRequest(ctx, in)
 	if err != nil {
-		c.evictModelsIfGen(gen, in.Kind, in.ID)
+		c.evictModelsIfGen(snap, in.Kind, in.ID)
 		return ModelsResult{}, err
 	}
 	if !hasRemote {
-		return ModelsResult{Provider: in.ID, Kind: in.Kind, Models: []ModelInfo{}, Cached: false}, nil
+		return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: []ModelInfo{}, Cached: false}, nil
 	}
 
 	cacheKey := modelsCacheKey{kind: in.Kind, id: in.ID, keyHash: requestKeyHash(req)}
-	if cached, ok := c.cachedModels(gen, cacheKey, now()); ok {
-		return ModelsResult{Provider: in.ID, Kind: in.Kind, Models: cached, Cached: true}, nil
+	if cached, ok := c.cachedModels(snap, cacheKey, now()); ok {
+		return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: cached, Cached: true}, nil
 	}
 
 	timeout := c.Timeout
@@ -147,13 +177,13 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	if err != nil {
 		var ce *errclass.Error
 		if errors.As(err, &ce) && ce.Class == errclass.ClassNeedsAction {
-			c.evictModelsIfGen(gen, in.Kind, in.ID)
+			c.evictModelsIfGen(snap, in.Kind, in.ID)
 		}
 		return ModelsResult{}, err
 	}
 	models := normalizeModels(rawModels, in, format, c.deprecationsFor(in.ID))
-	c.storeCachedModels(gen, cacheKey, models, now())
-	return ModelsResult{Provider: in.ID, Kind: in.Kind, Models: models, Cached: false}, nil
+	c.storeCachedModels(snap, cacheKey, models, now())
+	return ModelsResult{Provider: in.ID, ProviderType: in.Type, Kind: in.Kind, Models: models, Cached: false}, nil
 }
 
 func (c *Catalog) fetchModelsPages(ctx context.Context, id string, timeout time.Duration, req *http.Request, format modelsFormat) ([]ModelInfo, error) {
@@ -204,7 +234,7 @@ func (c *Catalog) modelsRequest(ctx context.Context, in Info) (*http.Request, mo
 				p = c.Mistral[in.ID]
 			}
 			req, err := pingerModelsRequest(ctx, in.ID, p, "ASR provider "+in.ID)
-			return req, formatOpenAI, true, err
+			return req, formatMistral, true, err
 		case config.ASRTypeOpenAICompatible:
 			var p Pinger
 			if c.OpenAICompatible != nil {
@@ -270,10 +300,10 @@ func requestKeyHash(req *http.Request) [32]byte {
 	return sha256.Sum256([]byte(key))
 }
 
-func (c *Catalog) cachedModels(gen uint64, key modelsCacheKey, now time.Time) ([]ModelInfo, bool) {
+func (c *Catalog) cachedModels(snap modelsGenSnapshot, key modelsCacheKey, now time.Time) ([]ModelInfo, bool) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
-	if c.modelsGen != gen || c.modelsCache == nil {
+	if c.modelsGen != snap.global || c.modelsProviderGen[modelsProviderKey{kind: key.kind, id: key.id}] != snap.byKey || c.modelsCache == nil {
 		return nil, false
 	}
 	entry, ok := c.modelsCache[key]
@@ -288,10 +318,10 @@ func (c *Catalog) cachedModels(gen uint64, key modelsCacheKey, now time.Time) ([
 	return slices.Clone(entry.models), true
 }
 
-func (c *Catalog) storeCachedModels(gen uint64, key modelsCacheKey, models []ModelInfo, now time.Time) {
+func (c *Catalog) storeCachedModels(snap modelsGenSnapshot, key modelsCacheKey, models []ModelInfo, now time.Time) {
 	c.modelsMu.Lock()
 	defer c.modelsMu.Unlock()
-	if c.modelsGen != gen {
+	if c.modelsGen != snap.global || c.modelsProviderGen[modelsProviderKey{kind: key.kind, id: key.id}] != snap.byKey {
 		return
 	}
 	if c.modelsCache == nil {
@@ -327,7 +357,7 @@ func parseModelsPage(id string, format modelsFormat, body []byte) ([]ModelInfo, 
 			HasMore bool   `json:"has_more"`
 			LastID  string `json:"last_id"`
 		}
-		if err := json.Unmarshal(body, &payload); err != nil {
+		if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
 			return nil, "", invalidJSON()
 		}
 		out := make([]ModelInfo, 0, len(payload.Data))
@@ -348,7 +378,7 @@ func parseModelsPage(id string, format modelsFormat, body []byte) ([]ModelInfo, 
 			} `json:"models"`
 			NextPageToken string `json:"nextPageToken"`
 		}
-		if err := json.Unmarshal(body, &payload); err != nil {
+		if err := json.Unmarshal(body, &payload); err != nil || payload.Models == nil {
 			return nil, "", invalidJSON()
 		}
 		out := make([]ModelInfo, 0, len(payload.Models))
@@ -363,13 +393,37 @@ func parseModelsPage(id string, format modelsFormat, body []byte) ([]ModelInfo, 
 			})
 		}
 		return out, strings.TrimSpace(payload.NextPageToken), nil
+	case formatMistral:
+		var payload struct {
+			Data []struct {
+				ID           string `json:"id"`
+				Capabilities *struct {
+					AudioTranscription bool `json:"audio_transcription"`
+				} `json:"capabilities"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
+			return nil, "", invalidJSON()
+		}
+		out := make([]ModelInfo, 0, len(payload.Data))
+		for _, m := range payload.Data {
+			if m.Capabilities != nil {
+				if !m.Capabilities.AudioTranscription {
+					continue
+				}
+			} else if !isMistralFallbackASRModel(m.ID) {
+				continue
+			}
+			out = append(out, ModelInfo{ID: m.ID})
+		}
+		return out, "", nil
 	default:
 		var payload struct {
 			Data []struct {
 				ID string `json:"id"`
 			} `json:"data"`
 		}
-		if err := json.Unmarshal(body, &payload); err != nil {
+		if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
 			return nil, "", invalidJSON()
 		}
 		out := make([]ModelInfo, 0, len(payload.Data))
@@ -401,6 +455,9 @@ func normalizeModels(raw []ModelInfo, in Info, format modelsFormat, deps []Depre
 			if in.Kind == KindASR && in.DefinedIn == DefinedInBuiltin && !isBuiltinASRModel(in.ID, id) {
 				continue
 			}
+		}
+		if format == formatGemini && isUnsupportedGeminiNoteModel(id) {
+			continue
 		}
 		name := sanitizeModelText(m.DisplayName)
 		if idx, exists := seen[id]; exists {
@@ -482,6 +539,30 @@ func isBuiltinASRModel(providerID, id string) bool {
 		return strings.Contains(lower, "whisper")
 	}
 	return strings.Contains(lower, "whisper") || strings.Contains(lower, "transcribe")
+}
+
+// isUnsupportedGeminiNoteModel 排除不支援影片＋結構化輸出的 Gemini 語音、影像或純文字模型。
+func isUnsupportedGeminiNoteModel(id string) bool {
+	lower := strings.ToLower(id)
+	if lower == "aqa" || strings.HasPrefix(lower, "aqa-") {
+		return true
+	}
+	for _, sub := range []string{"-tts", "-image"} {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	for _, prefix := range []string{"imagen-", "veo-", "gemma-"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMistralFallbackASRModel(id string) bool {
+	lower := strings.ToLower(id)
+	return strings.Contains(lower, "voxtral") || strings.Contains(lower, "transcribe")
 }
 
 func sanitizeModelText(s string) string {
