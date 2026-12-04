@@ -148,21 +148,24 @@ export const api = {
 };
 
 /**
- * 回應是二進位（例如 POST /api/ass-styles/preview 的 PNG）時用這個：成功回 Blob，
+ * 回應是二進位（例如 POST /api/ass-styles/preview 的 PNG）時使用：成功回傳 Blob 與回應標頭，
  * 錯誤一樣是 ApiError（401 一樣會導到登入頁）。
  */
-export async function requestBlob(
+export async function requestBlobWithHeaders(
   method: string,
   path: string,
   opts: RequestOptions = {},
-): Promise<Blob> {
+): Promise<{ blob: Blob; headers: Headers }> {
   const headers: Record<string, string> = {
     Accept: "image/*, application/json",
     "Accept-Language": currentLanguage(),
     ...opts.headers,
   };
-  const token = csrfToken();
-  if (token) headers[CSRF_HEADER] = token;
+  const m = method.toUpperCase();
+  if (m !== "GET" && m !== "HEAD") {
+    const token = csrfToken();
+    if (token) headers[CSRF_HEADER] = token;
+  }
   let body: string | undefined;
   if (opts.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -171,7 +174,7 @@ export async function requestBlob(
   let res: Response;
   try {
     res = await fetch(path, {
-      method: method.toUpperCase(),
+      method: m,
       headers,
       body,
       credentials: "same-origin",
@@ -186,5 +189,18 @@ export async function requestBlob(
     if (res.status === 401 && err.code === "unauthorized") onUnauthorized?.(err);
     throw err;
   }
-  return res.blob();
+  return { blob: await res.blob(), headers: res.headers };
+}
+
+/**
+ * 回應是二進位（例如 POST /api/ass-styles/preview 的 PNG）時用這個：成功回 Blob，
+ * 錯誤一樣是 ApiError（401 一樣會導到登入頁）。
+ */
+export async function requestBlob(
+  method: string,
+  path: string,
+  opts: RequestOptions = {},
+): Promise<Blob> {
+  const { blob } = await requestBlobWithHeaders(method, path, opts);
+  return blob;
 }

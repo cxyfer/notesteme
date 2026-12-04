@@ -1,19 +1,26 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cxyfer/notesteme/internal/assstyle"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/langtag"
+	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
@@ -448,78 +455,339 @@ func flagStaleTranslation(ctx context.Context, r *store.Repo, itemID, importedLa
 
 // ---- 樣式預覽（OUT-R9）----
 
+// ErrInvalidSampleText 表示預覽範例文字超過長度或行數上限（由 API 層轉為 422 invalid_request）。
+var ErrInvalidSampleText = errors.New("invalid sample text")
+
+const (
+	maxPreviewSampleRunes = 200
+	maxPreviewSampleLines = 3
+)
+
 // PreviewRequest 是樣式預覽的請求。
 type PreviewRequest struct {
-	// Item 是影音的 ID 或短代號。
+	// Item 是影音的 ID 或短代號；空字串代表使用合成範例畫布與範例字幕。
 	Item string
 	// Style 是要預覽的樣式（已驗證，字型可以是空字串）。
 	Style subtitle.ASSStyle
-	// AtMS 是畫面的時間（毫秒）：影片抽幀的位置，也決定預覽用哪一句字幕。
+	// AtMS 是畫面的時間（毫秒）：影片抽幀的位置，也決定預覽用哪一句字幕（僅指定 Item 時有效）。
 	AtMS int64
-	// Lang 是目標語言；空字串時依 RenderInput 的規則。
+	// Lang 是目標語言（譯文行預設字型與範例語言）；無 Item 且省略時預設 zh-Hant。
 	Lang string
+	// SourceLang 是原文語言（原文行預設字型與範例語言）；無 Item 且省略時預設 en。
+	SourceLang string
+	// Background 是合成畫布背景：dark（預設）、light、contrast。
+	Background string
+	// Aspect 是無 Item 時合成畫布比例：16:9（預設）、9:16、4:3、21:9。
+	Aspect string
+	// SampleMode 是範例字幕模式：bilingual（預設）或 single。
+	SampleMode string
+	// SampleMain 是自訂範例譯文（單語模式下為唯一文字）；空字串時依語言取預設範例。
+	SampleMain string
+	// SampleOrig 是自訂範例原文（雙語模式有效）；空字串時依語言取預設範例。
+	SampleOrig string
 }
 
-// 沒有字幕可用時的範例文字。
+// PreviewResult 是樣式預覽的結果。
+type PreviewResult struct {
+	// PNG 是唯讀的 PNG 位元組切片，呼叫端不可修改。
+	PNG []byte
+	// FrameSource 回報畫面背景來源："frame"（本機影片真實影格）或 "canvas"（合成畫布）。
+	FrameSource string
+	// CaptionSource 回報字幕文字來源："item"（影音真實字幕）或 "sample"（範例字幕）。
+	CaptionSource string
+}
+
+// 沒有字幕可用時的預設範例文字前綴（與既有測試相容）。
 const (
 	previewSampleMain = "字幕樣式預覽"
 	previewSampleOrig = "Subtitle style preview"
 )
 
+type previewSamplePair struct {
+	main string
+	orig string
+}
+
+var previewSamples = map[string]previewSamplePair{
+	"zh-Hant": {
+		main: "字幕樣式預覽：這是一段範例字幕。",
+		orig: "原文範例：這是一段對應的原始字幕。",
+	},
+	"zh-Hans": {
+		main: "字幕样式预览：这是一段示例字幕。",
+		orig: "原文示例：这是一段对应的原始字幕。",
+	},
+	"ja": {
+		main: "字幕スタイルのプレビュー：サンプル字幕です。",
+		orig: "原文サンプル：対応する元の字幕です。",
+	},
+	"ko": {
+		main: "자막 스타일 미리보기: 샘플 자막입니다.",
+		orig: "원문 샘플: 대응하는 원본 자막입니다.",
+	},
+	"en": {
+		main: "Subtitle style preview: a sample translation line.",
+		orig: "Subtitle style preview: a sample original line.",
+	},
+}
+
+// sampleLangKey 將 BCP-47 語言標記對應到範例字幕語言分類（與 assstyle.FontFor 規則完全對齊）。
+func sampleLangKey(lang string) string {
+	t := langtag.Parse(lang)
+	switch {
+	case t.Lang == "zh" || t.Lang == "yue":
+		if t.Lang == "yue" || t.Ext == "yue" || langtag.ChineseScript(lang) == "Hant" {
+			return "zh-Hant"
+		}
+		// 含裸 "zh"、"zh-Hans"、"zh-CN" 等，與 assstyle.FontFor 回傳 Noto Sans CJK SC 一致。
+		return "zh-Hans"
+	case t.Lang == "ja":
+		return "ja"
+	case t.Lang == "ko":
+		return "ko"
+	default:
+		return "en"
+	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// NormalizePreviewSampleText 清理並驗證自訂預覽範例文字：
+// 統一換行、過濾控制字元（保留 \n）、格式字元（unicode.Cf）與無效 UTF-8，
+// 先驗證長度（<=200 runes）與行數（<=3 行），再修剪每行並丟棄空行。
+// 清理後若為空回傳 "", nil（退回預設語言範例句）。
+func NormalizePreviewSampleText(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	s := strings.ReplaceAll(raw, "\r\n", "\n")
+	s = strings.NewReplacer("\r", "\n", "\u2028", "\n", "\u2029", "\n").Replace(s)
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, s)
+	if utf8.RuneCountInString(s) > maxPreviewSampleRunes || strings.Count(s, "\n")+1 > maxPreviewSampleLines {
+		return "", ErrInvalidSampleText
+	}
+	parts := strings.Split(s, "\n")
+	kept := parts[:0]
+	for _, line := range parts {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			kept = append(kept, trimmed)
+		}
+	}
+	if len(kept) == 0 {
+		return "", nil
+	}
+	return strings.Join(kept, "\n"), nil
+}
+
+// buildSamplePair 依語言與單／雙語模式組合範例字幕與對應字型語言。
+func buildSamplePair(req PreviewRequest, style subtitle.ASSStyle, fallbackSourceLang string) (pair subtitle.Pair, mainLang, origLang string) {
+	if req.SampleMode == "single" {
+		var effLang string
+		if style.Layout.Show == subtitle.ShowPrimary {
+			effLang = firstNonEmpty(req.SourceLang, fallbackSourceLang, req.Lang, "en")
+		} else {
+			effLang = firstNonEmpty(req.Lang, req.SourceLang, fallbackSourceLang, "zh-Hant")
+		}
+		mainText := req.SampleMain
+		if mainText == "" {
+			mainText = previewSamples[sampleLangKey(effLang)].main
+		}
+		return subtitle.Pair{Main: mainText}, effLang, effLang
+	}
+	mainLang = firstNonEmpty(req.Lang, "zh-Hant")
+	origLang = firstNonEmpty(req.SourceLang, fallbackSourceLang, "en")
+	mainText := req.SampleMain
+	if mainText == "" {
+		mainText = previewSamples[sampleLangKey(mainLang)].main
+	}
+	origText := req.SampleOrig
+	if origText == "" {
+		origText = previewSamples[sampleLangKey(origLang)].orig
+	}
+	return subtitle.Pair{Main: mainText, Orig: origText}, mainLang, origLang
+}
+
+func normalizePreviewBackground(bg string) string {
+	switch bg {
+	case "light", "contrast":
+		return bg
+	default:
+		return "dark"
+	}
+}
+
+func normalizePreviewAspect(aspect string) string {
+	switch aspect {
+	case "9:16", "4:3", "21:9":
+		return aspect
+	default:
+		return "16:9"
+	}
+}
+
 // previewPair 選預覽用的字幕：at 所在的那一句，不在任何一句之中時取最近的一句；沒有字幕就用範例文字。
-func (p *Pipeline) previewPair(ctx context.Context, it store.Item, atMS int64, lang string) (pair subtitle.Pair, mainLang, origLang string, err error) {
-	in, err := p.RenderInput(ctx, it.ID, CuesQuery{Lang: lang, ToMS: -1})
+func (p *Pipeline) previewPair(ctx context.Context, it store.Item, req PreviewRequest) (pair subtitle.Pair, mainLang, origLang, captionSource string, err error) {
+	in, err := p.RenderInput(ctx, it.ID, CuesQuery{Lang: req.Lang, ToMS: -1})
 	if errors.Is(err, ErrNoTranscript) {
-		return subtitle.Pair{Main: previewSampleMain, Orig: previewSampleOrig}, "zh-Hant", "en", nil
+		pair, mainLang, origLang = buildSamplePair(req, req.Style, it.OriginalLang)
+		return pair, mainLang, origLang, "sample", nil
 	}
 	if err != nil {
-		return subtitle.Pair{}, "", "", err
+		return subtitle.Pair{}, "", "", "", err
 	}
 	var origCues []subtitle.Cue
 	if in.Orig != nil {
 		origCues, origLang = in.Orig.Cues, in.Orig.Lang
+	} else {
+		// 單語軌比照 OpenRender 將 origLang 對齊主字幕語言，避免 layout.show=primary 誤選拉丁字型。
+		origLang = in.Main.Lang
 	}
 	pairs := subtitle.PairCues(in.Main.Cues, origCues)
 	if len(pairs) == 0 {
-		return subtitle.Pair{Main: previewSampleMain, Orig: previewSampleOrig}, "zh-Hant", "en", nil
+		pair, mainLang, origLang = buildSamplePair(req, req.Style, it.OriginalLang)
+		return pair, mainLang, origLang, "sample", nil
 	}
 	best, bestDist := 0, int64(-1)
 	for i, c := range pairs {
 		d := int64(0)
 		switch {
-		case atMS < c.StartMS:
-			d = c.StartMS - atMS
-		case atMS >= c.EndMS:
-			d = atMS - c.EndMS + 1
+		case req.AtMS < c.StartMS:
+			d = c.StartMS - req.AtMS
+		case req.AtMS >= c.EndMS:
+			d = req.AtMS - c.EndMS + 1
 		}
 		if bestDist < 0 || d < bestDist {
 			best, bestDist = i, d
 		}
 	}
-	return pairs[best], in.Main.Lang, origLang, nil
+	return pairs[best], in.Main.Lang, origLang, "item", nil
 }
 
-// maxPreviewPNG 是讀回的預覽圖大小上限。
-const maxPreviewPNG = 16 << 20
+// 讀回預覽圖的大小、尺寸與像素解碼緩衝上限（防截斷圖與 PNG bomb）。
+const (
+	maxPreviewPNG         = 16 << 20   // 壓縮 PNG 檔案大小上限（16 MiB）
+	maxPreviewWidth       = 8192       // 單邊寬度上限
+	maxPreviewHeight      = 8192       // 單邊高度上限
+	maxPreviewPixels      = 33_554_432 // 總像素數上限（32M 像素）
+	maxPreviewDecodeBytes = 32 << 20   // 依色彩深度估算之解碼緩衝上限（32 MiB，容納 4K 8-bit 並阻擋 16-bit RGBA 炸彈）
+)
 
 var pngMagic = []byte("\x89PNG\r\n\x1a\n")
 
-// PreviewFrame 用 ffmpeg + libass 把樣式渲染在影音指定時間的畫面上，回傳 PNG（OUT-R9）。
-// 本機影片檔抽出真正的畫面；其他影音（線上影片沒有下載的媒體、只有音訊的 Podcast 與本機音檔）用合成的深灰色畫布。
-// 字幕文字取自 at 所在的那一句（雙語時含原文）；影音沒有字幕時用範例文字。
+// PreviewFrame 保留既有簽章，轉呼 PreviewFrameResult 回傳 PNG 位元組。
 func (p *Pipeline) PreviewFrame(ctx context.Context, req PreviewRequest) ([]byte, error) {
-	if p.media == nil {
-		return nil, &NotImplementedError{What: "樣式預覽需要 ffmpeg"}
+	res, err := p.PreviewFrameResult(ctx, req)
+	if err != nil {
+		return nil, err
 	}
+	return res.PNG, nil
+}
+
+type previewCacheKeyPayload struct {
+	Style      subtitle.ASSStyle `json:"style"`
+	Main       string            `json:"main"`
+	Orig       string            `json:"orig"`
+	Background string            `json:"background"`
+	Aspect     string            `json:"aspect"`
+}
+
+func previewCacheKey(st subtitle.ASSStyle, pair subtitle.Pair, bg, aspect string) [32]byte {
+	b, _ := json.Marshal(previewCacheKeyPayload{
+		Style:      st,
+		Main:       pair.Main,
+		Orig:       pair.Orig,
+		Background: bg,
+		Aspect:     aspect,
+	})
+	return sha256.Sum256(b)
+}
+
+// PreviewFrameResult 用 ffmpeg + libass 渲染樣式預覽並回傳 PNG 與畫面／字幕來源（OUT-R9）。
+// 當 req.Item 為空時於合成畫布渲染範例字幕，並使用每實例有界 LRU 快取與同鍵請求合併；
+// 當 req.Item 非空時由 previewSlots 節流，對本機影片抽真實影格、其他影音退回合成畫布（不使用快取）。
+func (p *Pipeline) PreviewFrameResult(ctx context.Context, req PreviewRequest) (PreviewResult, error) {
+	if p.media == nil {
+		return PreviewResult{}, &NotImplementedError{What: "樣式預覽需要 ffmpeg"}
+	}
+	var err error
+	if req.SampleMain, err = NormalizePreviewSampleText(req.SampleMain); err != nil {
+		return PreviewResult{}, err
+	}
+	if req.SampleOrig, err = NormalizePreviewSampleText(req.SampleOrig); err != nil {
+		return PreviewResult{}, err
+	}
+	normBg := normalizePreviewBackground(req.Background)
+	normAspect := normalizePreviewAspect(req.Aspect)
+
+	if req.Item == "" {
+		pair, mainLang, origLang := buildSamplePair(req, req.Style, "")
+		st := assstyle.ResolveFonts(req.Style, mainLang, origLang)
+		key := previewCacheKey(st, pair, normBg, normAspect)
+		cache := p.previewCache
+		if cache == nil {
+			cache = newPreviewCache()
+		}
+		return cache.getOrRender(ctx, key, p.previewSlots, func(renderCtx context.Context) (PreviewResult, error) {
+			data, rerr := p.renderPreviewPNG(renderCtx, st, pair, "", 0, media.CanvasOptions{
+				Background: normBg,
+				Aspect:     normAspect,
+			})
+			if rerr != nil {
+				return PreviewResult{}, rerr
+			}
+			return PreviewResult{PNG: data, FrameSource: "canvas", CaptionSource: "sample"}, nil
+		})
+	}
+
+	if p.previewSlots != nil {
+		select {
+		case p.previewSlots <- struct{}{}:
+			defer func() { <-p.previewSlots }()
+		case <-ctx.Done():
+			return PreviewResult{}, ctx.Err()
+		}
+	}
+
 	it, err := p.ResolveItem(ctx, req.Item)
 	if err != nil {
-		return nil, err
+		return PreviewResult{}, err
 	}
-	pair, mainLang, origLang, err := p.previewPair(ctx, it, req.AtMS, req.Lang)
+	pair, mainLang, origLang, captionSource, err := p.previewPair(ctx, it, req)
 	if err != nil {
-		return nil, err
+		return PreviewResult{}, err
 	}
 	st := assstyle.ResolveFonts(req.Style, mainLang, origLang)
+	video := p.previewVideo(ctx, it)
+	frameSource := "canvas"
+	if video != "" {
+		frameSource = "frame"
+	}
+	// 媒體路徑若退回合成畫布固定使用 16:9（不套用 aspect），但保留使用者選擇的背景亮度。
+	data, err := p.renderPreviewPNG(ctx, st, pair, video, float64(req.AtMS)/1000, media.CanvasOptions{
+		Background: normBg,
+	})
+	if err != nil {
+		return PreviewResult{}, err
+	}
+	return PreviewResult{PNG: data, FrameSource: frameSource, CaptionSource: captionSource}, nil
+}
+
+func (p *Pipeline) renderPreviewPNG(ctx context.Context, st subtitle.ASSStyle, pair subtitle.Pair, video string, atS float64, canvas media.CanvasOptions) ([]byte, error) {
 	// 字幕涵蓋整段時間：抽幀時 ffmpeg 的時間從 0 重新開始。
 	pair.StartMS, pair.EndMS = 0, 3600_000
 
@@ -548,27 +816,30 @@ func (p *Pipeline) PreviewFrame(ctx context.Context, req PreviewRequest) ([]byte
 		return nil, fmt.Errorf("寫入預覽用的 ASS：%w", err)
 	}
 
-	if err := p.media.RenderSubtitleFrame(ctx, dir, p.previewVideo(ctx, it), float64(req.AtMS)/1000); err != nil {
+	if err := p.media.RenderSubtitleFrameWithCanvas(ctx, dir, video, atS, canvas); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, &UpstreamError{Msg: previewFailureMsg(err), Err: err}
 	}
-	png, err := readPNG(filepath.Join(dir, "out.png"))
+	data, err := readPNG(filepath.Join(dir, "out.png"))
 	if err != nil {
 		return nil, &UpstreamError{Msg: "ffmpeg 沒有產生可用的預覽圖。", Err: err}
 	}
-	return png, nil
+	return data, nil
 }
 
-// previewFailureMsg 是 ffmpeg 預覽失敗時給使用者看的訊息；找不到 ffmpeg 用工具帶的訊息，
-// 其他失敗（例如沒有 libass 的 ffmpeg）不回傳 stderr，細節只寫進 log。
+// previewFailureMsg 是 ffmpeg 預覽失敗時給使用者看的四類淨化訊息；
+// 原始 stderr 僅保留在內部錯誤與 log，絕不回傳給前端。
 func previewFailureMsg(err error) string {
 	var ce *errclass.Error
 	if errors.As(err, &ce) && ce.Class == errclass.ClassNeedsAction && ce.Message != "" {
 		return ce.Message
 	}
-	return "ffmpeg 渲染預覽失敗，請確認 ffmpeg 含 libass（可執行 notesteme doctor）。"
+	if errors.Is(err, media.ErrNoLibass) {
+		return "ffmpeg 渲染預覽失敗，請確認 ffmpeg 含 libass（可執行 notesteme doctor）。"
+	}
+	return "ffmpeg 渲染預覽失敗，請檢查媒體檔或稍後再試。"
 }
 
 // previewVideo 回傳可以抽幀的影片檔路徑（已解析的絕對路徑）；沒有可用的影片時回傳空字串，改用合成畫布。
@@ -601,7 +872,25 @@ func (p *Pipeline) previewVideo(ctx context.Context, it store.Item) string {
 	return abs
 }
 
-// readPNG 讀回 ffmpeg 輸出的預覽圖：必須是一般檔案、不超過上限，而且開頭是 PNG 的簽章。
+func pngBytesPerPixel(cm color.Model) int64 {
+	switch cm {
+	case color.GrayModel, color.RGBAModel, color.NRGBAModel:
+		// 灰階 PNG 若含 tRNS chunk，png.Decode 會展開為 4 bytes/px（NRGBA），
+		// 因此一律以 4 bytes/px 保守估算（仍可完整容納 4K 8-bit 3840×2160 ≈ 31.6 MiB）。
+		return 4
+	case color.Gray16Model, color.RGBA64Model, color.NRGBA64Model:
+		// 16-bit 灰階 PNG 若含 tRNS chunk，png.Decode 會展開為 8 bytes/px（NRGBA64）。
+		return 8
+	default:
+		if _, ok := cm.(color.Palette); ok {
+			return 1
+		}
+		return 8
+	}
+}
+
+// readPNG 讀回 ffmpeg 輸出的預覽圖：檢查一般檔案與檔案大小上限、PNG 簽章、
+// 檔頭尺寸與色彩深度解碼緩衝上限（防 PNG bomb），最後完整解碼驗證（防截斷或損毀圖）。
 func readPNG(path string) ([]byte, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
@@ -614,8 +903,25 @@ func readPNG(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(b) < len(pngMagic) || string(b[:len(pngMagic)]) != string(pngMagic) {
+	if len(b) < len(pngMagic) || !bytes.Equal(b[:len(pngMagic)], pngMagic) {
 		return nil, errors.New("ffmpeg 輸出的不是 PNG")
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("PNG 標頭無法解析：%w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxPreviewWidth || cfg.Height > maxPreviewHeight {
+		return nil, fmt.Errorf("PNG 尺寸 %dx%d 超過上限", cfg.Width, cfg.Height)
+	}
+	pixels := int64(cfg.Width) * int64(cfg.Height)
+	if pixels > maxPreviewPixels {
+		return nil, fmt.Errorf("PNG 像素數 %d 超過上限", pixels)
+	}
+	if pixels*pngBytesPerPixel(cfg.ColorModel) > maxPreviewDecodeBytes {
+		return nil, fmt.Errorf("PNG 解碼緩衝 %dx%d 超過上限", cfg.Width, cfg.Height)
+	}
+	if _, err := png.Decode(bytes.NewReader(b)); err != nil {
+		return nil, fmt.Errorf("PNG 內容損毀或截斷：%w", err)
 	}
 	return b, nil
 }

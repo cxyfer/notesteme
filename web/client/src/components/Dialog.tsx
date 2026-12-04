@@ -16,6 +16,8 @@ export interface DialogProps {
   footer?: ReactNode;
   /** 是否顯示右上角的關閉按鈕；預設顯示 */
   closable?: boolean;
+  /** 對話框寬度（僅適用於 Dialog，不影響 Drawer）；預設 default */
+  size?: "default" | "wide";
 }
 
 function Shell({
@@ -27,16 +29,18 @@ function Shell({
   children,
   footer,
   closable = true,
+  size = "default",
 }: DialogProps & { kind: "dialog" | "drawer" }) {
   const { t } = useTranslation();
   // 沒有用 Radix 的 Trigger（開啟的方式很多：按鈕、快捷鍵、貼上網址），自己記住開啟前的焦點，關閉時還回去。
   const returnFocus = useRef<HTMLElement | null>(null);
+  const contentClass = kind === "dialog" && size === "wide" ? "dialog dialog--wide" : kind;
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="overlay" />
         <RadixDialog.Content
-          className={kind}
+          className={contentClass}
           onOpenAutoFocus={() => {
             returnFocus.current =
               document.activeElement instanceof HTMLElement ? document.activeElement : null;

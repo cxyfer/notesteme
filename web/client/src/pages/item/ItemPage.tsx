@@ -839,6 +839,9 @@ function ItemView({
                 error={outputs.error}
                 onRetry={() => void outputs.refetch()}
                 hasTranslation={modes.includes("translated")}
+                currentTime={time}
+                originalLang={d.original_lang || undefined}
+                preferredTargetLang={targets[0]}
               />
             )}
           </div>

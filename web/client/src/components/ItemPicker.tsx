@@ -12,11 +12,13 @@ import { TextField } from "./TextField";
 export interface ItemPickerProps {
   value: string;
   onChange: (id: string) => void;
+  /** 未選擇影音時的空白選項文字；省略時沿用 itemPicker.choose */
+  emptyLabel?: string;
 }
 
 const PICKER_LIMIT = 50;
 
-export function ItemPicker({ value, onChange }: ItemPickerProps) {
+export function ItemPicker({ value, onChange, emptyLabel }: ItemPickerProps) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
@@ -33,7 +35,10 @@ export function ItemPicker({ value, onChange }: ItemPickerProps) {
   });
   const list = items.data?.items ?? [];
   const options = [
-    { value: "", label: items.isPending ? t("common.loading") : t("itemPicker.choose") },
+    {
+      value: "",
+      label: items.isPending ? t("common.loading") : (emptyLabel ?? t("itemPicker.choose")),
+    },
     ...list.map((it) => ({ value: it.id, label: it.title || it.ref })),
   ];
   // 目前選的影音不在結果中（例如換了搜尋字）時仍保留選項

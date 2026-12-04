@@ -839,6 +839,7 @@
       },
       "assStyled": "ASS ({{style}})",
       "assStyle": "ASS style",
+      "previewStyle": "Preview style",
       "written": "Written files",
       "loading": "Loading outputs…",
       "none": "No files written yet. Files appear here when the profile has a sidecar or folder output.",
@@ -1931,6 +1932,7 @@
       "vault": "Vault"
     },
     "styleDefault": "default",
+    "previewStyle": "Preview style",
     "format": {
       "srt": "SRT",
       "vtt": "WebVTT",
@@ -2028,7 +2030,8 @@
     },
     "fieldError": {
       "color": "Use #RRGGBB or #RRGGBBAA.",
-      "range": "Out of the allowed range."
+      "range": "Out of the allowed range.",
+      "sampleText": "Sample text must be at most 200 characters and 3 lines."
     },
     "show": {
       "both": "Original and translation",
@@ -2059,7 +2062,41 @@
       "3": "Opaque box"
     },
     "preview": "Preview (rendered with libass)",
-    "previewChooseItem": "Choose media and a time to see the style on a real frame.",
+    "previewAction": "Preview",
+    "previewExpand": "Larger preview",
+    "previewModalTitle": "Style preview: {{name}}",
+    "previewModalDescription": "Inspect font, size, colors, outline, shadow and bilingual layout as rendered.",
+    "previewModalStyle": "Style to preview",
+    "previewModalApply": "Use this style",
+    "previewModalEdit": "Edit style",
+    "previewSource": "Preview source",
+    "previewSourceSample": "Sample canvas",
+    "previewSourceMedia": "Media frame",
+    "previewBackground": "Background",
+    "previewBg": {
+      "dark": "Dark",
+      "light": "Light",
+      "contrast": "Split contrast"
+    },
+    "previewAspect": "Aspect ratio",
+    "previewSampleMode": "Caption mode",
+    "previewMode": {
+      "bilingual": "Bilingual",
+      "single": "Single language"
+    },
+    "previewCustomText": "Custom sample text",
+    "previewSampleTranslation": "Sample translation",
+    "previewSamplePrimary": "Sample original",
+    "previewSamplePlaceholder": "Leave empty for default sample",
+    "previewSampleHint": "Up to 200 characters and 3 lines.",
+    "previewSampleAlt": "Sample canvas preview of style {{name}}",
+    "previewCanvasFallbackNote": "Unable to extract a video frame for this item; showing its captions on a synthetic canvas.",
+    "previewSampleCaptionsNote": "This item has no matching captions yet; showing sample captions on a real frame.",
+    "previewCanvasAndSampleNote": "Unable to extract a video frame or matching captions yet; showing sample captions on a synthetic canvas.",
+    "previewMediaUnpickedHint": "No item picked yet; showing the sample canvas.",
+    "previewApproxBadge": "Approximate browser preview (server renderer unavailable)",
+    "previewApproxSampleNote": "Approximate preview uses sample captions to illustrate layout and colors.",
+    "previewApproxLabel": "Approximate browser preview of style {{name}}",
     "previewFixFields": "Fix the marked fields to update the preview.",
     "previewLoading": "Rendering preview…",
     "previewUnavailable": "Preview isn't available: {{reason}}",
@@ -2067,9 +2104,9 @@
     "previewAt": "Frame time",
     "previewAtHint": "MM:SS or HH:MM:SS; also picks the line shown.",
     "compareTitle": "Compare built-in styles",
-    "compareLead": "Renders every built-in style on the same frame of one item. Rendering starts only after you pick an item, only for thumbnails scrolled into view, one at a time.",
-    "compareNoItems": "The library has no items yet, so there is no frame to compare on. Add one in the library first.",
-    "compareChooseItem": "Pick an item to compare the built-in styles.",
+    "compareLead": "Compares every built-in style on the same canvas. Uses a sample canvas by default, or pick an item to compare on a real frame; thumbnails render one at a time as they scroll into view.",
+    "compareSourceSample": "Sample canvas (default)",
+    "compareOpenPreview": "Open larger preview of “{{name}}” style",
     "compareAlt": "Preview of the “{{name}}” style",
     "compareQueued": "Rendered when scrolled into view"
   },

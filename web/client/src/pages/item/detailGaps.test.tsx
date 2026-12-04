@@ -46,6 +46,62 @@ describe("影音詳情：匯出 ASS 時選擇樣式（OUT-R6）", () => {
     const link = await screen.findByRole("link", { name: "ASS（預設樣式）" });
     expect(link.getAttribute("href")).toBe("/api/items/item-1/subtitles?format=ass");
     expect(screen.queryByLabelText("ASS 樣式")).toBeNull();
+    expect(screen.queryByRole("button", { name: "預覽樣式" })).toBeNull();
+  });
+
+  it("預覽樣式彈窗預設以媒體影格同軌請求、media→sample→media 不污染語軌，套用後更新下載連結（axe 無違規）", async () => {
+    const { api } = open("/items/item-1?tab=outputs&t=65", {
+      "GET /api/ass-styles": () => ({
+        styles: [
+          style("default", { builtin: true, primary_font_auto: true, translation_font_auto: true }),
+          style("large", { builtin: true, primary_font_auto: true, translation_font_auto: true }),
+          style("mine"),
+        ],
+      }),
+      "GET /api/items/{id}": () =>
+        detail(item(1, { id: "item-1", original_lang: "en" }), [
+          stage("metadata", "done"),
+          stage("transcript", "done", { executor: "local" }),
+          stage("translate", "done"),
+        ]),
+    });
+    await screen.findByRole("link", { name: "ASS（default）" });
+    await userEvent.click(screen.getByRole("button", { name: "預覽樣式" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "樣式預覽：default" });
+    await waitFor(() => expect(api.calls("POST", "/api/ass-styles/preview")).toHaveLength(1));
+    // 媒體模式預設省略 lang（與下載連結同軌）且帶入目前播放時間 01:05
+    const firstBody = JSON.parse(
+      String(api.calls("POST", "/api/ass-styles/preview")[0]!.init.body),
+    );
+    expect(firstBody).toEqual({ style: "default", item: "item-1", at: "01:05" });
+    expect(firstBody.lang).toBeUndefined();
+
+    // 切去範例畫布再切回媒體影格，不得把 targets[0]（zh-Hant）帶進媒體請求
+    await userEvent.click(within(dialog).getByRole("button", { name: "範例畫布" }));
+    await waitFor(() => expect(api.calls("POST", "/api/ass-styles/preview")).toHaveLength(2));
+    const sampleBody = JSON.parse(
+      String(api.calls("POST", "/api/ass-styles/preview")[1]!.init.body),
+    );
+    expect(sampleBody).toEqual({ style: "default", lang: "zh-Hant", source_lang: "en" });
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "媒體影格" }));
+    await waitFor(() => expect(api.calls("POST", "/api/ass-styles/preview")).toHaveLength(3));
+    const backMediaBody = JSON.parse(
+      String(api.calls("POST", "/api/ass-styles/preview")[2]!.init.body),
+    );
+    expect(backMediaBody).toEqual({ style: "default", item: "item-1", at: "01:05" });
+    expect(backMediaBody.lang).toBeUndefined();
+
+    await expectNoA11yViolations(dialog);
+
+    // 於彈窗內切換樣式為 large 並套用，下載連結同步更新
+    await userEvent.selectOptions(within(dialog).getByLabelText("預覽樣式"), "large");
+    await userEvent.click(within(dialog).getByRole("button", { name: "套用此樣式" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("link", { name: "ASS（large）" }).getAttribute("href")).toBe(
+      "/api/items/item-1/subtitles?format=ass&style=large",
+    );
   });
 });
 

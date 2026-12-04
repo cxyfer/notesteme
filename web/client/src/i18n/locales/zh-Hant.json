@@ -803,6 +803,7 @@
       },
       "assStyled": "ASS（{{style}}）",
       "assStyle": "ASS 樣式",
+      "previewStyle": "預覽樣式",
       "written": "寫出的檔案",
       "loading": "正在載入輸出…",
       "none": "還沒有寫出任何檔案。處理方案設定了 sidecar 或 folder 輸出時，檔案會列在這裡。",
@@ -1869,6 +1870,7 @@
       "vault": "Vault"
     },
     "styleDefault": "default",
+    "previewStyle": "預覽樣式",
     "format": {
       "srt": "SRT",
       "vtt": "WebVTT",
@@ -1965,7 +1967,8 @@
     },
     "fieldError": {
       "color": "格式是 #RRGGBB 或 #RRGGBBAA。",
-      "range": "超出允許的範圍。"
+      "range": "超出允許的範圍。",
+      "sampleText": "範例文字最多 200 個字元、3 行。"
     },
     "show": {
       "both": "原文與譯文",
@@ -1996,7 +1999,41 @@
       "3": "不透明底框"
     },
     "preview": "預覽（用 libass 實際渲染）",
-    "previewChooseItem": "選一部影音與時間，就能看到樣式套在畫面上的樣子。",
+    "previewAction": "預覽",
+    "previewExpand": "放大預覽",
+    "previewModalTitle": "樣式預覽：{{name}}",
+    "previewModalDescription": "檢視字型、字級、顏色、描邊、陰影與雙語版面的實際渲染效果。",
+    "previewModalStyle": "預覽樣式",
+    "previewModalApply": "套用此樣式",
+    "previewModalEdit": "編輯此樣式",
+    "previewSource": "預覽來源",
+    "previewSourceSample": "範例畫布",
+    "previewSourceMedia": "媒體影格",
+    "previewBackground": "背景亮度",
+    "previewBg": {
+      "dark": "深色",
+      "light": "淺色",
+      "contrast": "明暗對照"
+    },
+    "previewAspect": "畫面比例",
+    "previewSampleMode": "字幕模式",
+    "previewMode": {
+      "bilingual": "雙語範例",
+      "single": "單語範例"
+    },
+    "previewCustomText": "自訂範例文字",
+    "previewSampleTranslation": "譯文範例",
+    "previewSamplePrimary": "原文範例",
+    "previewSamplePlaceholder": "留空使用預設範例",
+    "previewSampleHint": "最多 200 個字元、3 行。",
+    "previewSampleAlt": "樣式 {{name}} 的範例畫布預覽",
+    "previewCanvasFallbackNote": "無法從這部影音擷取影片畫面，目前以合成畫布搭配該影音的字幕渲染。",
+    "previewSampleCaptionsNote": "此影音尚未有符合的字幕，目前於真實影格上顯示範例字幕。",
+    "previewCanvasAndSampleNote": "無法從這部影音擷取影片畫面且尚未有符合的字幕，目前以合成畫布與範例字幕渲染。",
+    "previewMediaUnpickedHint": "尚未選擇影音，目前顯示範例畫布。",
+    "previewApproxBadge": "瀏覽器近似預覽（伺服器無法渲染）",
+    "previewApproxSampleNote": "近似預覽固定使用範例字幕呈現排版與色彩。",
+    "previewApproxLabel": "樣式 {{name}} 的瀏覽器近似預覽",
     "previewFixFields": "先修正標示的欄位，才能更新預覽。",
     "previewLoading": "正在渲染預覽…",
     "previewUnavailable": "預覽尚未可用：{{reason}}",
@@ -2004,9 +2041,9 @@
     "previewAt": "畫面時間",
     "previewAtHint": "MM:SS 或 HH:MM:SS；也決定預覽用哪一句字幕。",
     "compareTitle": "內建樣式比較",
-    "compareLead": "用同一部影音的同一張畫面渲染每個內建樣式。選了影音才開始渲染，只渲染捲到畫面中的縮圖，而且一次一張。",
-    "compareNoItems": "媒體庫還沒有影音，沒有畫面可以比較。先到媒體庫新增一部。",
-    "compareChooseItem": "選一部影音來比較內建樣式。",
+    "compareLead": "在同一張畫面上比較所有內建樣式。預設使用範例畫布，也可選擇影音改用真實畫面；只渲染捲到畫面中的縮圖，且一次一張。",
+    "compareSourceSample": "範例畫布（預設）",
+    "compareOpenPreview": "放大預覽「{{name}}」樣式",
     "compareAlt": "「{{name}}」樣式的預覽",
     "compareQueued": "捲到這裡時才渲染"
   },

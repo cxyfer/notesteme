@@ -9,7 +9,17 @@ import { api, apiPath } from "../../api/client";
 import { fieldErrorsOf } from "../../api/fieldErrors";
 import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
-import { Button, ErrorCallout, SelectField, Spinner, TextField, useToast } from "../../components";
+import {
+  AssStylePreview,
+  AssStylePreviewModal,
+  Button,
+  ErrorCallout,
+  SelectField,
+  Spinner,
+  TextField,
+  useToast,
+  type PreviewOptionsState,
+} from "../../components";
 import { usePageTitle } from "../../shell/usePageTitle";
 import { NotFoundContent } from "../NotFoundPage";
 import { CopyStyleDialog } from "./StyleDialogs";
@@ -29,7 +39,6 @@ import {
   type Style,
   type StylePatch,
 } from "./styleModel";
-import { StylePreview } from "./StylePreview";
 
 const route = getRouteApi("/app/styles/$id");
 
@@ -46,12 +55,16 @@ const TABS = ["primary", "translation", "layout"] as const;
 type Tab = (typeof TABS)[number];
 
 export function StyleEditorPage() {
-  const { t } = useTranslation();
   const { id } = route.useParams();
+  return <StyleEditor key={id} id={id} />;
+}
+
+function StyleEditor({ id }: { id: string }) {
+  const { t } = useTranslation();
   usePageTitle(`${id} · ${t("pages.styles.title")}`);
   const qc = useQueryClient();
   const toast = useToast();
-  // 目標語言與原文語言：沒有指定字型的行依它們帶入預設字型（OUT-R7），預覽也用目標語言
+  // 目標語言與原文語言：沒有指定字型的行依它們帶入預設字型（OUT-R7），預覽也帶入兩者
   const [lang, setLang] = useState("");
   const [sourceLang, setSourceLang] = useState("");
   const style = useQuery({
@@ -66,6 +79,7 @@ export function StyleEditorPage() {
   const [patch, setPatch] = useState<StylePatch>({});
   const [tab, setTab] = useState<Tab>("primary");
   const [copying, setCopying] = useState(false);
+  const [expanded, setExpanded] = useState<PreviewOptionsState | null>(null);
   const save = useMutation({
     mutationFn: (body: StylePatch) =>
       api.patch<"/api/ass-styles/{id}">(apiPath("/api/ass-styles/{id}", { id }), { body }),
@@ -107,11 +121,15 @@ export function StyleEditorPage() {
       ? t(`styles.fieldError.${localErrors[path]}`)
       : (serverErrors[path] ?? undefined);
   const hasLocalErrors = Object.keys(localErrors).length > 0;
+  const isAutoFont = (key: LineKey) =>
+    key === "primary" ? !!st.primary_font_auto : !!st.translation_font_auto;
 
   function setLine<K extends keyof Line>(key: LineKey, field: K, value: Line[K] | undefined) {
     setPatch((p) => {
       const line = { ...(p[key] ?? {}) } as Record<string, unknown>;
-      if (value === undefined || value === st[key][field]) delete line[field];
+      // 自動字型時，原始儲存基準為空字串 ""，使明填同名字型（如 "Noto Sans"）保留於 patch。
+      const baseValue = field === "font" && isAutoFont(key) ? "" : st[key][field];
+      if (value === undefined || value === baseValue) delete line[field];
       else line[field] = value;
       return { ...p, [key]: line };
     });
@@ -162,7 +180,18 @@ export function StyleEditorPage() {
       {readOnly && <p className="secondary page__lead">{t("styles.builtinReadOnly")}</p>}
       {save.error && Object.keys(serverErrors).length === 0 && <ErrorCallout error={save.error} />}
       <div className="style-editor">
-        <StylePreview style={id} patch={compact} lang={lang} disabled={hasLocalErrors} />
+        <AssStylePreview
+          key={id}
+          style={id}
+          patch={compact}
+          styleData={st}
+          lang={lang}
+          sourceLang={sourceLang}
+          disabled={hasLocalErrors}
+          showHeading={true}
+          showLangControls={false}
+          onExpand={(snap) => setExpanded(snap)}
+        />
         <div className="style-editor__form">
           <div className="style-editor__langs">
             <SelectField
@@ -204,7 +233,12 @@ export function StyleEditorPage() {
                 <LineFields
                   key={tab}
                   lineKey={tab}
-                  line={{ ...st[tab], ...patch[tab] }}
+                  line={{
+                    ...st[tab],
+                    ...(isAutoFont(tab) ? { font: "" } : {}),
+                    ...patch[tab],
+                  }}
+                  fontPlaceholder={isAutoFont(tab) ? st[tab].font : undefined}
                   onChange={(f, v) => setLine(tab, f, v)}
                   errorFor={errorFor}
                 />
@@ -214,6 +248,16 @@ export function StyleEditorPage() {
         </div>
       </div>
       {copying && <CopyStyleDialog from={id} open onOpenChange={(o) => !o && setCopying(false)} />}
+      <AssStylePreviewModal
+        open={expanded !== null}
+        onOpenChange={(o) => !o && setExpanded(null)}
+        style={id}
+        styleData={st}
+        patch={compact}
+        disabled={hasLocalErrors}
+        initialState={expanded ?? undefined}
+        showEditLink={false}
+      />
     </>
   );
 }
@@ -266,11 +310,13 @@ function numberOrUndefined(s: string): number | undefined {
 function LineFields({
   lineKey,
   line,
+  fontPlaceholder,
   onChange,
   errorFor,
 }: {
   lineKey: LineKey;
   line: Line;
+  fontPlaceholder?: string;
   onChange: <K extends keyof Line>(field: K, value: Line[K] | undefined) => void;
   errorFor: (path: string) => string | undefined;
 }) {
@@ -290,6 +336,7 @@ function LineFields({
       <TextField
         label={t("styles.field.font")}
         value={line.font}
+        placeholder={fontPlaceholder}
         list={listId}
         onChange={(e) => onChange("font", e.target.value)}
         hint={t("styles.field.fontHint")}

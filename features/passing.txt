@@ -240,6 +240,8 @@ OUT-subtitle-output.feature: The default font follows the target script [example
 OUT-subtitle-output.feature: The default font follows the target script [example 3]
 OUT-subtitle-output.feature: Import styles from an existing ASS file
 OUT-subtitle-output.feature: Preview a style on a real frame
+OUT-subtitle-output.feature: Preview a style on a synthetic contrast canvas without an item
+OUT-subtitle-output.feature: Preview a style on a local video frame
 OUT-subtitle-output.feature: Subtitles are written next to a local video
 OUT-subtitle-output.feature: A sidecar target is skipped for online videos
 OUT-subtitle-output.feature: A file edited by hand is saved alongside instead of overwritten

@@ -161,8 +161,16 @@ func TestFFmpegPreviewArgvContract(t *testing.T) {
 	if code, _, _ := s.exec("ffmpeg", late...); code != 2 {
 		t.Errorf("-ss 在 -i 之後：code=%d", code)
 	}
-	// 契約內的呼叫成功。
+	// 契約內的呼叫成功（含合成畫布明暗對照濾鏡；影片檔則不允許 drawbox）。
 	if code, _, errs := s.exec("ffmpeg", canvas...); code != 0 {
 		t.Errorf("契約：code=%d stderr=%q", code, errs)
+	}
+	contrastCanvas := swap(canvas, "-vf", ffPreviewContrastFilter)
+	if code, _, errs := s.exec("ffmpeg", contrastCanvas...); code != 0 {
+		t.Errorf("畫布 contrast 濾鏡應成功：code=%d stderr=%q", code, errs)
+	}
+	contrastFile := swap(file, "-vf", ffPreviewContrastFilter)
+	if code, _, _ := s.exec("ffmpeg", contrastFile...); code != 2 {
+		t.Errorf("影片不允許 contrast 濾鏡：code=%d，預期 2", code)
 	}
 }

@@ -275,6 +275,7 @@ var domainMessages = map[string]translation{
 	"必須是 https://；http:// 只在主機列於設定檔 network.allow_private 時接受。": {"必须是 https://；http:// 只在主机列于配置文件 network.allow_private 时接受。", "It must be https://; http:// is accepted only when the host is listed in network.allow_private in the config file."},
 	"ffprobe 讀取檔案失敗，請稍後再試。":                                     {"ffprobe 读取文件失败，请稍后再试。", "ffprobe failed to read the file. Try again later."},
 	"ffmpeg 渲染預覽失敗，請確認 ffmpeg 含 libass（可執行 notesteme doctor）。":  {"ffmpeg 渲染预览失败，请确认 ffmpeg 含 libass（可执行 notesteme doctor）。", "ffmpeg failed to render the preview; make sure ffmpeg includes libass (you can run notesteme doctor)."},
+	"ffmpeg 渲染預覽失敗，請檢查媒體檔或稍後再試。":                                {"ffmpeg 渲染预览失败，请检查媒体文件或稍后再试。", "ffmpeg failed to render the preview; check the media file or try again later."},
 	"必須是大於 0 的整數。":                                              {"必须是大于 0 的整数。", "It must be an integer greater than 0."},
 	"標題的正規表示式最長 200 個字元。":                                       {"标题的正则表达式最长 200 个字符。", "The title regular expression can be at most 200 characters."},
 	"標題的正規表示式無效。":                                               {"标题的正则表达式无效。", "The title regular expression is invalid."},
