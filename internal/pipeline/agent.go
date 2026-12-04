@@ -157,8 +157,8 @@ type AgentTask struct {
 	Context []llm.Cue `json:"context,omitzero"`
 	Cues    []llm.Cue `json:"cues,omitzero"`
 	// ProofreadContext 與 ProofreadCues 只用於 proofread（帶原文與初譯雙語對照）；其他步驟省略。
-	ProofreadContext []llm.ProofreadContextCue `json:"proofread_context,omitempty"`
-	ProofreadCues    []llm.ProofreadCue        `json:"proofread_cues,omitempty"`
+	ProofreadContext []llm.ProofreadContextCue `json:"proofread_context,omitzero"`
+	ProofreadCues    []llm.ProofreadCue        `json:"proofread_cues,omitzero"`
 	OutputSchema     map[string]any            `json:"output_schema"`
 }
 
@@ -339,7 +339,7 @@ func (p *Pipeline) loadAgentChunk(ctx context.Context, t store.Task) (*agentChun
 			return nil, err
 		}
 		if done {
-			return nil, errPermanent("chunk 已有結果")
+			return nil, errLeaseExpired()
 		}
 		return newTranslateAgentChunk(run, it, eff, w)
 	case StageProofread:
@@ -348,7 +348,7 @@ func (p *Pipeline) loadAgentChunk(ctx context.Context, t store.Task) (*agentChun
 			return nil, err
 		}
 		if done {
-			return nil, errPermanent("chunk 已有結果")
+			return nil, errLeaseExpired()
 		}
 		return newProofreadAgentChunk(run, it, eff, w)
 	}

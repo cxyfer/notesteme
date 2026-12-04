@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source/youtube"
@@ -847,6 +848,18 @@ func TestProofreadAgentFlow(t *testing.T) {
 		if len(at.ProofreadCues) == 0 || len(at.Cues) != 0 || len(at.Context) != 0 {
 			t.Errorf("proofread 應只填 proofread_cues：%+v", at)
 		}
+		rawTask, _ := json.Marshal(at)
+		var taskJSON map[string]any
+		_ = json.Unmarshal(rawTask, &taskJSON)
+		if _, has := taskJSON["proofread_context"]; !has {
+			t.Errorf("proofread chunk %d JSON 應包含 proofread_context：%s", at.Chunk, string(rawTask))
+		}
+		if _, has := taskJSON["cues"]; has {
+			t.Errorf("proofread JSON 不應包含 cues：%s", string(rawTask))
+		}
+		if _, has := taskJSON["context"]; has {
+			t.Errorf("proofread JSON 不應包含 context：%s", string(rawTask))
+		}
 		if at.Chunk > 1 && len(at.ProofreadContext) == 0 {
 			t.Errorf("chunk %d 應含 proofread_context：%v", at.Chunk, at)
 		}
@@ -993,6 +1006,160 @@ func TestTranslateAndProofreadTimeoutAndSwitch(t *testing.T) {
 	_ = json.Unmarshal(art2.Provenance, &prov2)
 	if prov2["executor"] != ExecutorAgent || prov2["provider"] != "anthropic" || prov2["model_reported"] != "claude-opus" || prov2["model_verified"] != false {
 		t.Errorf("混合 provenance = %v", prov2)
+	}
+}
+
+// 審查修正 1：切換成 API 後若發生 budget_blocked，恢復重試時須保留 builtin executor，不退回 agent/awaiting_agent。
+func TestSwitchedAPIExecutorPreservedAfterBudgetBlockedRetry(t *testing.T) {
+	ctx := context.Background()
+	fake := &costLLM{}
+	cr := newCostRig(t, fake, cost.Options{}, map[string]any{"per_item_usd": 0.0001})
+	if _, err := cr.p.Rerun(ctx, cr.it.ID, RerunRequest{
+		From: StageCorrect, Until: StageCorrect,
+		Overrides: stagesOver(StageCorrect, map[string]any{"executor": "agent", "provider": "anthropic", "model": "m", "prompt": "correct-default"}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cr.run()
+	if st := latestStage(t, cr.rig, cr.it.ID, StageCorrect); st.Status != store.StatusAwaitingAgent {
+		t.Fatalf("前置條件 correct = %+v，預期 awaiting_agent", st)
+	}
+	sw, err := cr.p.SwitchStageExecutor(ctx, cr.it.ID, StageCorrect, ExecutorAPI)
+	if err != nil || len(sw.Tasks) == 0 {
+		t.Fatalf("SwitchStageExecutor = %+v, %v", sw, err)
+	}
+	cr.run()
+	st := latestStage(t, cr.rig, cr.it.ID, StageCorrect)
+	if st.Status != store.StatusBlocked || st.BlockReason != "budget_blocked" {
+		t.Fatalf("切換成 API 後應停在 budget_blocked：%+v", st)
+	}
+	cr.setBudget(map[string]any{"per_item_usd": 10.0})
+	if _, err := cr.p.RetryTask(ctx, sw.Tasks[0]); err != nil {
+		t.Fatalf("RetryTask：%v", err)
+	}
+	cr.run()
+	if st := latestStage(t, cr.rig, cr.it.ID, StageCorrect); st.Status != store.StatusDone {
+		t.Fatalf("恢復後 correct = %+v，預期 done（保留 builtin executor）", st)
+	}
+	if fake.callCount() != 4 {
+		t.Errorf("API 呼叫次數 = %d，預期 4", fake.callCount())
+	}
+}
+
+// 審查修正 2：混合 Agent + API 時，即使 API chunk 以逐句 ChunkFallback 結束，來源紀錄仍保留 provider 與 model。
+func TestMixedAgentAndAPIChunkFallbackProvenance(t *testing.T) {
+	ctx := context.Background()
+	r, it := newTrnRig(t, &trnLLM{}, map[string]any{"max_tokens": 30},
+		"We use Prompt Caching in production.",
+		"This makes serving much faster for users.",
+	)
+	seedVariant(t, r, it, subtitle.VariantTranslated, "zh-Hant-TW", "我們在正式環境使用提示快取。", "這讓服務對使用者變得更快。")
+	prf := &prfLLM{
+		answer: func(_ int, req llm.Request) llm.Response {
+			// 回傳空文字使 API chunk 驗證重試用盡並進入 ChunkFallback。
+			return llm.Response{Output: []byte(`{"cues":[{"i":2,"reflection":"empty","text":""}]}`)}
+		},
+	}
+	r.p.llm.NewClient = func(llm.ProviderConfig, string) llm.Client { return prf }
+	r.p.prompts = fakeStagePrompts{kind: StageProofread, body: "校對 {{source_lang}} -> {{target_lang}}"}
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{From: StageProofread, Until: StageProofread, Overrides: map[string]any{
+		"stages": map[string]any{
+			"proofread": map[string]any{"executor": "agent", "provider": "anthropic", "model": "m", "prompt": "proofread-default"},
+		},
+		"language": map[string]any{"targets": []any{"zh-Hant-TW"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	tasks, err := r.p.ClaimAgentTasks(ctx, "claude-code", []string{StageProofread}, 1)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("領取第 1 個 chunk：%v", err)
+	}
+	at := tasks[0]
+	good, _ := json.Marshal(map[string]any{"cues": []map[string]any{
+		{"i": at.ProofreadCues[0].I, "reflection": "ok", "text": at.ProofreadCues[0].Draft},
+	}})
+	if err := r.p.SubmitAgentTask(ctx, "claude-code", at.TaskID, at.LeaseToken, AgentSubmission{Output: good, ModelReported: "claude-opus"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.SwitchStageExecutor(ctx, it.ID, StageProofread, ExecutorAPI); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	st := latestStage(t, r, it.ID, StageProofread)
+	if st.Status != store.StatusDone {
+		t.Fatalf("proofread = %+v，預期 done", st)
+	}
+	art, _ := r.st.Read().Artifact(ctx, st.ArtifactID)
+	var prov map[string]any
+	_ = json.Unmarshal(art.Provenance, &prov)
+	if prov["executor"] != ExecutorAgent || prov["provider"] != "anthropic" || prov["model"] != "m" || prov["model_verified"] != false {
+		t.Errorf("API chunk fallback 混合 provenance 應保留 provider 與 model：%v", prov)
+	}
+}
+
+// 審查修正 3：translate/proofread 的 chunk 已有結果時，重複 SubmitAgentTask 應回 lease_expired 而非 internal_error。
+func TestDuplicateSubmitOnFinishedChunkReturnsLeaseExpired(t *testing.T) {
+	ctx := context.Background()
+	r, it := newTrnRig(t, &trnLLM{}, nil, "Alpha sentence.")
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{From: StageTranslate, Until: StageTranslate, Overrides: map[string]any{
+		"stages":   map[string]any{"translate": map[string]any{"executor": "agent", "prompt": "translate-default"}},
+		"language": map[string]any{"targets": []any{"ja"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	at := claim(t, r, "a1", 1) // incorrect kind helper; claim translate below
+	_ = at
+	tasks, err := r.p.ClaimAgentTasks(ctx, "claude-code", []string{StageTranslate}, 1)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("領取失敗：%+v, %v", tasks, err)
+	}
+	t0 := tasks[0]
+	// 模擬併發提交已完成 chunk，但任務列尚未標記 done 的競爭狀態。
+	tk := taskByID(t, r, t0.TaskID)
+	if err := r.st.Tx(ctx, func(tx *store.Repo) error {
+		_, err := tx.FinishLLMChunk(ctx, tk.StageRunID, *tk.ChunkIndex, store.ChunkResult{
+			Status: store.ChunkDone, Output: json.RawMessage(`{"cues":[{"i":1,"text":"アルファ文。"}]}`), Usage: json.RawMessage(`{}`),
+			By: store.ChunkProducer{Executor: ExecutorAgent, Agent: "claude-code"},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	subErr := r.p.SubmitAgentTask(ctx, "claude-code", t0.TaskID, t0.LeaseToken, AgentSubmission{
+		Output: json.RawMessage(`{"cues":[{"i":1,"text":"アルファ文。"}]}`),
+	})
+	agentErr(t, subErr, AgentCodeLeaseExpired)
+}
+
+// 審查修正 4：領取後詞彙表被編輯時，SubmitAgentTask 仍依領取時凍結在 plan_json 的詞彙表驗證。
+func TestTranslateAndProofreadAgentFreezeGlossary(t *testing.T) {
+	ctx := context.Background()
+	r, it := newTrnRig(t, &trnLLM{}, nil, "We use Prompt Caching.")
+	if _, err := r.p.PutGlossary(ctx, "global", "default", []string{"[ja] Prompt Caching => プロンプトキャッシュ"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{From: StageTranslate, Until: StageTranslate, Overrides: map[string]any{
+		"stages":   map[string]any{"translate": map[string]any{"executor": "agent", "prompt": "translate-default"}},
+		"language": map[string]any{"targets": []any{"ja"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	tasks, err := r.p.ClaimAgentTasks(ctx, "claude-code", []string{StageTranslate}, 1)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("領取失敗：%+v, %v", tasks, err)
+	}
+	at := tasks[0]
+	// 領取之後修改全域詞彙表。
+	if _, err := r.p.PutGlossary(ctx, "global", "default", []string{"[ja] Prompt Caching => キャッシュ機構"}); err != nil {
+		t.Fatal(err)
+	}
+	// 依照領取時的 prompt（プロンプトキャッシュ）提交應通過。
+	good := json.RawMessage(`{"cues":[{"i":1,"text":"プロンプトキャッシュを使います。"}]}`)
+	if err := r.p.SubmitAgentTask(ctx, "claude-code", at.TaskID, at.LeaseToken, AgentSubmission{Output: good}); err != nil {
+		t.Fatalf("凍結詞彙表後提交應通過：%v", err)
 	}
 }
 

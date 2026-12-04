@@ -28,10 +28,11 @@ type prfTarget struct {
 // prfChunkPlan 是 proofread 的 llm_chunks.plan_json；與 trnChunkPlan 相容以共用 chunkspans 解析。
 type prfChunkPlan struct {
 	llm.Chunk
-	Chunks  int         `json:"chunks"`
-	Input   string      `json:"input"`
-	Target  int         `json:"target"`
-	Targets []prfTarget `json:"targets"`
+	Chunks   int         `json:"chunks"`
+	Input    string      `json:"input"`
+	Target   int         `json:"target"`
+	Targets  []prfTarget `json:"targets"`
+	Glossary []string    `json:"glossary,omitzero"`
 }
 
 type prfBase struct {
@@ -82,7 +83,7 @@ func (p *Pipeline) runProofreadLLM(ctx context.Context, t store.Task, run store.
 		if err := json.Unmarshal(rows[0].Plan, &first); err != nil {
 			return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
 		}
-		b, err := p.prfPrepare(ctx, it, eff, first.Input)
+		b, err := p.prfPrepareWithGlossary(ctx, it, eff, first.Input, first.Glossary)
 		if err != nil {
 			return result{}, err
 		}
@@ -93,6 +94,10 @@ func (p *Pipeline) runProofreadLLM(ctx context.Context, t store.Task, run store.
 }
 
 func (p *Pipeline) prfPrepare(ctx context.Context, it store.Item, eff Effective, inputID string) (*prfBase, error) {
+	return p.prfPrepareWithGlossary(ctx, it, eff, inputID, nil)
+}
+
+func (p *Pipeline) prfPrepareWithGlossary(ctx context.Context, it store.Item, eff Effective, inputID string, frozenGlossary []string) (*prfBase, error) {
 	b := &prfBase{}
 	var err error
 	if b.cfg, err = eff.Stage(StageProofread); err != nil {
@@ -151,11 +156,16 @@ func (p *Pipeline) prfPrepare(ctx context.Context, it store.Item, eff Effective,
 	} else {
 		b.meta.Summary = sumCtx
 	}
-	terms, err := p.glossaryTerms(ctx, it, eff)
-	if err != nil {
-		return nil, err
+	// plan_json 已凍結詞彙表時直接沿用，避免領取任務後詞彙表變動導致驗證與送出時不一致。
+	if frozenGlossary != nil {
+		b.glossary = slices.Clone(frozenGlossary)
+	} else {
+		terms, err := p.glossaryTerms(ctx, it, eff)
+		if err != nil {
+			return nil, err
+		}
+		b.glossary = glossaryForSource(terms, b.sourceLang, b.sourceTr.Cues)
 	}
-	b.glossary = glossaryForSource(terms, b.sourceLang, b.sourceTr.Cues)
 	return b, nil
 }
 
@@ -354,7 +364,11 @@ func (p *Pipeline) prfPlan(ctx context.Context, t store.Task, run store.StageRun
 			if err != nil {
 				return result{}, err
 			}
-			plan, err := json.Marshal(prfChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.sourceArt.ID, Target: i, Targets: targets})
+			frozen := slices.Clone(b.glossary)
+			if frozen == nil {
+				frozen = []string{}
+			}
+			plan, err := json.Marshal(prfChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.sourceArt.ID, Target: i, Targets: targets, Glossary: frozen})
 			if err != nil {
 				return result{}, err
 			}
@@ -446,7 +460,7 @@ func (p *Pipeline) prfPrepareChunk(ctx context.Context, r *store.Repo, t store.T
 	if plan.Target < 0 || plan.Target >= len(plan.Targets) {
 		return nil, false, errPermanent(fmt.Sprintf("chunk %d 的目標不正確", row.Chunk))
 	}
-	b, err := p.prfPrepare(ctx, it, eff, plan.Input)
+	b, err := p.prfPrepareWithGlossary(ctx, it, eff, plan.Input, plan.Glossary)
 	if err != nil {
 		return nil, false, err
 	}
@@ -686,7 +700,7 @@ func (p *Pipeline) prfAssembleTarget(ctx context.Context, it store.Item, b *prfB
 		if row.Status == store.ChunkDone && row.Executor == ExecutorAgent {
 			rec.Executor, rec.Agent, rec.ModelReported = ExecutorAgent, row.Agent, row.ModelReported
 			agentRows = append(agentRows, row)
-		} else if row.Status == store.ChunkDone && !row.Reused {
+		} else if !row.Reused && row.Executor != ExecutorAgent && (row.Status == store.ChunkDone || row.Status == store.ChunkFallback) {
 			apiChunks++
 		}
 		records = append(records, rec)

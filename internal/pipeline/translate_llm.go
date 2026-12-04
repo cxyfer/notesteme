@@ -48,13 +48,14 @@ type trnTarget struct {
 
 func (t trnTarget) usesLLM() bool { return t.Kind == TargetTranslate || t.Kind == TargetLocalize }
 
-// trnChunkPlan 是 translate 的 llm_chunks.plan_json：這個 chunk 屬於哪個目標，以及這次 stage run 的輸入與全部目標。
+// trnChunkPlan 是 translate 的 llm_chunks.plan_json：這個 chunk 屬於哪個目標，以及這次 stage run 的輸入、詞彙表與全部目標。
 type trnChunkPlan struct {
 	llm.Chunk
-	Chunks  int         `json:"chunks"`
-	Input   string      `json:"input"`
-	Target  int         `json:"target"`
-	Targets []trnTarget `json:"targets"`
+	Chunks   int         `json:"chunks"`
+	Input    string      `json:"input"`
+	Target   int         `json:"target"`
+	Targets  []trnTarget `json:"targets"`
+	Glossary []string    `json:"glossary,omitzero"`
 }
 
 // trnCueOut 是一句的結果；Reason 非空代表這句退回原文（TRN-R7）。
@@ -123,6 +124,10 @@ func translateSource(ctx context.Context, r *store.Repo, itemID, from string) (s
 
 // trnPrepare 讀取 translate 的設定與輸入字幕。inputID 非空時用那份產出（chunk、assemble 沿用 plan 選定的輸入）。
 func (p *Pipeline) trnPrepare(ctx context.Context, it store.Item, eff Effective, inputID string) (*trnBase, error) {
+	return p.trnPrepareWithGlossary(ctx, it, eff, inputID, nil)
+}
+
+func (p *Pipeline) trnPrepareWithGlossary(ctx context.Context, it store.Item, eff Effective, inputID string, frozenGlossary []string) (*trnBase, error) {
 	b := &trnBase{}
 	var err error
 	if b.lang, err = eff.Language(); err != nil {
@@ -172,11 +177,16 @@ func (p *Pipeline) trnPrepare(ctx context.Context, it store.Item, eff Effective,
 	}
 	b.meta, b.chapters = llmMetadata(it)
 	// 詞彙表（COR-R4）：與 correct 相同，全域、頻道、處理方案與頻道覆寫合併，再轉成原文字形；各目標再依目標語言篩選規則。
-	terms, err := p.glossaryTerms(ctx, it, eff)
-	if err != nil {
-		return nil, err
+	// plan_json 已凍結詞彙表時直接沿用，避免領取任務後詞彙表變動導致驗證與送出時不一致。
+	if frozenGlossary != nil {
+		b.glossary = slices.Clone(frozenGlossary)
+	} else {
+		terms, err := p.glossaryTerms(ctx, it, eff)
+		if err != nil {
+			return nil, err
+		}
+		b.glossary = glossaryForSource(terms, b.sourceLang, b.tr.Cues)
 	}
-	b.glossary = glossaryForSource(terms, b.sourceLang, b.tr.Cues)
 	if sumCtx, serr := p.loadUpstreamSummary(ctx, r, it.ID); serr != nil {
 		return nil, serr
 	} else {
@@ -370,7 +380,7 @@ func (p *Pipeline) runTranslateLLM(ctx context.Context, t store.Task, run store.
 		if err := json.Unmarshal(rows[0].Plan, &first); err != nil {
 			return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
 		}
-		b, err := p.trnPrepare(ctx, it, eff, first.Input)
+		b, err := p.trnPrepareWithGlossary(ctx, it, eff, first.Input, first.Glossary)
 		if err != nil {
 			return result{}, err
 		}
@@ -462,7 +472,11 @@ func (p *Pipeline) trnPlan(ctx context.Context, t store.Task, run store.StageRun
 			if err != nil {
 				return result{}, err
 			}
-			plan, err := json.Marshal(trnChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.input.ID, Target: i, Targets: targets})
+			frozen := slices.Clone(b.glossary)
+			if frozen == nil {
+				frozen = []string{}
+			}
+			plan, err := json.Marshal(trnChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.input.ID, Target: i, Targets: targets, Glossary: frozen})
 			if err != nil {
 				return result{}, err
 			}
@@ -604,7 +618,7 @@ func (p *Pipeline) trnPrepareChunk(ctx context.Context, r *store.Repo, t store.T
 	if plan.Target < 0 || plan.Target >= len(plan.Targets) || !plan.Targets[plan.Target].usesLLM() {
 		return nil, false, errPermanent(fmt.Sprintf("chunk %d 的目標不正確", row.Chunk))
 	}
-	b, err := p.trnPrepare(ctx, it, eff, plan.Input)
+	b, err := p.trnPrepareWithGlossary(ctx, it, eff, plan.Input, plan.Glossary)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1044,7 +1058,7 @@ func (p *Pipeline) trnAssembleLLM(ctx context.Context, it store.Item, b *trnBase
 		if row.Status == store.ChunkDone && row.Executor == ExecutorAgent {
 			rec.Executor, rec.Agent, rec.ModelReported = ExecutorAgent, row.Agent, row.ModelReported
 			agentRows = append(agentRows, row)
-		} else if row.Status == store.ChunkDone && !row.Reused {
+		} else if !row.Reused && row.Executor != ExecutorAgent && (row.Status == store.ChunkDone || row.Status == store.ChunkFallback) {
 			apiChunks++
 		}
 		records = append(records, rec)

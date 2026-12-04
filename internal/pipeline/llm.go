@@ -724,6 +724,7 @@ func (p *Pipeline) llmPlan(ctx context.Context, t store.Task, run store.StageRun
 }
 
 // insertChunkTasksTx 在寫入交易中建立各 pending chunk 的任務；executor 為 agent 時設好領取期限並讓步驟等待 Agent（AGT-R1）。
+// 若某 chunk 先前已被切換為 builtin（例如 switch-executor、fallback_api 之後發生 budget_blocked 再恢復），保留 builtin 不退回 agent。
 // kindFn 回傳空字串時略過該 chunk；kindFn 為 nil 時使用 run.Stage。回傳是否需要喚醒內建 worker。
 func (p *Pipeline) insertChunkTasksTx(ctx context.Context, tx *store.Repo, run store.StageRun, eff Effective, itemID string, priority int, pending []int, kindFn func(int) string) (bool, error) {
 	payload, err := json.Marshal(llmPayload{ItemID: itemID, Phase: llmPhaseChunk})
@@ -731,15 +732,20 @@ func (p *Pipeline) insertChunkTasksTx(ctx context.Context, tx *store.Repo, run s
 		return false, err
 	}
 	// agent：chunk 任務等 Agent 領取（AGT-R1、R2），有領取期限（agent.timeout，AGT-R9）；內建 worker 不領它們。
-	executor, deadline := queue.ExecutorBuiltin, (*time.Time)(nil)
+	defaultExec, defaultDeadline := queue.ExecutorBuiltin, (*time.Time)(nil)
+	var prevExecs map[int]string
 	if run.Executor == ExecutorAgent {
 		as, err := eff.Agent()
 		if err != nil {
 			return false, err
 		}
 		at := p.clock.Now().Add(as.Timeout)
-		executor, deadline = ExecutorAgent, &at
+		defaultExec, defaultDeadline = ExecutorAgent, &at
+		if prevExecs, err = tx.ChunkTaskExecutors(ctx, run.ID); err != nil {
+			return false, err
+		}
 	}
+	hasAgent, hasBuiltin := false, false
 	// 依 chunk 順序建立：同一個交易中建立時間相同，領取依 rowid，請求的順序才會依 chunk 編號。
 	for _, k := range pending {
 		idx := k
@@ -750,20 +756,29 @@ func (p *Pipeline) insertChunkTasksTx(ctx context.Context, tx *store.Repo, run s
 		if kind == "" {
 			continue
 		}
+		taskExec, taskDeadline := defaultExec, defaultDeadline
+		if defaultExec == ExecutorAgent && prevExecs[k] == queue.ExecutorBuiltin {
+			taskExec, taskDeadline = queue.ExecutorBuiltin, nil
+		}
+		if taskExec == ExecutorAgent {
+			hasAgent = true
+		} else {
+			hasBuiltin = true
+		}
 		if _, err := tx.InsertTask(ctx, store.NewTask{
-			StageRunID: run.ID, Kind: kind, Executor: executor, ResourceClass: queue.ResourceLLM,
+			StageRunID: run.ID, Kind: kind, Executor: taskExec, ResourceClass: queue.ResourceLLM,
 			Priority: priority, Payload: payload, ChunkIndex: &idx, MaxAttempts: queue.DefaultMaxAttempts,
-			DeadlineAt: deadline,
+			DeadlineAt: taskDeadline,
 		}); err != nil {
 			return false, err
 		}
 	}
-	if executor == ExecutorAgent {
-		// 領取 plan 任務時步驟被標成 running；chunk 任務建立後步驟等 Agent 領取（AGT-R1）。
+	if hasAgent && !hasBuiltin {
+		// 領取 plan 任務時步驟被標成 running；chunk 任務都等 Agent 領取時步驟改為 awaiting_agent（AGT-R1）。
 		_, err := tx.AwaitAgentStage(ctx, run.ID)
 		return false, err
 	}
-	return true, nil
+	return hasBuiltin, nil
 }
 
 // runChunks 回傳這次執行已有的 chunk（以編號為 key）。只有恢復 blocked 的步驟時才會有：
