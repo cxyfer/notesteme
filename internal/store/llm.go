@@ -170,3 +170,32 @@ func (r *Repo) DoneLLMChunkByCacheKey(ctx context.Context, itemID, stage, key st
 	}
 	return llmChunkFromRow(row), nil
 }
+
+// ReplaceLLMChunks 以新的 chunk 清單取代一個 stage run 的所有記錄（恢復 blocked 步驟時目標重算使用）。
+func (r *Repo) ReplaceLLMChunks(ctx context.Context, stageRunID string, rows []LLMChunk) error {
+	if _, err := r.dbtx().ExecContext(ctx, `DELETE FROM llm_chunks WHERE stage_run_id = ?`, stageRunID); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		ins := row
+		ins.Status, ins.Reason, ins.Output, ins.Usage, ins.Detail = ChunkPending, "", nil, nil, nil
+		if err := r.InsertLLMChunk(ctx, ins); err != nil {
+			return err
+		}
+		if row.Status != ChunkPending {
+			if _, err := r.FinishLLMChunk(ctx, stageRunID, row.Chunk, ChunkResult{
+				Status: row.Status, Reason: row.Reason, Output: row.Output,
+				Usage: row.Usage, Detail: row.Detail,
+				By: ChunkProducer{Executor: row.Executor, Agent: row.Agent, ModelReported: row.ModelReported},
+			}); err != nil {
+				return err
+			}
+		}
+		if len(row.Batch) > 2 {
+			if err := r.SetLLMChunkBatch(ctx, stageRunID, row.Chunk, row.Batch); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

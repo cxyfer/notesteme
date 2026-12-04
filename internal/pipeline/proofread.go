@@ -307,33 +307,14 @@ func (j *prfJob) chunkKey(impl int, b *prfBase, c llm.Chunk) (string, error) {
 }
 
 func (p *Pipeline) prfPlan(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, force []int) (result, error) {
-	// 恢復同一筆 blocked stage run（COST-R9）時，直接從既有 chunk 的 plan_json 還原凍結的 Input、Glossary 與 Targets，
-	// 避免先後混用不同詞彙表／快取鍵。
+	// 恢復同一筆 blocked stage run（COST-R9）時，從既有 chunk 的 plan_json 還原凍結的 Input 與 Glossary，
+	// 並重驗 Reuse 產出是否仍在且完好（NFR-REL-2）。
 	existingList, err := p.st.Read().LLMChunks(ctx, run.ID)
 	if err != nil {
 		return result{}, err
 	}
 	if len(existingList) > 0 {
-		var first prfChunkPlan
-		if err := json.Unmarshal(existingList[0].Plan, &first); err != nil {
-			return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
-		}
-		b, err := p.prfPrepareWithGlossary(ctx, it, eff, first.Input, first.Glossary)
-		if err != nil {
-			return result{}, err
-		}
-		var pending []int
-		for _, row := range existingList {
-			if row.Status == store.ChunkPending {
-				pending = append(pending, row.Chunk)
-			}
-		}
-		if len(pending) == 0 {
-			return p.prfAssemble(ctx, run, it, b, first.Targets, existingList)
-		}
-		return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
-			return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
-		}}, nil
+		return p.prfResumePlan(ctx, t, run, it, eff, force, existingList)
 	}
 	b, err := p.prfPrepare(ctx, it, eff, "")
 	if err != nil {
@@ -437,6 +418,130 @@ func (p *Pipeline) prfPlan(ctx context.Context, t store.Task, run store.StageRun
 	}
 	return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
 		if err := insertRows(ctx, tx); err != nil {
+			return false, err
+		}
+		return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
+	}}, nil
+}
+
+// prfResumePlan 恢復 blocked 的 proofread stage run：保留凍結的 Input 與 Glossary，
+// 並重驗 Reuse 產出是否仍在且完好（NFR-REL-2）；若有 Reuse 失效則補建該目標 chunk 並保留既有 chunk 狀態與結果。
+func (p *Pipeline) prfResumePlan(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, force []int, existingList []store.LLMChunk) (result, error) {
+	var first prfChunkPlan
+	if err := json.Unmarshal(existingList[0].Plan, &first); err != nil {
+		return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
+	}
+	b, err := p.prfPrepareWithGlossary(ctx, it, eff, first.Input, first.Glossary)
+	if err != nil {
+		return result{}, err
+	}
+	targets := slices.Clone(first.Targets)
+	changed := false
+	for i := range targets {
+		if targets[i].Reuse != "" {
+			targets[i].Reuse = p.currentProofread(b.draftArts, targets[i].Lang, targets[i].Key)
+			if targets[i].Reuse == "" {
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		var pending []int
+		for _, row := range existingList {
+			if row.Status == store.ChunkPending {
+				pending = append(pending, row.Chunk)
+			}
+		}
+		if len(pending) == 0 {
+			return p.prfAssemble(ctx, run, it, b, first.Targets, existingList)
+		}
+		return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
+			return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
+		}}, nil
+	}
+
+	oldByKey := make(map[langChunkKey]store.LLMChunk, len(existingList))
+	for _, ex := range existingList {
+		var op prfChunkPlan
+		if err := json.Unmarshal(ex.Plan, &op); err != nil || op.Target < 0 || op.Target >= len(first.Targets) {
+			continue
+		}
+		oldByKey[langChunkKey{lang: first.Targets[op.Target].Lang, chunk: op.Index}] = ex
+	}
+	impl := p.implVersion(StageProofread)
+	offset := 0
+	for i := range targets {
+		tg := &targets[i]
+		if tg.Reuse != "" {
+			tg.Offset, tg.Chunks = 0, 0
+			continue
+		}
+		job, err := p.prfJobFor(ctx, b, *tg)
+		if err != nil {
+			return result{}, err
+		}
+		tg.Offset, tg.Chunks = offset, len(job.chunks)
+		offset += len(job.chunks)
+	}
+	frozen := slices.Clone(b.glossary)
+	if frozen == nil {
+		frozen = []string{}
+	}
+	var rows []store.LLMChunk
+	var pending []int
+	for i, tg := range targets {
+		if tg.Reuse != "" {
+			continue
+		}
+		job, err := p.prfJobFor(ctx, b, tg)
+		if err != nil {
+			return result{}, err
+		}
+		for _, c := range job.chunks {
+			g := tg.Offset + c.Index
+			plan, err := json.Marshal(prfChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.sourceArt.ID, Target: i, Targets: targets, Glossary: frozen})
+			if err != nil {
+				return result{}, err
+			}
+			if ex, ok := oldByKey[langChunkKey{lang: tg.Lang, chunk: c.Index}]; ok {
+				ex.Chunk = g
+				ex.Plan = plan
+				if ex.Status == store.ChunkPending {
+					pending = append(pending, g)
+				}
+				rows = append(rows, ex)
+				continue
+			}
+			key, err := job.chunkKey(impl, b, c)
+			if err != nil {
+				return result{}, err
+			}
+			row := store.LLMChunk{StageRunID: run.ID, Chunk: g, ItemID: it.ID, Stage: run.Stage, CacheKey: key, Status: store.ChunkPending, Plan: plan}
+			if !slices.Contains(force, g) {
+				if hit, err := p.st.Read().DoneLLMChunkByCacheKey(ctx, it.ID, run.Stage, key); err == nil {
+					row.Status, row.Output, row.Reused = store.ChunkDone, hit.Output, true
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return result{}, err
+				}
+			}
+			if row.Status == store.ChunkPending {
+				pending = append(pending, g)
+			}
+			rows = append(rows, row)
+		}
+	}
+	if len(pending) == 0 {
+		res, err := p.prfAssemble(ctx, run, it, b, targets, rows)
+		if err != nil {
+			return result{}, err
+		}
+		res.inTx = func(ctx context.Context, tx *store.Repo) (bool, error) {
+			return false, tx.ReplaceLLMChunks(ctx, run.ID, rows)
+		}
+		return res, nil
+	}
+	return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
+		if err := tx.ReplaceLLMChunks(ctx, run.ID, rows); err != nil {
 			return false, err
 		}
 		return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
@@ -634,7 +739,6 @@ func (p *Pipeline) prfAssemble(ctx context.Context, run store.StageRun, it store
 	}
 	keys := make([]string, 0, len(targets))
 	clean := true
-	anyAgent := false
 	firstReuse := ""
 	notice := "" // BATCH-R11 的提醒
 	for _, tg := range targets {
@@ -653,16 +757,10 @@ func (p *Pipeline) prfAssemble(ctx context.Context, run store.StageRun, it store
 		if notice == "" {
 			notice = n
 		}
-		if hasAgent {
-			anyAgent = true
-		}
 		if fellBack || hasAgent {
 			clean = false
 		}
 		outs = append(outs, art)
-	}
-	if stage.Executor == ExecutorAgent && !anyAgent {
-		stage.Executor = ExecutorAPI
 	}
 	if clean {
 		stage.CacheKey = paramsSHA(keys)

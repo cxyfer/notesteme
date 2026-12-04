@@ -392,33 +392,14 @@ func (p *Pipeline) runTranslateLLM(ctx context.Context, t store.Task, run store.
 
 // trnPlan 是協調任務：決定每個目標的處理方式、切 chunk、查快取並建立 chunk 任務；沒有要送出的 chunk 時直接組出產出。
 func (p *Pipeline) trnPlan(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, force []int) (result, error) {
-	// 恢復同一筆 blocked stage run（COST-R9）時，直接從既有 chunk 的 plan_json 還原凍結的 Input、Glossary 與 Targets，
-	// 避免先後混用不同詞彙表／快取鍵。
+	// 恢復同一筆 blocked stage run（COST-R9）時，從既有 chunk 的 plan_json 還原凍結的 Input 與 Glossary，
+	// 並重驗 Reuse 產出與 TargetPlatform 字幕軌是否仍有效（NFR-REL-2、TRN-R11）。
 	existingList, err := p.st.Read().LLMChunks(ctx, run.ID)
 	if err != nil {
 		return result{}, err
 	}
 	if len(existingList) > 0 {
-		var first trnChunkPlan
-		if err := json.Unmarshal(existingList[0].Plan, &first); err != nil {
-			return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
-		}
-		b, err := p.trnPrepareWithGlossary(ctx, it, eff, first.Input, first.Glossary)
-		if err != nil {
-			return result{}, err
-		}
-		var pending []int
-		for _, row := range existingList {
-			if row.Status == store.ChunkPending {
-				pending = append(pending, row.Chunk)
-			}
-		}
-		if len(pending) == 0 {
-			return p.trnAssemble(ctx, run, it, b, first.Targets, existingList)
-		}
-		return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
-			return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
-		}}, nil
+		return p.trnResumePlan(ctx, t, run, it, eff, force, existingList)
 	}
 	b, err := p.trnPrepare(ctx, it, eff, "")
 	if err != nil {
@@ -545,6 +526,185 @@ func (p *Pipeline) trnPlan(ctx context.Context, t store.Task, run store.StageRun
 	}
 	return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
 		if err := insertRows(ctx, tx); err != nil {
+			return false, err
+		}
+		return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
+	}}, nil
+}
+
+type langChunkKey struct {
+	lang  string
+	chunk int
+}
+
+// trnResumePlan 恢復 blocked 的 translate stage run：保留凍結的 Input 與 Glossary，同時重驗
+// Reuse 譯文是否仍在且完好（NFR-REL-2）與 TargetPlatform 人工字幕軌是否仍存在（TRN-R11）；
+// 若目標沒有變動則沿用既有 chunk；若有目標退回需翻譯，則重算 Offset 並保留既有 chunk 狀態與結果。
+func (p *Pipeline) trnResumePlan(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, force []int, existingList []store.LLMChunk) (result, error) {
+	var first trnChunkPlan
+	if err := json.Unmarshal(existingList[0].Plan, &first); err != nil {
+		return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
+	}
+	b, err := p.trnPrepareWithGlossary(ctx, it, eff, first.Input, first.Glossary)
+	if err != nil {
+		return result{}, err
+	}
+	arts, err := p.st.Read().CurrentArtifacts(ctx, it.ID, "transcript")
+	if err != nil {
+		return result{}, err
+	}
+	targets := slices.Clone(first.Targets)
+	origKinds := map[string]TargetKind{}
+	for _, tp := range PlanTargets(b.sourceLang, b.lang) {
+		origKinds[tp.Lang] = tp.Kind
+	}
+	var platformCheck []trnTarget
+	var platformIdx []int
+	for i := range targets {
+		if targets[i].Kind == TargetPlatform {
+			tg := targets[i]
+			if k, ok := origKinds[tg.Lang]; ok {
+				tg.Kind = k
+			} else {
+				tg.Kind = TargetTranslate
+			}
+			tg.Track = nil
+			platformCheck = append(platformCheck, tg)
+			platformIdx = append(platformIdx, i)
+		}
+	}
+	if len(platformCheck) > 0 {
+		if err := p.trnPlatformTracks(ctx, it, b, platformCheck); err != nil {
+			return result{}, err
+		}
+		for j, idx := range platformIdx {
+			targets[idx].Kind = platformCheck[j].Kind
+			targets[idx].Track = platformCheck[j].Track
+			targets[idx].Table = platformCheck[j].Table
+		}
+	}
+	changed := false
+	for i := range targets {
+		if targets[i].Kind != first.Targets[i].Kind {
+			changed = true
+		}
+		if targets[i].Reuse != "" {
+			targets[i].Reuse = p.currentTranslation(arts, targets[i].Lang, targets[i].Key)
+			if targets[i].Reuse == "" {
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		var pending []int
+		for _, row := range existingList {
+			if row.Status == store.ChunkPending {
+				pending = append(pending, row.Chunk)
+			}
+		}
+		if len(pending) == 0 {
+			return p.trnAssemble(ctx, run, it, b, first.Targets, existingList)
+		}
+		return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
+			return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
+		}}, nil
+	}
+
+	// 有 Reuse 產出遺失或 TargetPlatform 降級：重算目標 Offset 與 chunk，並依 (lang, chunk) 保留既有結果。
+	oldByKey := make(map[langChunkKey]store.LLMChunk, len(existingList))
+	for _, ex := range existingList {
+		var op trnChunkPlan
+		if err := json.Unmarshal(ex.Plan, &op); err != nil || op.Target < 0 || op.Target >= len(first.Targets) {
+			continue
+		}
+		oldByKey[langChunkKey{lang: first.Targets[op.Target].Lang, chunk: op.Index}] = ex
+	}
+	impl := p.implVersion(StageTranslate)
+	offset := 0
+	for i := range targets {
+		tg := &targets[i]
+		if !tg.usesLLM() {
+			tg.Offset, tg.Chunks = 0, 0
+			continue
+		}
+		if tg.Prompt == "" {
+			if tg.Prompt, err = p.trnPromptRef(ctx, b, *tg); err != nil {
+				return result{}, err
+			}
+		}
+		job, err := p.trnJobFor(ctx, b, *tg)
+		if err != nil {
+			return result{}, err
+		}
+		if tg.Key == "" {
+			tg.Key = job.key(p, it, b)
+		}
+		if tg.Reuse != "" {
+			tg.Offset, tg.Chunks = 0, 0
+			continue
+		}
+		tg.Offset, tg.Chunks = offset, len(job.chunks)
+		offset += len(job.chunks)
+	}
+	frozen := slices.Clone(b.glossary)
+	if frozen == nil {
+		frozen = []string{}
+	}
+	var rows []store.LLMChunk
+	var pending []int
+	for i, tg := range targets {
+		if !tg.usesLLM() || tg.Reuse != "" {
+			continue
+		}
+		job, err := p.trnJobFor(ctx, b, tg)
+		if err != nil {
+			return result{}, err
+		}
+		for _, c := range job.chunks {
+			g := tg.Offset + c.Index
+			plan, err := json.Marshal(trnChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.input.ID, Target: i, Targets: targets, Glossary: frozen})
+			if err != nil {
+				return result{}, err
+			}
+			if ex, ok := oldByKey[langChunkKey{lang: tg.Lang, chunk: c.Index}]; ok {
+				ex.Chunk = g
+				ex.Plan = plan
+				if ex.Status == store.ChunkPending {
+					pending = append(pending, g)
+				}
+				rows = append(rows, ex)
+				continue
+			}
+			key, err := job.chunkKey(impl, b, c)
+			if err != nil {
+				return result{}, err
+			}
+			row := store.LLMChunk{StageRunID: run.ID, Chunk: g, ItemID: it.ID, Stage: run.Stage, CacheKey: key, Status: store.ChunkPending, Plan: plan}
+			if !slices.Contains(force, g) {
+				if hit, err := p.st.Read().DoneLLMChunkByCacheKey(ctx, it.ID, run.Stage, key); err == nil {
+					row.Status, row.Output, row.Reused = store.ChunkDone, hit.Output, true
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return result{}, err
+				}
+			}
+			if row.Status == store.ChunkPending {
+				pending = append(pending, g)
+			}
+			rows = append(rows, row)
+		}
+	}
+	if len(pending) == 0 {
+		res, err := p.trnAssemble(ctx, run, it, b, targets, rows)
+		if err != nil {
+			return result{}, err
+		}
+		res.inTx = func(ctx context.Context, tx *store.Repo) (bool, error) {
+			return false, tx.ReplaceLLMChunks(ctx, run.ID, rows)
+		}
+		return res, nil
+	}
+	return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
+		if err := tx.ReplaceLLMChunks(ctx, run.ID, rows); err != nil {
 			return false, err
 		}
 		return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
@@ -942,7 +1102,6 @@ func (p *Pipeline) trnAssemble(ctx context.Context, run store.StageRun, it store
 	}
 	keys := make([]string, 0, len(targets))
 	clean := true
-	anyAgent := false
 	firstReuse := ""
 	notice := "" // BATCH-R11 的提醒
 	for _, tg := range targets {
@@ -974,16 +1133,10 @@ func (p *Pipeline) trnAssemble(ctx context.Context, run store.StageRun, it store
 			discard()
 			return result{}, err
 		}
-		if hasAgent {
-			anyAgent = true
-		}
 		if fellBack || hasAgent || tg.Kind == TargetPlatform {
 			clean = false
 		}
 		outs = append(outs, art)
-	}
-	if stage.Executor == ExecutorAgent && !anyAgent {
-		stage.Executor = ExecutorAPI
 	}
 	if clean {
 		stage.CacheKey = paramsSHA(keys)

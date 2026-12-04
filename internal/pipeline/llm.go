@@ -1175,9 +1175,6 @@ func (p *Pipeline) assembleLLM(ctx context.Context, it store.Item, job *llmJob, 
 	}
 	if len(agentRows) > 0 {
 		agentProvenance(fields, agentRows, apiChunks > 0)
-	} else if stage.Executor == ExecutorAgent {
-		// 所有 chunk 皆改由 API 或重用 API 結果完成時，步驟的 executor 與產出來源一致為 api。
-		stage.Executor = ExecutorAPI
 	}
 	if viaBatch {
 		fields["batch"] = true
