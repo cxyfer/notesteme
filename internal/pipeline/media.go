@@ -27,6 +27,18 @@ var (
 // 只有目前的 size 與 mtime 和記錄雜湊時的相同才用雜湊，否則舊的 If-None-Match 會得到 304，
 // If-Range 也會把不同版本的內容拼在一起。
 func MediaETag(it store.Item, fi os.FileInfo) string {
+	if it.Platform == source.PlatformSubtitle {
+		am, ok := readAttachedMedia(it.Metadata)
+		if !ok || (am.Kind != AttachedKindLocal && am.Kind != AttachedKindUpload) || am.SHA256 == "" {
+			return ""
+		}
+		if am.Kind == AttachedKindLocal {
+			if am.LocalStat == nil || fi == nil || *am.LocalStat != (localStat{Size: fi.Size(), MtimeNS: fi.ModTime().UnixNano()}) {
+				return ""
+			}
+		}
+		return `"` + am.SHA256 + `"`
+	}
 	if it.ContentSHA256 == "" {
 		return ""
 	}
@@ -43,7 +55,8 @@ func MediaETag(it store.Item, fi os.FileInfo) string {
 //
 // 錯誤：store.ErrNotFound（沒有這部影音）、*InTrashError（在垃圾桶中，DEL-R1）、ErrNoMedia、
 // ErrMediaMissing，以及檔案在 root 之外的 pathguard.ErrOutsideRoots（API 回 403）。
-// Podcast 單集：串流 metadata 步驟下載的音檔（<data>/media/<id>/episode.<ext>）；其他非本機影音沒有媒體快取，一律是 ErrNoMedia。
+// Podcast 單集：串流 metadata 步驟下載的音檔（<data>/media/<id>/episode.<ext>）；純字幕項目若有關聯本機或上傳媒體亦可串流；
+// 其他非本機影音沒有媒體快取，一律是 ErrNoMedia。
 func (p *Pipeline) MediaFile(ctx context.Context, id string) (*os.File, os.FileInfo, store.Item, error) {
 	it, err := p.st.Read().ItemByID(ctx, id)
 	if err != nil {
@@ -55,15 +68,31 @@ func (p *Pipeline) MediaFile(ctx context.Context, id string) (*os.File, os.FileI
 	if it.Platform == source.PlatformPodcast {
 		return p.podcastMediaFile(it)
 	}
+	if it.Platform == source.PlatformSubtitle {
+		return p.attachedMediaFile(it)
+	}
 	if it.Platform != source.PlatformLocal || it.SourcePath == "" || p.files == nil {
 		return nil, nil, it, ErrNoMedia
 	}
-	path := it.SourcePath
-	if !filepath.IsAbs(path) {
-		// 上傳的檔案存成相對資料目錄的路徑。
-		path = filepath.Join(p.dataDir, filepath.FromSlash(path))
+	return p.openLocalMediaFile(it, it.SourcePath)
+}
+
+func (p *Pipeline) attachedMediaFile(it store.Item) (*os.File, os.FileInfo, store.Item, error) {
+	am, ok := readAttachedMedia(it.Metadata)
+	if !ok || (am.Kind != AttachedKindLocal && am.Kind != AttachedKindUpload) || am.Path == "" || p.files == nil {
+		return nil, nil, it, ErrNoMedia
 	}
-	f, fi, err := p.files.Open(path)
+	// API 以 it.SourcePath 的副檔名決定 Content-Type，回傳複本上改為關聯媒體的路徑（不寫回資料庫）。
+	it.SourcePath = am.Path
+	return p.openLocalMediaFile(it, am.Path)
+}
+
+func (p *Pipeline) openLocalMediaFile(it store.Item, pth string) (*os.File, os.FileInfo, store.Item, error) {
+	if !filepath.IsAbs(pth) {
+		// 上傳的檔案存成相對資料目錄的路徑。
+		pth = filepath.Join(p.dataDir, filepath.FromSlash(pth))
+	}
+	f, fi, err := p.files.Open(pth)
 	switch {
 	case err == nil:
 		return f, fi, it, nil

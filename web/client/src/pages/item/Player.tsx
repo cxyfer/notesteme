@@ -29,6 +29,17 @@ export interface PlayerHandle {
   nudge: (delta: number) => boolean;
 }
 
+export interface AttachedMediaInfo {
+  kind: "local" | "upload" | "youtube" | "bilibili" | "podcast";
+  platform?: string;
+  external_id?: string;
+  part?: number;
+  url?: string;
+  duration_s?: number;
+  has_video: boolean;
+  media_url?: string;
+}
+
 export interface PlayerProps {
   itemId: string;
   platform: string;
@@ -38,6 +49,8 @@ export interface PlayerProps {
   /** 起始時間（秒，網址的 t） */
   start?: number;
   onTime?: (seconds: number) => void;
+  /** 純字幕項目事後關聯的媒體 */
+  attachedMedia?: AttachedMediaInfo | null;
 }
 
 export const YT_ORIGINS = ["https://www.youtube-nocookie.com", "https://www.youtube.com"] as const;
@@ -338,6 +351,32 @@ const Bilibili = forwardRef(BilibiliPlayer);
 const Media = forwardRef(MediaPlayer);
 
 export const Player = forwardRef<PlayerHandle, PlayerProps>(function Player(props, ref) {
+  const { t } = useTranslation();
+  if (props.platform === "subtitle") {
+    const am = props.attachedMedia;
+    if (!am) {
+      return (
+        <div className="player player--missing">
+          <p className="secondary">{t("item.player.subtitleNoMedia")}</p>
+        </div>
+      );
+    }
+    if (am.kind === "youtube" || am.platform === "youtube") {
+      return <YouTube ref={ref} {...props} externalId={am.external_id ?? ""} />;
+    }
+    if (am.kind === "bilibili" || am.platform === "bilibili") {
+      return <Bilibili ref={ref} {...props} externalId={am.external_id ?? ""} part={am.part} />;
+    }
+    const mediaPlatform = am.kind === "podcast" || !am.has_video ? "podcast" : "local";
+    return (
+      <Media
+        ref={ref}
+        key={`${am.kind}:${am.media_url ?? ""}:${am.has_video}`}
+        {...props}
+        platform={mediaPlatform}
+      />
+    );
+  }
   switch (props.platform) {
     case "youtube":
       return <YouTube ref={ref} {...props} />;

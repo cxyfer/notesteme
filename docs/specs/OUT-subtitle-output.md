@@ -42,7 +42,7 @@
 
 ## 介面
 
-- API：`GET /api/items/:id/cues?variant=&lang=&from=&to=`、`GET /api/items/:id/subtitles?format=&variant=&lang=&style=&from=&to=`、`POST /api/items/:id/subtitles/import`（M2）、`GET /api/items/:id/outputs`（M2，`read`，列出寫出的檔案）
+- API：`GET /api/items/:id/cues?variant=&lang=&from=&to=`、`GET /api/items/:id/subtitles?format=&variant=&lang=&style=&from=&to=`、`POST /api/items/:id/subtitles/import`（M2）、`POST /api/items/:id/subtitles/retime`（以單一交易原子同步平移或依靜音邊界對齊項目下所有現行字幕變體）、`GET /api/items/:id/outputs`（M2，`read`，列出寫出的檔案）
 - ASS 樣式（M2）：`GET/POST/PATCH /api/ass-styles`、`POST /api/ass-styles/preview`、`POST /api/ass-styles/import`
 - CLI：`notesteme export <item> --format srt|vtt|txt|ass [--lang] [--variant]`、`notesteme import <subtitle> --item <id>`（M2）
 - MCP（M2）：`get_transcript`、`import_transcript`

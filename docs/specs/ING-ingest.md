@@ -41,10 +41,10 @@
 
 ## 介面
 
-- API：`POST /api/resolve`、`POST /api/estimate`、`POST /api/items`（JSON 或 multipart 上傳）
-- CLI：`notesteme ingest <url|path> [--profile p] [--until <stage>] [--json]`
+- API：`POST /api/resolve`、`POST /api/estimate`、`POST /api/items`（JSON 或 multipart 上傳）、`POST /api/items/{id}/media`（為既有 `sub:` 純字幕項目補掛本機、上傳或線上影音，並可同步指定 `offset_ms`／`align_silence`）、`POST /api/items/{id}/subtitles/retime`（平移或依靜音對齊既有字幕時間軸）
+- CLI：`notesteme ingest <url|path> [--profile p] [--until <stage>] [--json]`、`notesteme items attach-media <item> <path|url> [--upload] [--offset-ms <ms>] [--align-silence] [--json]`
 - MCP（M2）：`ingest`
-- UI：[新增抽屜](../ui/pages.md#2-新增)
+- UI：[新增抽屜](../ui/pages.md#2-新增)、[影音詳情](../ui/pages.md#4-影音詳情)
 
 `POST /api/items` 的主要欄位：
 

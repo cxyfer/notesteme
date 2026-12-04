@@ -563,7 +563,8 @@
       "ytdlpUpdated": "yt-dlp 已更新到 {{version}}。",
       "asrNow": "已改用語音轉錄，不再等待自動字幕。",
       "ytdlpRolledBack": "新版 yt-dlp 自我檢查失敗，已回到 {{version}}。",
-      "exportBundle": "匯出 bundle"
+      "exportBundle": "匯出 bundle",
+      "attachMedia": "關聯媒體／對齊時間軸…"
     },
     "meta": {
       "channel": "頻道",
@@ -576,7 +577,8 @@
       "source": "字幕來源",
       "imported": "從 bundle 匯入",
       "importedFrom": "實例 {{instance}}（Notesteme {{version}}），{{at}} 匯入",
-      "unknownInstance": "不明"
+      "unknownInstance": "不明",
+      "attachedMedia": "關聯媒體"
     },
     "band": {
       "label": "時間帶：播放位置",
@@ -618,8 +620,41 @@
       "frameTitle": "播放器：{{title}}",
       "mediaLabel": "媒體：{{title}}",
       "mediaUnavailable": "無法播放這個檔案：檔案可能已經移動，或格式瀏覽器不支援。字幕仍然可以閱讀。",
+      "subtitleNoMedia": "尚未關聯影音媒體。可點擊上方「關聯媒體／對齊時間軸…」補掛本機檔案或線上影片。",
       "reloadFallback": "播放器沒有回應，點字幕句時會重新載入到那個時間。",
       "openBilibiliAt": "在 Bilibili 開啟 {{time}}"
+    },
+    "attachMedia": {
+      "title": "關聯媒體與對齊時間軸",
+      "description": "為純字幕項目關聯本機、上傳或線上影音來源，並可同步平移或對齊所有現行字幕版本。",
+      "modeLabel": "來源或操作方式",
+      "modes": {
+        "upload": "上傳檔案",
+        "path": "本機路徑",
+        "url": "線上網址",
+        "retime": "僅調整時間軸"
+      },
+      "fileLabel": "選擇影片或音訊檔",
+      "pathLabel": "伺服器上的檔案路徑",
+      "pathPlaceholder": "/media/talk.mp4",
+      "urlLabel": "影片網址（YouTube 或 Bilibili）",
+      "urlPlaceholder": "https://www.youtube.com/watch?v=...",
+      "offsetLabel": "時間位移（毫秒，選填）",
+      "offsetPlaceholder": "0（正值延後，負值提前）",
+      "offsetHint": "套用到所有現行字幕版本，小於 0 的時間會歸零並保持順序不變。",
+      "alignLabel": "依音訊靜音邊界對齊（±500ms）",
+      "alignDisabledHint": "靜音對齊只支援本機或上傳的影音檔。",
+      "submitAttach": "關聯媒體",
+      "submitRetime": "套用時間軸調整",
+      "done": "已關聯媒體。",
+      "retimeDone_other": "已同步對齊 {{count}} 份字幕產出。",
+      "kinds": {
+        "local": "本機檔案",
+        "upload": "已上傳檔案",
+        "youtube": "YouTube",
+        "bilibili": "Bilibili",
+        "podcast": "Podcast"
+      }
     },
     "cues": {
       "title": "字幕",

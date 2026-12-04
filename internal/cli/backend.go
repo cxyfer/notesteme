@@ -272,6 +272,10 @@ func (b *backend) openRaw(ctx context.Context, method, path, contentType string,
 	if body != nil {
 		r = bytes.NewReader(body)
 	}
+	return b.openReader(ctx, method, path, contentType, r)
+}
+
+func (b *backend) openReader(ctx context.Context, method, path, contentType string, r io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, b.base+path, r)
 	if err != nil {
 		return nil, err
@@ -318,6 +322,15 @@ func (b *backend) call(ctx context.Context, method, path string, body any) (raw 
 // callRaw 同 call，但 body 照原樣送出（見 openRaw）。
 func (b *backend) callRaw(ctx context.Context, method, path, contentType string, body []byte) (raw []byte, status int, err error) {
 	resp, err := b.openRaw(ctx, method, path, contentType, body)
+	if err != nil {
+		return nil, 0, err
+	}
+	return readResponse(resp)
+}
+
+// callStream 同 callRaw，但以串流讀取送出大型請求體（例如上傳媒體檔）。
+func (b *backend) callStream(ctx context.Context, method, path, contentType string, r io.Reader) (raw []byte, status int, err error) {
+	resp, err := b.openReader(ctx, method, path, contentType, r)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -324,8 +324,21 @@ func linkOrCopy(src, dst string) error {
 }
 
 // framesVideo 取得要擷取的影片檔與來源的最高畫質（寬、高；不知道時為 0）。
-// YouTube：yt-dlp 下載到媒體快取（<data>/media/<id>/）；本機影片：原檔（F8）。其他平台以 permanent 失敗。
+// YouTube：yt-dlp 下載到媒體快取（<data>/media/<id>/）；本機影片：原檔（F8）；純字幕項目若關聯影片亦轉交對應來源。
+// 其他平台以 permanent 失敗。
 func (p *Pipeline) framesVideo(ctx context.Context, it store.Item) (path string, srcW, srcH int, err error) {
+	if it.Platform == source.PlatformSubtitle {
+		if am, ok := readAttachedMedia(it.Metadata); ok && am.HasVideo {
+			switch am.Kind {
+			case AttachedKindYouTube:
+				it.Platform = source.PlatformYouTube
+				it.ExternalID = am.ExternalID
+			case AttachedKindLocal, AttachedKindUpload:
+				it.Platform = source.PlatformLocal
+				it.SourcePath = am.Path
+			}
+		}
+	}
 	switch it.Platform {
 	case source.PlatformYouTube:
 		dl, ok := p.yt.(VideoDownloader)

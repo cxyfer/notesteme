@@ -39,6 +39,7 @@ notesteme ingest <url|ref|path> [--profile p] [--until <stage>] [--wait [--timeo
 notesteme items ls [--status <stage>=<status>] [--channel <c>] [--json]
 notesteme items show <item> [--json]
 notesteme items rerun <item> --from <stage>
+notesteme items attach-media <item> <path|url> [--upload] [--offset-ms <ms>] [--align-silence] [--json]
 notesteme export <item> --format srt|vtt|txt|ass [--lang <l>] [--variant <v>] [--style <name>] [--out <path>]
 notesteme import <subtitle> --item <item> [--lang <l>] [--format srt|vtt|ass]   （OUT-R13；M2）
 notesteme doctor [--json]

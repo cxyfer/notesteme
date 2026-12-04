@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -193,10 +197,10 @@ func (s *session) printItemText(v itemView) {
 
 // ---- items 子命令 ----
 
-// parseItems 解析 `items ls | show | rerun`。
+// parseItems 解析 `items ls | show | rerun | rm | restore | continue | attach-media`。
 func parseItems(args []string) (*plan, error) {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return nil, usagef("items 需要子命令：ls、show、rerun、rm、restore 或 continue。")
+		return nil, usagef("items 需要子命令：ls、show、rerun、rm、restore、continue 或 attach-media。")
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -212,6 +216,8 @@ func parseItems(args []string) (*plan, error) {
 		return parseItemsRestore(rest)
 	case "continue":
 		return parseItemsContinue(rest)
+	case "attach-media":
+		return parseItemsAttachMedia(rest)
 	}
 	return nil, usagef("不認得的子命令 items %s。", sub)
 }
@@ -497,4 +503,124 @@ func parseItemsRerun(args []string) (*plan, error) {
 		}
 		return code, nil
 	}}, nil
+}
+
+func parseItemsAttachMedia(args []string) (*plan, error) {
+	g := &globals{}
+	fs := newFlagSet("items attach-media", g)
+	upload := fs.Bool("upload", false, "以 multipart 上傳本機影音檔到伺服器")
+	offsetMS := fs.Int64("offset-ms", 0, "同時套用的字幕時間位移（毫秒）")
+	alignSilence := fs.Bool("align-silence", false, "同時依本機／上傳音訊的靜音邊界對齊字幕（±500ms）")
+	pos, err := parseFlags(fs, args)
+	if err != nil {
+		return nil, err
+	}
+	if len(pos) != 2 {
+		return nil, usagef("items attach-media 需要 <item> 與 <path|url>。")
+	}
+	arg, target := pos[0], pos[1]
+	hasOffset := fs.Changed("offset-ms")
+	offsetVal := *offsetMS
+	doUpload := *upload
+	doAlign := *alignSilence
+
+	isURL := strings.Contains(target, "://")
+	if doUpload && isURL {
+		return nil, usagef("--upload 只能搭配本機檔案路徑使用。")
+	}
+	if isURL && doAlign {
+		return nil, usagef("--align-silence 只支援本機或上傳的影音檔。")
+	}
+	var absPath string
+	if !isURL {
+		absPath, err = filepath.Abs(target)
+		if err != nil {
+			return nil, usagef("路徑 %q 不正確：%v。", target, err)
+		}
+	}
+
+	return &plan{g: g, run: func(ctx context.Context, s *session) (int, error) {
+		id, err := s.resolveItem(ctx, arg)
+		if err != nil {
+			return 0, err
+		}
+		endpoint := "/api/items/" + url.PathEscape(id) + "/media"
+		var raw []byte
+		if doUpload {
+			raw, err = s.uploadAttachMedia(ctx, endpoint, absPath, hasOffset, offsetVal, doAlign)
+		} else {
+			body := map[string]any{}
+			if isURL {
+				body["url"] = target
+			} else {
+				body["path"] = absPath
+			}
+			if hasOffset {
+				body["offset_ms"] = offsetVal
+			}
+			if doAlign {
+				body["align_silence"] = true
+			}
+			raw, _, err = s.be.call(ctx, http.MethodPost, endpoint, body)
+		}
+		if err != nil {
+			return 0, err
+		}
+		return s.printDetail(raw)
+	}}, nil
+}
+
+func (s *session) uploadAttachMedia(ctx context.Context, endpoint, path string, hasOffset bool, offsetMS int64, alignSilence bool) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("無法開啟 %s：%w", path, errUnwrapPath(err))
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("無法讀取 %s：%w", path, errUnwrapPath(err))
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, usagef("%s 不是一般檔案。", path)
+	}
+
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	contentType := mw.FormDataContentType()
+	go func() {
+		var werr error
+		defer func() {
+			if werr != nil {
+				_ = pw.CloseWithError(werr)
+				return
+			}
+			if cerr := mw.Close(); cerr != nil {
+				_ = pw.CloseWithError(cerr)
+				return
+			}
+			_ = pw.Close()
+		}()
+		if hasOffset {
+			if werr = mw.WriteField("offset_ms", strconv.FormatInt(offsetMS, 10)); werr != nil {
+				return
+			}
+		}
+		if alignSilence {
+			if werr = mw.WriteField("align_silence", "true"); werr != nil {
+				return
+			}
+		}
+		fw, err := mw.CreateFormFile("file", filepath.Base(path))
+		if err != nil {
+			werr = err
+			return
+		}
+		if _, err := io.Copy(fw, f); err != nil {
+			werr = err
+			return
+		}
+	}()
+	raw, _, err := s.be.callStream(ctx, http.MethodPost, endpoint, contentType, pr)
+	_ = pr.Close()
+	return raw, err
 }

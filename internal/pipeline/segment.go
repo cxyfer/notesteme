@@ -147,7 +147,15 @@ func (p *Pipeline) planContext(ctx context.Context, r *store.Repo, it store.Item
 	}
 	sc.Platform = it.Platform
 	sc.PlatformChapters = platformChapterCount(it)
-	sc.AudioOnly = it.Platform == source.PlatformPodcast || it.Platform == source.PlatformSubtitle || (it.Platform == source.PlatformLocal && it.MediaKind == "audio")
+	if it.Platform == source.PlatformSubtitle {
+		if am, ok := readAttachedMedia(it.Metadata); ok {
+			sc.AudioOnly = !am.HasVideo
+		} else {
+			sc.AudioOnly = true
+		}
+	} else {
+		sc.AudioOnly = it.Platform == source.PlatformPodcast || (it.Platform == source.PlatformLocal && it.MediaKind == "audio")
+	}
 	sc.ManualCaptions, err = manualCaptions(ctx, r, it.ID)
 	return sc, err
 }
@@ -787,7 +795,11 @@ type silenceFinder struct {
 
 // newSilenceFinder 依 split_timing_audio 建立：never 時永遠不下載音訊，段內切分直接插值（SEG-R9）。
 func newSilenceFinder(p *Pipeline, it store.Item, ts TimingSettings, untilMS int64) *silenceFinder {
-	enabled := ts.SplitTimingAudio == SplitAudioAuto && it.Platform != source.PlatformSubtitle
+	hasMedia := it.Platform != source.PlatformSubtitle
+	if it.Platform == source.PlatformSubtitle {
+		_, hasMedia = readAttachedMedia(it.Metadata)
+	}
+	enabled := ts.SplitTimingAudio == SplitAudioAuto && hasMedia
 	return &silenceFinder{p: p, it: it, enabled: enabled, untilMS: untilMS}
 }
 
@@ -801,7 +813,31 @@ func (f *silenceFinder) get(ctx context.Context) ([]media.Silence, error) {
 		return nil, nil
 	}
 	p := f.p
-	src := audioSourceFor(Deps{Store: p.st, DataDir: p.dataDir, YouTube: p.yt, HTTP: p.http, Media: p.media, Files: p.files, Version: p.version}, f.it.Platform)
+	effItem := f.it
+	if effItem.Platform == source.PlatformSubtitle {
+		am, ok := readAttachedMedia(effItem.Metadata)
+		if !ok {
+			f.warn = "純字幕項目尚未關聯媒體，段內切分改用字數比例插值。"
+			return nil, nil
+		}
+		switch am.Kind {
+		case AttachedKindLocal, AttachedKindUpload:
+			effItem.Platform = source.PlatformLocal
+			effItem.SourcePath = am.Path
+			effItem.ExternalID = ""
+		case AttachedKindYouTube:
+			effItem.Platform = source.PlatformYouTube
+			effItem.ExternalID = am.ExternalID
+			effItem.URL = am.URL
+		case AttachedKindBilibili:
+			effItem.Platform = source.PlatformBilibili
+		case AttachedKindPodcast:
+			effItem.Platform = source.PlatformPodcast
+		default:
+			effItem.Platform = am.Platform
+		}
+	}
+	src := audioSourceFor(Deps{Store: p.st, DataDir: p.dataDir, YouTube: p.yt, HTTP: p.http, Media: p.media, Files: p.files, Version: p.version}, effItem.Platform)
 	if src == nil {
 		f.warn = "這個平台還不支援下載音訊，段內切分改用字數比例插值。"
 		return nil, nil
@@ -816,7 +852,7 @@ func (f *silenceFinder) get(ctx context.Context) ([]media.Silence, error) {
 	if f.dir, err = os.MkdirTemp(tmpRoot, "segment-"); err != nil {
 		return nil, err
 	}
-	path, _, err := src.fetch(ctx, f.it, f.dir)
+	path, _, err := src.fetch(ctx, effItem, f.dir)
 	if err == nil {
 		f.sils, err = p.media.Silences(ctx, path, 0, float64(f.untilMS)/1000+1)
 	}

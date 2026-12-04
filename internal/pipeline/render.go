@@ -548,11 +548,23 @@ func previewFailureMsg(err error) string {
 
 // previewVideo 回傳可以抽幀的影片檔路徑（已解析的絕對路徑）；沒有可用的影片時回傳空字串，改用合成畫布。
 func (p *Pipeline) previewVideo(ctx context.Context, it store.Item) string {
-	if it.Platform != source.PlatformLocal || p.files == nil {
+	if p.files == nil {
+		return ""
+	}
+	sourcePath, externalID := it.SourcePath, it.ExternalID
+	switch it.Platform {
+	case source.PlatformLocal:
+	case source.PlatformSubtitle:
+		am, ok := readAttachedMedia(it.Metadata)
+		if !ok || (am.Kind != AttachedKindLocal && am.Kind != AttachedKindUpload) || !am.HasVideo {
+			return ""
+		}
+		sourcePath, externalID = am.Path, ""
+	default:
 		return ""
 	}
 	a := localAdapter{files: p.files, media: p.media, dataDir: p.dataDir}
-	f, abs, err := a.open(it.SourcePath, it.ExternalID)
+	f, abs, err := a.open(sourcePath, externalID)
 	if err != nil {
 		return ""
 	}

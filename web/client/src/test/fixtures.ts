@@ -61,6 +61,7 @@ export function detail(it: Item, stages: Stage[] = []): Detail {
     better_source: null,
     imported_from: null,
     hub_origin: null,
+    attached_media: null,
   };
 }
 

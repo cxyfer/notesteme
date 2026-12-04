@@ -77,6 +77,7 @@ import {
   type ItemTab,
 } from "./search";
 import { CancelDialog, CookieDialog } from "./SmallDialogs";
+import { AttachMediaDialog } from "./AttachMediaDialog";
 import { StagePanel, orderedStages } from "./StagePanel";
 import { HubOrigin } from "../hub/HubOrigin";
 import { HubShares } from "../hub/HubShares";
@@ -389,6 +390,7 @@ function ItemView({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [hubOpen, setHubOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [attachMediaOpen, setAttachMediaOpen] = useState(false);
   const switchExecutor = useMutation({
     mutationFn: (stage: string) =>
       api.post<"/api/items/{id}/switch-executor">(
@@ -536,6 +538,11 @@ function ItemView({
           {title}
         </h1>
         <div className="item__actions">
+          {d.platform === "subtitle" && (
+            <Button onClick={() => setAttachMediaOpen(true)}>
+              {t("item.actions.attachMedia")}
+            </Button>
+          )}
           <Button onClick={() => setRerunFrom("")}>{t("item.actions.rerun")}</Button>
           <a className="button button--outline" href={downloadUrl(id, "srt")} download>
             {t("item.actions.downloadSrt")}
@@ -646,6 +653,24 @@ function ItemView({
             </dd>
           </div>
         )}
+        {d.attached_media && (
+          <div>
+            <dt>{t("item.meta.attachedMedia")}</dt>
+            <dd>
+              {d.attached_media.url ? (
+                <a href={d.attached_media.url} target="_blank" rel="noreferrer noopener">
+                  {t(`item.attachMedia.kinds.${d.attached_media.kind}`, {
+                    defaultValue: d.attached_media.kind,
+                  })}
+                </a>
+              ) : (
+                t(`item.attachMedia.kinds.${d.attached_media.kind}`, {
+                  defaultValue: d.attached_media.kind,
+                })
+              )}
+            </dd>
+          </div>
+        )}
       </dl>
       <HubShares shares={d.hub_shares} />
 
@@ -725,6 +750,7 @@ function ItemView({
             title={title}
             start={search.t}
             onTime={setTime}
+            attachedMedia={d.attached_media}
           />
           <ChapterList chapters={chapters} time={time} onSeek={seek} />
         </div>
@@ -832,6 +858,14 @@ function ItemView({
       />
       <CancelDialog open={cancelOpen} onOpenChange={setCancelOpen} itemId={id} />
       <DeleteDialog open={deleteOpen} onOpenChange={setDeleteOpen} itemId={id} title={title} />
+      {d.platform === "subtitle" && (
+        <AttachMediaDialog
+          open={attachMediaOpen}
+          onOpenChange={setAttachMediaOpen}
+          itemId={id}
+          attachedMedia={d.attached_media}
+        />
+      )}
       {hubOpen && (
         <Suspense fallback={null}>
           <HubShareDialog

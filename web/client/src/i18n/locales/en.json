@@ -591,7 +591,8 @@
       "ytdlpUpdated": "yt-dlp is now {{version}}.",
       "asrNow": "Switched to speech-to-text; no longer waiting for auto captions.",
       "ytdlpRolledBack": "The new yt-dlp failed its self-check and was rolled back to {{version}}.",
-      "exportBundle": "Export bundle"
+      "exportBundle": "Export bundle",
+      "attachMedia": "Attach media / Retime…"
     },
     "meta": {
       "channel": "Channel",
@@ -604,7 +605,8 @@
       "source": "Subtitle source",
       "imported": "Imported from a bundle",
       "importedFrom": "Instance {{instance}} (Notesteme {{version}}), imported {{at}}",
-      "unknownInstance": "unknown"
+      "unknownInstance": "unknown",
+      "attachedMedia": "Attached media"
     },
     "band": {
       "label": "Time ribbon: playback position",
@@ -647,8 +649,42 @@
       "frameTitle": "Player: {{title}}",
       "mediaLabel": "Media: {{title}}",
       "mediaUnavailable": "This file can't be played: it may have moved, or the browser doesn't support its format. You can still read the subtitles.",
+      "subtitleNoMedia": "No media is attached yet. Click \"Attach media / Retime…\" above to attach a local file or video URL.",
       "reloadFallback": "The player isn't responding; clicking a line reloads it at that time.",
       "openBilibiliAt": "Open {{time}} on Bilibili"
+    },
+    "attachMedia": {
+      "title": "Attach media and retime subtitles",
+      "description": "Attach a local, uploaded, or online media source to a standalone subtitle item, and optionally shift or silence-align all current subtitle variants.",
+      "modeLabel": "Source or action",
+      "modes": {
+        "upload": "Upload file",
+        "path": "Local path",
+        "url": "Video URL",
+        "retime": "Retime only"
+      },
+      "fileLabel": "Choose a video or audio file",
+      "pathLabel": "File path on server",
+      "pathPlaceholder": "/media/talk.mp4",
+      "urlLabel": "Video URL (YouTube or Bilibili)",
+      "urlPlaceholder": "https://www.youtube.com/watch?v=...",
+      "offsetLabel": "Time offset (ms, optional)",
+      "offsetPlaceholder": "0 (positive delays, negative advances)",
+      "offsetHint": "Applies to all current subtitle variants; times below 0 clamp to 0 while keeping cue order.",
+      "alignLabel": "Align to audio silence boundaries (±500ms)",
+      "alignDisabledHint": "Silence alignment is only supported for local or uploaded media files.",
+      "submitAttach": "Attach media",
+      "submitRetime": "Apply retime",
+      "done": "Media attached.",
+      "retimeDone_one": "Retimed {{count}} subtitle artifact.",
+      "retimeDone_other": "Retimed {{count}} subtitle artifacts.",
+      "kinds": {
+        "local": "Local file",
+        "upload": "Uploaded file",
+        "youtube": "YouTube",
+        "bilibili": "Bilibili",
+        "podcast": "Podcast"
+      }
     },
     "cues": {
       "title": "Subtitles",

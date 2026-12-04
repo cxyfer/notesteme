@@ -159,6 +159,9 @@ var messages = map[string]translation{
 	"item：找不到這部影音。":                       {"item：找不到这个媒体。", "item: this item was not found."},
 	"at：不是正確的時間。":                         {"at：不是正确的时间。", "at: not a valid time."},
 	"item：請指定影音。":                         {"item：请指定媒体。", "item: specify an item."},
+	"請提供 path 或 url（擇一）。":                 {"请提供 path 或 url（二选一）。", "Provide either path or url."},
+	"offset_ms 必須是整數。":                    {"offset_ms 必须是整数。", "offset_ms must be an integer."},
+	"align_silence 必須是布林值。":               {"align_silence 必须是布尔值。", "align_silence must be a boolean."},
 }
 
 // templates 是帶參數的訊息：{0}、{1}… 依序換成參數。key 是穩定的名稱，與 code 無關。

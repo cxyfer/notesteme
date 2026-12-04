@@ -47,6 +47,12 @@ func (p *Pipeline) runMetadata(ctx context.Context, it store.Item, lang Language
 		// 本機檔案的 size 與 mtime：之後的探測用它判斷檔案有沒有被替換。
 		fields["local"] = info.LocalStat
 	}
+	if am, ok := readAttachedMedia(it.Metadata); ok {
+		fields[attachedMediaKey] = am
+		if am.DurationS != nil && *am.DurationS > 0 && (info.DurationS == nil || *am.DurationS > *info.DurationS) {
+			info.DurationS = am.DurationS
+		}
+	}
 	extra, err := json.Marshal(fields)
 	if err != nil {
 		return result{}, err

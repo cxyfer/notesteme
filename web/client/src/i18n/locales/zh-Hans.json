@@ -563,7 +563,8 @@
       "ytdlpUpdated": "yt-dlp 已更新到 {{version}}。",
       "asrNow": "已改用语音转录，不再等待自动字幕。",
       "ytdlpRolledBack": "新版 yt-dlp 自检失败，已回到 {{version}}。",
-      "exportBundle": "导出 bundle"
+      "exportBundle": "导出 bundle",
+      "attachMedia": "关联媒体／对齐时间轴…"
     },
     "meta": {
       "channel": "频道",
@@ -576,7 +577,8 @@
       "source": "字幕来源",
       "imported": "从 bundle 导入",
       "importedFrom": "实例 {{instance}}（Notesteme {{version}}），{{at}} 导入",
-      "unknownInstance": "不明"
+      "unknownInstance": "不明",
+      "attachedMedia": "关联媒体"
     },
     "band": {
       "label": "时间带：播放位置",
@@ -618,8 +620,41 @@
       "frameTitle": "播放器：{{title}}",
       "mediaLabel": "媒体：{{title}}",
       "mediaUnavailable": "无法播放这个文件：文件可能已经移动，或格式浏览器不支持。字幕仍然可以阅读。",
+      "subtitleNoMedia": "尚未关联音视频媒体。可点击上方「关联媒体／对齐时间轴…」补挂本地文件或在线视频。",
       "reloadFallback": "播放器没有响应，点字幕句时会重新加载到那个时间。",
       "openBilibiliAt": "在 Bilibili 打开 {{time}}"
+    },
+    "attachMedia": {
+      "title": "关联媒体与对齐时间轴",
+      "description": "为纯字幕项目关联本地、上传或在线音视频来源，并可同步平移或对齐所有现行字幕版本。",
+      "modeLabel": "来源或操作方式",
+      "modes": {
+        "upload": "上传文件",
+        "path": "本地路径",
+        "url": "在线网址",
+        "retime": "仅调整时间轴"
+      },
+      "fileLabel": "选择视频或音频文件",
+      "pathLabel": "服务器上的文件路径",
+      "pathPlaceholder": "/media/talk.mp4",
+      "urlLabel": "视频网址（YouTube 或 Bilibili）",
+      "urlPlaceholder": "https://www.youtube.com/watch?v=...",
+      "offsetLabel": "时间偏移（毫秒，选填）",
+      "offsetPlaceholder": "0（正值延后，负值提前）",
+      "offsetHint": "应用到所有现行字幕版本，小于 0 的时间会归零并保持顺序不变。",
+      "alignLabel": "按音频静音边界对齐（±500ms）",
+      "alignDisabledHint": "静音对齐只支持本地或上传的媒体文件。",
+      "submitAttach": "关联媒体",
+      "submitRetime": "应用时间轴调整",
+      "done": "已关联媒体。",
+      "retimeDone_other": "已同步对齐 {{count}} 份字幕产出。",
+      "kinds": {
+        "local": "本地文件",
+        "upload": "已上传文件",
+        "youtube": "YouTube",
+        "bilibili": "Bilibili",
+        "podcast": "Podcast"
+      }
     },
     "cues": {
       "title": "字幕",

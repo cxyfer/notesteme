@@ -30,6 +30,8 @@ type localRig struct {
 	svc   *auth.Service
 	st    *store.Store
 	p     *pipeline.Pipeline
+	q     *queue.Queue
+	clk   clock.Clock
 	dir   string // 資料目錄
 	root  string // media_roots 與 inbox 的替身
 	inbox string
@@ -76,7 +78,7 @@ func newLocalRig(t *testing.T, mod func(*Deps)) *localRig {
 	if mod != nil {
 		mod(&d)
 	}
-	r := &localRig{t: t, h: New(d), svc: svc, st: st, p: p, dir: dir, root: root, inbox: inbox}
+	r := &localRig{t: t, h: New(d), svc: svc, st: st, p: p, q: q, clk: clk, dir: dir, root: root, inbox: inbox}
 	req := httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader([]byte(`{"password":"pw"}`)))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

@@ -51,6 +51,8 @@ type Detail struct {
 	// Running 是執行中（running）的步驟（以 stage run ID 為 key）的任務完成數與 provider（LIB-R24）；
 	// 其他狀態的步驟不在其中。
 	Running map[string]RunningStage
+	// AttachedMedia 是純字幕項目事後關聯的影音媒體；沒有關聯時是 nil。
+	AttachedMedia *AttachedMedia
 }
 
 // RunningStage 是執行中步驟的補充說明（LIB-R24）：任務完成數的算法同總覽的 progress（LIB-R21，不含取消的任務），
@@ -162,6 +164,9 @@ func (p *Pipeline) Item(ctx context.Context, id string) (Detail, error) {
 		p.log.WarnContext(ctx, "讀取摘要失敗", "item", id, "error", err)
 	case ok:
 		d.Summary = &sm
+	}
+	if am, ok := readAttachedMedia(it.Metadata); ok {
+		d.AttachedMedia = &am
 	}
 	return d, nil
 }
