@@ -345,6 +345,7 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 	// 2. 組裝內建與設定檔 ASR／字幕來源
 	var (
 		supadataClient pipeline.Supadata
+		supadataPinger providers.Pinger
 		groqClient     pipeline.Groq
 		whisperClient  pipeline.Groq
 		mistralMap     = make(map[string]pipeline.Mistral)
@@ -373,8 +374,7 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 	if supadataEnv != "" || c.services != nil {
 		sc := &supadata.Client{HTTP: c.credHTTP, APIKey: supadataKey}
 		supadataClient = sc
-		asrPingers[supadata.ID] = sc
-		asrKeys[supadata.ID] = supadataKey
+		supadataPinger = sc
 	}
 
 	// 內建 Groq
@@ -807,8 +807,8 @@ func (c *ProviderCoordinator) buildSnapshotIn(
 			},
 			ScopeVersion: 0,
 		},
-		Pinger:      asrPingers[supadata.ID],
-		ResolvedKey: asrKeys[supadata.ID],
+		Pinger:      supadataPinger,
+		ResolvedKey: supadataKey,
 	})
 
 	// DB providers（LLM 與 ASR）；若因開放中 Batch 暫緩遮蔽，覆蓋同 (Kind, ID) 之既有項目避免重複列。

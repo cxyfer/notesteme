@@ -695,3 +695,66 @@ printf 'fake-audio-payload' > "$last"
 		t.Fatalf("Fix #4：清理 DB 紀錄後應回到 config_file 定義：got BaseURL=%q want=%q", afterCfg.BaseURL, cfgLLMSrv.URL)
 	}
 }
+
+// PR #55 Codex Bot 回歸測試：設定檔定義同名 HTTP ASR provider「supadata」時，不得覆蓋內建 transcript「supadata」的測試連線 client 與金鑰。
+func TestSupadataTranscriptIsolatedFromSameNamedASR(t *testing.T) {
+	ctx := context.Background()
+	var asrPingHits atomic.Int32
+	asrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asrPingHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"whisper-1"}]}`))
+	}))
+	defer asrSrv.Close()
+
+	env := testEnv(t)
+	env.Net = netguard.SystemDeps()
+	env.Test.ManualWorker = true
+	// 只設定同名 ASR 的專屬環境變數？注意 NOTESTEME_SUPADATA_API_KEY 共用變數名稱，因此改用 config_file mistral/openai-compatible 並明確不設 supadata key，
+	// 驗證 asrPingers["supadata"] 指向 asrSrv 時，transcript 端點絕不會命中 asrSrv！
+	cfgPath := filepath.Join(filepath.Dir(env.Vars["NOTESTEME_CONFIG"]), "notesteme.yaml")
+	cfgYAML := `network:
+  allow_private: ["127.0.0.1/32"]
+asr:
+  providers:
+    supadata:
+      type: openai-compatible
+      base_url: ` + asrSrv.URL + `
+`
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env.Vars["NOTESTEME_CONFIG"] = cfgPath
+
+	srv, err := StartServer(ctx, env)
+	if err != nil {
+		t.Fatalf("StartServer: %v", err)
+	}
+	defer func() { _ = srv.Shutdown(ctx) }()
+	baseURL := "http://" + srv.Addr()
+	cookie, csrf := loginOwner(t, baseURL)
+
+	// transcript 端點（supadata?kind=transcript）未設 Supadata key 時必回 409 needs_action，且絕不可命中同名 ASR 的 asrSrv
+	code, raw := doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers/supadata/test?kind=transcript", "")
+	if code != http.StatusConflict {
+		t.Fatalf("supadata?kind=transcript 無金鑰應回 409 needs_action，得到 %d %s", code, raw)
+	}
+	if asrPingHits.Load() != 0 {
+		t.Fatalf("supadata?kind=transcript 不應打到同名 ASR 端點，hits=%d", asrPingHits.Load())
+	}
+	// 同名 ASR 測試設定 openai key（假設無 supadata key 時同樣回 409），但若設好 services.supadata key，
+	// 測 supadata?kind=asr 必命中 asrSrv，而 transcript 仍使用獨立 Supadata client（不打到 asrSrv）。
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPut, "/api/settings/services", `{"providers":{"supadata":{"api_key":"sk-supadata-test-1234"}}}`)
+	if code != http.StatusOK {
+		t.Fatalf("PUT services supadata = %d %s", code, raw)
+	}
+	code, raw = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers/supadata/test?kind=asr", "")
+	if code != http.StatusOK || asrPingHits.Load() != 1 {
+		t.Fatalf("supadata?kind=asr 應命中 asrSrv 並回 200，got %d %s hits=%d", code, raw, asrPingHits.Load())
+	}
+	// 再測 transcript：Supadata 官方網址不在 127.0.0.1 allowlist，絕不可誤打 asrSrv（hits 維持 1）
+	_, _ = doAuthedJSON(t, baseURL, cookie, csrf, http.MethodPost, "/api/providers/supadata/test?kind=transcript", "")
+	if asrPingHits.Load() != 1 {
+		t.Fatalf("supadata?kind=transcript 測試連線誤打到同名 ASR 端點，hits=%d（預期維持 1）", asrPingHits.Load())
+	}
+}

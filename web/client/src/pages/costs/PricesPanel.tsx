@@ -10,6 +10,7 @@ import { fieldErrorsOf } from "../../api/fieldErrors";
 import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import type { ProviderKind } from "../../api/useProviderModels";
+import { useProvidersCatalog } from "../../api/useProviders";
 import {
   Button,
   Dialog,
@@ -196,12 +197,9 @@ function PriceDialog({
   onSaved: () => Promise<void>;
 }) {
   const { t } = useTranslation();
+  const catalogQuery = useProvidersCatalog();
   const [unit, setUnit] = useState<string>(initial.unit_type ?? "input_mtok");
-  const [provider, setProvider] = useState(
-    (initial.unit_type ?? "input_mtok") === "audio_hour" && initial.provider?.trim() === "whisper-1"
-      ? "openai"
-      : (initial.provider ?? ""),
-  );
+  const [provider, setProvider] = useState(initial.provider ?? "");
   const [model, setModel] = useState(initial.model ?? "");
   const [usd, setUsd] = useState(initial.usd_per_unit != null ? String(initial.usd_per_unit) : "");
   // 已有單價時先確認「舊價 → 新價」再送出
@@ -221,12 +219,21 @@ function PriceDialog({
     return out;
   }, [prices, unit]);
 
-  // 計價鍵分離（Issue #50）：ASR whisper-1 實際以 provider="openai" 記帳；
-  // 查詢模型清單時，audio_hour + openai 對應至 (provider="whisper-1", kind="asr")。
+  // 計價鍵分離（Issue #50）：內建或 openai-compatible 的 ASR whisper-1 實際以 provider="openai" 記帳；
+  // 若 whisper-1 在設定檔改為 mistral 等非 openai-compatible 類型，後端直接以 "whisper-1" 記帳，不可改寫為 "openai"。
+  const whisper1Asr = catalogQuery.data?.providers?.find(
+    (p) => p.kind === "asr" && p.id === "whisper-1",
+  );
+  const whisper1UsesOpenAIBilling =
+    whisper1Asr === undefined || whisper1Asr.type === "openai-compatible";
   const billingProvider =
-    unit === "audio_hour" && provider.trim() === "whisper-1" ? "openai" : provider.trim();
+    unit === "audio_hour" && whisper1UsesOpenAIBilling && provider.trim() === "whisper-1"
+      ? "openai"
+      : provider.trim();
   const modelQueryProvider =
-    unit === "audio_hour" && billingProvider === "openai" ? "whisper-1" : billingProvider;
+    unit === "audio_hour" && whisper1UsesOpenAIBilling && billingProvider === "openai"
+      ? "whisper-1"
+      : billingProvider;
 
   const save = useMutation({
     mutationFn: () =>
@@ -282,7 +289,11 @@ function PriceDialog({
           onChange={(e) => {
             const nextUnit = e.target.value;
             setUnit(nextUnit);
-            if (nextUnit === "audio_hour" && provider.trim() === "whisper-1") {
+            if (
+              nextUnit === "audio_hour" &&
+              whisper1UsesOpenAIBilling &&
+              provider.trim() === "whisper-1"
+            ) {
               setProvider("openai");
             }
             setConfirming(false);
@@ -298,7 +309,11 @@ function PriceDialog({
           extraProviders={historicalProviders}
           maxLength={200}
           onChange={(v) => {
-            setProvider(unit === "audio_hour" && v.trim() === "whisper-1" ? "openai" : v);
+            setProvider(
+              unit === "audio_hour" && whisper1UsesOpenAIBilling && v.trim() === "whisper-1"
+                ? "openai"
+                : v,
+            );
             setConfirming(false);
           }}
           error={fe.provider}
