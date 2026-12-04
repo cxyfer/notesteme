@@ -30,7 +30,7 @@ export interface PlayerHandle {
 }
 
 export interface AttachedMediaInfo {
-  kind: "local" | "upload" | "youtube" | "bilibili" | "podcast";
+  kind: "local" | "upload" | "youtube" | "bilibili";
   platform?: string;
   external_id?: string;
   part?: number;
@@ -280,13 +280,13 @@ function BilibiliPlayer(
 }
 
 function MediaPlayer(
-  { itemId, platform, title, start = 0, onTime }: PlayerProps,
+  { itemId, platform, title, start = 0, onTime, attachedMedia }: PlayerProps,
   ref: Ref<PlayerHandle>,
 ) {
   const { t } = useTranslation();
   const el = useRef<HTMLMediaElement | null>(null);
   const [failed, setFailed] = useState(false);
-  const src = apiPath("/api/items/{id}/media", { id: itemId });
+  const src = attachedMedia?.media_url || apiPath("/api/items/{id}/media", { id: itemId });
   useImperativeHandle(ref, () => ({
     seek: (s) => {
       const m = el.current;
@@ -362,16 +362,31 @@ export const Player = forwardRef<PlayerHandle, PlayerProps>(function Player(prop
       );
     }
     if (am.kind === "youtube" || am.platform === "youtube") {
-      return <YouTube ref={ref} {...props} externalId={am.external_id ?? ""} />;
+      return (
+        <YouTube
+          ref={ref}
+          key={`yt:${am.external_id ?? ""}`}
+          {...props}
+          externalId={am.external_id ?? ""}
+        />
+      );
     }
     if (am.kind === "bilibili" || am.platform === "bilibili") {
-      return <Bilibili ref={ref} {...props} externalId={am.external_id ?? ""} part={am.part} />;
+      return (
+        <Bilibili
+          ref={ref}
+          key={`bili:${am.external_id ?? ""}:${am.part ?? 1}`}
+          {...props}
+          externalId={am.external_id ?? ""}
+          part={am.part}
+        />
+      );
     }
-    const mediaPlatform = am.kind === "podcast" || !am.has_video ? "podcast" : "local";
+    const mediaPlatform = !am.has_video ? "podcast" : "local";
     return (
       <Media
         ref={ref}
-        key={`${am.kind}:${am.media_url ?? ""}:${am.has_video}`}
+        key={`media:${am.kind}:${am.media_url ?? ""}:${am.has_video}`}
         {...props}
         platform={mediaPlatform}
       />

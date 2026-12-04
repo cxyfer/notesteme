@@ -38,7 +38,9 @@ function setupSubtitleItem(
 
   const api = mockApi({
     "GET /api/items/{id}": (req) =>
-      req.params.id === "item-sub" ? makeDetail() : apiError(404, "not_found"),
+      req.params.id === "item-sub" || req.params.id === "sub:abc123"
+        ? makeDetail()
+        : apiError(404, "not_found"),
     "GET /api/items/{id}/cues": () => ({
       variant: "segmented",
       lang: "zh-Hant",
@@ -222,5 +224,58 @@ describe("純字幕補掛媒體與時間軸對齊", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "套用時間軸調整" }));
     expect(await screen.findByText("已同步對齊 3 份字幕產出。")).toBeTruthy();
     expect(state.api.calls("POST", "/api/items/item-sub/subtitles/retime")).toHaveLength(2);
+  });
+
+  it("從 sub: 代號路由替換 YouTube 會刷新播放器與快取，並阻擋不安全 URL scheme", async () => {
+    const state = setupSubtitleItem({
+      attached: {
+        kind: "youtube",
+        platform: "youtube",
+        external_id: "oldVideo1111",
+        url: "javascript:alert(1)",
+        has_video: true,
+      },
+      routes: {
+        "POST /api/items/{id}/media": () => {
+          state.setAttached({
+            kind: "youtube",
+            platform: "youtube",
+            external_id: "newVideo2222",
+            url: "https://youtu.be/newVideo2222",
+            has_video: true,
+          });
+          return {
+            attached_media: {
+              kind: "youtube",
+              platform: "youtube",
+              external_id: "newVideo2222",
+              url: "https://youtu.be/newVideo2222",
+              has_video: true,
+            },
+          };
+        },
+      },
+    });
+    signIn();
+    const { container } = renderRoute("/items/sub:abc123");
+
+    await waitFor(() => {
+      expect(container.querySelector("iframe")?.src).toContain("embed/oldVideo1111");
+    });
+    expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "關聯媒體／對齊時間軸…" }));
+    const dialog = await screen.findByRole("dialog", { name: "關聯媒體與對齊時間軸" });
+    await userEvent.click(within(dialog).getByRole("radio", { name: "線上網址" }));
+    await userEvent.type(
+      within(dialog).getByLabelText("影片網址（YouTube 或 Bilibili）"),
+      "https://youtu.be/newVideo2222",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "關聯媒體" }));
+
+    await waitFor(() => {
+      expect(container.querySelector("iframe")?.src).toContain("embed/newVideo2222");
+    });
+    expect(container.querySelector('a[href="https://youtu.be/newVideo2222"]')).not.toBeNull();
   });
 });

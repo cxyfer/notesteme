@@ -407,9 +407,9 @@ func (r *Repo) MarkArtifactCorrupt(ctx context.Context, id string) (bool, error)
 	return n == 1, err
 }
 
-// UpdateTranscriptMetrics 在交易中更新現有字幕產出的 sha256、size 與 timings_json。
+// UpdateTranscriptMetrics 在交易中更新現有字幕產出的 path、sha256、size、timings_json 與 retimed_at 標記。
 // 供 retime 等只調整時間軸、保留產出 ID 與版本（不作廢下游 LLM 快取）的操作使用。
-func (r *Repo) UpdateTranscriptMetrics(ctx context.Context, id, sha256 string, size int64, timings []string) error {
+func (r *Repo) UpdateTranscriptMetrics(ctx context.Context, id, path, sha256 string, size int64, timings []string, retimedAt time.Time) error {
 	if r.tx == nil {
 		return errors.New("store: UpdateTranscriptMetrics 必須在交易中呼叫")
 	}
@@ -417,9 +417,27 @@ func (r *Repo) UpdateTranscriptMetrics(ctx context.Context, id, sha256 string, s
 	if err != nil {
 		return err
 	}
+	var provRaw string
+	if err := r.tx.QueryRowContext(ctx, `SELECT provenance_json FROM artifacts WHERE id = ?`, id).Scan(&provRaw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("更新產出 %s：%w", id, ErrNotFound)
+		}
+		return err
+	}
+	provMap := map[string]any{}
+	if provRaw != "" && provRaw != "{}" {
+		if err := json.Unmarshal([]byte(provRaw), &provMap); err != nil || provMap == nil {
+			provMap = map[string]any{}
+		}
+	}
+	provMap["retimed_at"] = retimedAt.UnixMilli()
+	provBytes, err := json.Marshal(provMap)
+	if err != nil {
+		return err
+	}
 	res, err := r.tx.ExecContext(ctx,
-		`UPDATE artifacts SET sha256 = ?, size = ?, timings_json = ? WHERE id = ?`,
-		sha256, size, string(tJSON), id,
+		`UPDATE artifacts SET path = ?, sha256 = ?, size = ?, timings_json = ?, provenance_json = ? WHERE id = ?`,
+		path, sha256, size, string(tJSON), string(provBytes), id,
 	)
 	if err != nil {
 		return err

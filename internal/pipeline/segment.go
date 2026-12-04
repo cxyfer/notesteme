@@ -150,6 +150,9 @@ func (p *Pipeline) planContext(ctx context.Context, r *store.Repo, it store.Item
 	if it.Platform == source.PlatformSubtitle {
 		if am, ok := readAttachedMedia(it.Metadata); ok {
 			sc.AudioOnly = !am.HasVideo
+			if am.HasVideo && am.Kind != AttachedKindYouTube && am.Kind != AttachedKindLocal && am.Kind != AttachedKindUpload {
+				sc.FramesUnsupported = true
+			}
 		} else {
 			sc.AudioOnly = true
 		}
@@ -831,10 +834,14 @@ func (f *silenceFinder) get(ctx context.Context) ([]media.Silence, error) {
 			effItem.URL = am.URL
 		case AttachedKindBilibili:
 			effItem.Platform = source.PlatformBilibili
-		case AttachedKindPodcast:
-			effItem.Platform = source.PlatformPodcast
+			effItem.ExternalID = am.ExternalID
+			effItem.Part = am.Part
+			effItem.URL = am.URL
 		default:
 			effItem.Platform = am.Platform
+			effItem.ExternalID = am.ExternalID
+			effItem.Part = am.Part
+			effItem.URL = am.URL
 		}
 	}
 	src := audioSourceFor(Deps{Store: p.st, DataDir: p.dataDir, YouTube: p.yt, HTTP: p.http, Media: p.media, Files: p.files, Version: p.version}, effItem.Platform)

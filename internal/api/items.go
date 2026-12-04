@@ -144,7 +144,7 @@ type ItemDetail struct {
 
 // ItemAttachedMedia 是純字幕項目事後關聯的影音媒體（給前端播放器與 UI 顯示使用，不含伺服器檔案路徑）。
 type ItemAttachedMedia struct {
-	Kind       string `json:"kind" enum:"local,upload,youtube,bilibili,podcast" doc:"關聯媒體來源種類：local、upload、youtube、bilibili 或 podcast"`
+	Kind       string `json:"kind" enum:"local,upload,youtube,bilibili" doc:"關聯媒體來源種類：local、upload、youtube 或 bilibili"`
 	Platform   string `json:"platform,omitempty" doc:"關聯媒體所屬平台"`
 	ExternalID string `json:"external_id,omitempty" doc:"外部平台的影片 ID"`
 	Part       int    `json:"part,omitempty" doc:"Bilibili 的分P"`
@@ -748,7 +748,11 @@ func toDetail(d pipeline.Detail) ItemDetail {
 			HasVideo:   am.HasVideo,
 		}
 		if am.Kind == pipeline.AttachedKindLocal || am.Kind == pipeline.AttachedKindUpload {
-			view.MediaURL = "/api/items/" + d.Item.ID + "/media"
+			mediaURL := "/api/items/" + d.Item.ID + "/media"
+			if len(am.SHA256) >= 12 {
+				mediaURL += "?v=" + am.SHA256[:12]
+			}
+			view.MediaURL = mediaURL
 		}
 		out.AttachedMedia = view
 	}

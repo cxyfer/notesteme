@@ -89,7 +89,7 @@ func TestAttachMediaLocalUploadURLAndStreamRange(t *testing.T) {
 	if det.Platform != "subtitle" || !strings.HasPrefix(det.Ref, "sub:") {
 		t.Errorf("platform/ref 應維持不變：%s %s", det.Platform, det.Ref)
 	}
-	if det.AttachedMedia == nil || det.AttachedMedia.Kind != "local" || !det.AttachedMedia.HasVideo || det.AttachedMedia.MediaURL != "/api/items/"+id+"/media" {
+	if det.AttachedMedia == nil || det.AttachedMedia.Kind != "local" || !det.AttachedMedia.HasVideo || !strings.HasPrefix(det.AttachedMedia.MediaURL, "/api/items/"+id+"/media?v=") {
 		t.Fatalf("AttachedMedia = %+v", det.AttachedMedia)
 	}
 
@@ -120,7 +120,7 @@ func TestAttachMediaLocalUploadURLAndStreamRange(t *testing.T) {
 		t.Fatalf("multipart /media = %d %s", upRec.Code, upRec.Body)
 	}
 	upDet := decode[ItemDetail](t, upRec)
-	if upDet.AttachedMedia == nil || upDet.AttachedMedia.Kind != "upload" || upDet.AttachedMedia.HasVideo {
+	if upDet.AttachedMedia == nil || upDet.AttachedMedia.Kind != "upload" || upDet.AttachedMedia.HasVideo || upDet.AttachedMedia.MediaURL == det.AttachedMedia.MediaURL {
 		t.Fatalf("upload AttachedMedia = %+v", upDet.AttachedMedia)
 	}
 	// GET /api/items/{id} 也帶出 attached_media。

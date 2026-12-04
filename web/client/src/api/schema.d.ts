@@ -3097,10 +3097,10 @@ export interface components {
       /** @description 是否含有影像串流 */
       has_video: boolean;
       /**
-       * @description 關聯媒體來源種類：local、upload、youtube、bilibili 或 podcast
+       * @description 關聯媒體來源種類：local、upload、youtube 或 bilibili
        * @enum {string}
        */
-      kind: "local" | "upload" | "youtube" | "bilibili" | "podcast";
+      kind: "local" | "upload" | "youtube" | "bilibili";
       /** @description 本機或上傳媒體的串流路徑（/api/items/{id}/media） */
       media_url?: string;
       /**

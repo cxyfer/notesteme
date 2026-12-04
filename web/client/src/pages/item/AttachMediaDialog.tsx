@@ -50,9 +50,10 @@ export function AttachMediaDialog({
   const offsetValid = offsetText.trim() === "" || Number.isInteger(Number(offsetText.trim()));
 
   const invalidateItem = () => {
-    void qc.invalidateQueries({ queryKey: queryKeys.items.detail(itemId) });
+    void qc.invalidateQueries({ queryKey: queryKeys.items.details() });
     void qc.invalidateQueries({ queryKey: queryKeys.items.cuesOf(itemId) });
     void qc.invalidateQueries({ queryKey: queryKeys.items.artifacts(itemId) });
+    void qc.invalidateQueries({ queryKey: queryKeys.items.allNotes() });
     void qc.invalidateQueries({ queryKey: queryKeys.items.lists() });
   };
 
@@ -128,6 +129,9 @@ export function AttachMediaDialog({
   })();
 
   const handleOpenChange = (next: boolean) => {
+    if (!next && submit.isPending) {
+      return;
+    }
     if (!next) {
       submit.reset();
     }
@@ -171,7 +175,9 @@ export function AttachMediaDialog({
                 role="radio"
                 className="segmented__option"
                 aria-checked={mode === m.key}
+                disabled={submit.isPending}
                 onClick={() => {
+                  if (submit.isPending) return;
                   setMode(m.key);
                   submit.reset();
                 }}

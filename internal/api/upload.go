@@ -383,7 +383,7 @@ func safeExt(name string) string {
 
 // uploadAttachMedia 處理 multipart POST /api/items/{id}/media：
 // scope → Content-Length → 目標檢查（純字幕、非垃圾桶）→ 並行名額 → MaxBytesReader + 閒置逾時 →
-// 寫入暫存檔並算 sha256 → ffprobe 驗證後移至 <data>/uploads/<id>/media/<cleanName>（0600）→ 入庫與可選時間軸對齊。
+// 寫入暫存檔並算 sha256 → ffprobe 驗證後移至 <data>/uploads/<id>/<cleanName>（0600）→ 入庫與可選時間軸對齊。
 func (rt *routes) uploadAttachMedia(w http.ResponseWriter, r *http.Request, rawID string, limit int64) {
 	ctx := r.Context()
 	if err := requireScope(ctx, auth.ScopeIngest); err != nil {

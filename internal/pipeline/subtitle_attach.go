@@ -2,8 +2,6 @@ package pipeline
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,9 +9,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/media"
@@ -32,7 +32,11 @@ const (
 	AttachedKindUpload   = "upload"
 	AttachedKindYouTube  = "youtube"
 	AttachedKindBilibili = "bilibili"
-	AttachedKindPodcast  = "podcast"
+
+	// CodeRetimeStageActive 表示仍有字幕處理步驟進行中，暫不能重對齊時間軸（409）。
+	CodeRetimeStageActive = "retime_stage_active"
+	// CodeRetimeConflict 表示產出或關聯媒體在重對齊期間已被並行更新（409）。
+	CodeRetimeConflict = "retime_conflict"
 
 	// silenceSnapWindowMS 是靜音對齊時吸附 cue 邊界的最大視窗（±500ms）。
 	silenceSnapWindowMS int64 = 500
@@ -80,6 +84,10 @@ func withAttachedMedia(metadata json.RawMessage, am AttachedMedia) (json.RawMess
 	}
 	m[attachedMediaKey] = b
 	return json.Marshal(m)
+}
+
+func attachedMediaEqual(a, b AttachedMedia) bool {
+	return reflect.DeepEqual(a, b)
 }
 
 // CheckAttachMediaTarget 驗證目標項目存在、不在垃圾桶中，且為純字幕項目（PlatformSubtitle）。
@@ -214,8 +222,8 @@ func (p *Pipeline) AttachLocalMedia(ctx context.Context, req AttachLocalMediaReq
 	return p.commitAttachedAndMaybeRetime(ctx, req.ItemID, am, req.OffsetMS, req.AlignSilence)
 }
 
-// AttachUploadMedia 驗證暫存上傳檔（ffprobe）並存至 <data>/uploads/<id>/media/<cleanName>（0600），
-// 再關聯到純字幕項目，視需要同時調整字幕時間軸。
+// AttachUploadMedia 驗證暫存上傳檔（ffprobe）並存至兩層路徑 <data>/uploads/<id>/<cleanName>（0600，供備份／還原），
+// 再在單一原子交易內關聯到純字幕項目並視需要調整字幕時間軸。
 func (p *Pipeline) AttachUploadMedia(ctx context.Context, req AttachUploadMediaRequest) (Detail, error) {
 	if !ValidUploadName(req.Name) {
 		return Detail{}, invalidf("檔名不正確。")
@@ -238,20 +246,22 @@ func (p *Pipeline) AttachUploadMedia(ctx context.Context, req AttachUploadMediaR
 		return Detail{}, &UpstreamError{Msg: upstreamProbeMsg(err), Err: err}
 	}
 
-	mediaDir := filepath.Join(p.dataDir, "uploads", it.ID, "media")
-	if err := os.MkdirAll(mediaDir, 0o700); err != nil {
+	uploadDir := filepath.Join(p.dataDir, "uploads", it.ID)
+	if err := os.MkdirAll(uploadDir, dirPerm); err != nil {
 		return Detail{}, err
 	}
-	cleanName := uniqueMediaFilename(mediaDir, sanitizeMediaName(req.Name))
-	destPath := filepath.Join(mediaDir, cleanName)
-	if err := moveFile(req.TmpPath, destPath); err != nil {
+	cleanName, destPath, err := reserveAndSaveUpload(uploadDir, req.Name, req.TmpPath)
+	if err != nil {
 		return Detail{}, err
 	}
-	if err := os.Chmod(destPath, 0o600); err != nil {
-		_ = os.Remove(destPath)
-		return Detail{}, err
-	}
-	relPath := filepath.ToSlash(filepath.Join("uploads", it.ID, "media", cleanName))
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(destPath)
+		}
+	}()
+
+	relPath := filepath.ToSlash(filepath.Join("uploads", it.ID, cleanName))
 	am := AttachedMedia{
 		Kind:      AttachedKindUpload,
 		Path:      relPath,
@@ -262,14 +272,9 @@ func (p *Pipeline) AttachUploadMedia(ctx context.Context, req AttachUploadMediaR
 	}
 	d, err := p.commitAttachedAndMaybeRetime(ctx, it.ID, am, req.OffsetMS, req.AlignSilence)
 	if err != nil {
-		// 若尚未寫入資料庫（commit 失敗），移除新建的上傳檔；若僅 retime 失敗則媒體已關聯，保留檔案。
-		if cur, rerr := p.st.Read().ItemByID(ctx, it.ID); rerr == nil {
-			if curAM, ok := readAttachedMedia(cur.Metadata); !ok || curAM.Path != relPath {
-				_ = os.Remove(destPath)
-			}
-		}
 		return Detail{}, err
 	}
+	committed = true
 	return d, nil
 }
 
@@ -338,7 +343,25 @@ func (p *Pipeline) AttachURLMedia(ctx context.Context, req AttachURLMediaRequest
 }
 
 func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID string, am AttachedMedia, offsetMS *int64, alignSilence bool) (Detail, error) {
-	var prevUploadPath string
+	needRetime := alignSilence || (offsetMS != nil && *offsetMS != 0)
+	var plan *retimePlan
+	if needRetime {
+		it, err := p.CheckAttachMediaTarget(ctx, itemID)
+		if err != nil {
+			return Detail{}, err
+		}
+		var off int64
+		if offsetMS != nil {
+			off = *offsetMS
+		}
+		plan, err = p.prepareRetime(ctx, it, off, alignSilence, &am)
+		if err != nil {
+			return Detail{}, err
+		}
+		defer plan.cleanupOnAbort()
+	}
+
+	var prevUploadPath, origSourcePath string
 	if err := p.st.Tx(ctx, func(r *store.Repo) error {
 		cur, err := r.ItemByID(ctx, itemID)
 		if err != nil {
@@ -350,8 +373,14 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 		if cur.Platform != source.PlatformSubtitle {
 			return invalidf("只有純字幕項目可以關聯媒體。")
 		}
+		origSourcePath = cur.SourcePath
 		if prev, ok := readAttachedMedia(cur.Metadata); ok && prev.Kind == AttachedKindUpload && prev.Path != "" && prev.Path != am.Path {
 			prevUploadPath = prev.Path
+		}
+		if plan != nil {
+			if err := applyRetimeTx(ctx, r, cur.ID, plan); err != nil {
+				return err
+			}
 		}
 		metaJSON, err := withAttachedMedia(cur.Metadata, am)
 		if err != nil {
@@ -364,27 +393,33 @@ func (p *Pipeline) commitAttachedAndMaybeRetime(ctx context.Context, itemID stri
 	}); err != nil {
 		return Detail{}, err
 	}
-	if prevUploadPath != "" && p.dataDir != "" {
-		// 僅刪除 <data>/uploads/<id>/media/ 底下的舊上傳檔。
-		prefix := filepath.ToSlash(filepath.Join("uploads", itemID, "media")) + "/"
-		if strings.HasPrefix(prevUploadPath, prefix) {
-			_ = os.Remove(filepath.Join(p.dataDir, filepath.FromSlash(prevUploadPath)))
-		}
+
+	if plan != nil {
+		plan.commitCleanup()
 	}
-	if alignSilence || (offsetMS != nil && *offsetMS != 0) {
-		if _, err := p.RetimeSubtitles(ctx, RetimeRequest{
-			ItemID:       itemID,
-			OffsetMS:     offsetMS,
-			AlignSilence: alignSilence,
-		}); err != nil {
-			return Detail{}, err
-		}
+	if prevUploadPath != "" && prevUploadPath != origSourcePath && p.dataDir != "" {
+		p.removeAttachedUpload(itemID, prevUploadPath)
 	}
 	return p.Item(ctx, itemID)
 }
 
+func (p *Pipeline) removeAttachedUpload(itemID, relPath string) {
+	// 僅刪除 <data>/uploads/<id>/<name>（兩層路徑）底下的舊上傳媒體；備份快照期間延後刪除。
+	clean := filepath.ToSlash(filepath.Clean(relPath))
+	prefix := "uploads/" + itemID + "/"
+	if !strings.HasPrefix(clean, prefix) || strings.Contains(clean[len(prefix):], "/") {
+		return
+	}
+	abs := filepath.Join(p.dataDir, filepath.FromSlash(clean))
+	if p.uploadHolds.deferUploadFile(abs) {
+		return
+	}
+	_ = os.Remove(abs)
+}
+
 // RetimeSubtitles 在單一原子交易內同步平移／靜音對齊純字幕項目所有現行的 transcript 變體
-// （source、normalized、segmented、corrected、translated、proofread 等），並同步更新產出 sha256、大小與搜尋索引。
+// （source、normalized、segmented、corrected、translated、proofread 等），先寫入新的不可變產出檔，
+// 再於交易內切換 path／sha256／size／timings_json／retimed_at 與全文搜尋索引，最後清理舊檔。
 func (p *Pipeline) RetimeSubtitles(ctx context.Context, req RetimeRequest) (RetimeResult, error) {
 	if req.OffsetMS == nil && !req.AlignSilence {
 		return RetimeResult{}, invalidf("請指定 offset_ms 或啟用 align_silence。")
@@ -408,12 +443,104 @@ func (p *Pipeline) RetimeSubtitles(ctx context.Context, req RetimeRequest) (Reti
 		return RetimeResult{}, invalidf("只有純字幕項目可以重新對齊時間軸。")
 	}
 
-	arts, err := p.st.Read().CurrentArtifacts(ctx, it.ID, "transcript")
+	plan, err := p.prepareRetime(ctx, it, offsetMS, req.AlignSilence, nil)
 	if err != nil {
 		return RetimeResult{}, err
 	}
+	defer plan.cleanupOnAbort()
+
+	if err := p.st.Tx(ctx, func(r *store.Repo) error {
+		curItem, err := r.ItemByID(ctx, it.ID)
+		if err != nil {
+			return err
+		}
+		if curItem.DeletedAt != nil {
+			return &InTrashError{ItemID: curItem.ID}
+		}
+		if curItem.Platform != source.PlatformSubtitle {
+			return invalidf("只有純字幕項目可以重新對齊時間軸。")
+		}
+		if plan.checkAttached {
+			curAM, ok := readAttachedMedia(curItem.Metadata)
+			if !ok || !attachedMediaEqual(curAM, plan.wantAM) {
+				return &TaskStateError{Code: CodeRetimeConflict, Msg: "關聯媒體在時間軸對齊期間已被更新，請重試。"}
+			}
+		}
+		return applyRetimeTx(ctx, r, curItem.ID, plan)
+	}); err != nil {
+		return RetimeResult{}, err
+	}
+
+	plan.commitCleanup()
+
+	res := RetimeResult{
+		ItemID:       it.ID,
+		OffsetMS:     offsetMS,
+		AlignSilence: req.AlignSilence,
+		UpdatedCount: len(plan.prep),
+		Artifacts:    make([]string, 0, len(plan.prep)),
+	}
+	seenVar := map[string]bool{}
+	for _, pr := range plan.prep {
+		res.Artifacts = append(res.Artifacts, pr.art.ID)
+		if !seenVar[pr.art.Variant] {
+			seenVar[pr.art.Variant] = true
+			res.Variants = append(res.Variants, pr.art.Variant)
+		}
+	}
+	return res, nil
+}
+
+type preparedRetimeArt struct {
+	art     store.Artifact
+	oldPath string
+	newRel  string
+	newPath string
+	newSHA  string
+	newSize int64
+	timings []string
+}
+
+type retimePlan struct {
+	artDir        string
+	prep          []preparedRetimeArt
+	wantSHAs      map[string]string
+	checkAttached bool
+	wantAM        AttachedMedia
+	committed     bool
+}
+
+func (pl *retimePlan) cleanupOnAbort() {
+	if pl.committed {
+		return
+	}
+	for _, pr := range pl.prep {
+		if pr.newPath != "" {
+			_ = os.Remove(pr.newPath)
+		}
+	}
+}
+
+func (pl *retimePlan) commitCleanup() {
+	pl.committed = true
+	if d, err := os.Open(pl.artDir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	for _, pr := range pl.prep {
+		if pr.oldPath != "" && pr.oldPath != pr.newPath {
+			_ = os.Remove(pr.oldPath)
+		}
+	}
+}
+
+func (p *Pipeline) prepareRetime(ctx context.Context, it store.Item, offsetMS int64, alignSilence bool, overrideAM *AttachedMedia) (*retimePlan, error) {
+	arts, err := p.st.Read().CurrentArtifacts(ctx, it.ID, "transcript")
+	if err != nil {
+		return nil, err
+	}
 	if len(arts) == 0 {
-		return RetimeResult{}, ErrNoTranscript
+		return nil, ErrNoTranscript
 	}
 
 	type loadedArt struct {
@@ -425,7 +552,7 @@ func (p *Pipeline) RetimeSubtitles(ctx context.Context, req RetimeRequest) (Reti
 	for _, a := range arts {
 		tr, err := p.readTranscriptArtifact(ctx, a)
 		if err != nil {
-			return RetimeResult{}, err
+			return nil, err
 		}
 		for _, c := range tr.Cues {
 			maxEndMS = max(maxEndMS, max(0, c.EndMS+offsetMS))
@@ -433,17 +560,28 @@ func (p *Pipeline) RetimeSubtitles(ctx context.Context, req RetimeRequest) (Reti
 		loaded = append(loaded, loadedArt{art: a, tr: tr})
 	}
 
-	var silences []media.Silence
-	if req.AlignSilence {
-		am, ok := readAttachedMedia(it.Metadata)
+	var (
+		silences      []media.Silence
+		wantAM        AttachedMedia
+		checkAttached bool
+	)
+	if alignSilence {
+		var am AttachedMedia
+		var ok bool
+		if overrideAM != nil {
+			am, ok = *overrideAM, true
+		} else {
+			am, ok = readAttachedMedia(it.Metadata)
+			wantAM, checkAttached = am, true
+		}
 		if !ok || (am.Kind != AttachedKindLocal && am.Kind != AttachedKindUpload) || am.Path == "" {
-			return RetimeResult{}, invalidf("靜音對齊需要已關聯的本機或上傳影音檔。")
+			return nil, invalidf("靜音對齊需要已關聯的本機或上傳影音檔。")
 		}
 		if p.files == nil {
-			return RetimeResult{}, localError(msgLocalNoFiles, nil)
+			return nil, localError(msgLocalNoFiles, nil)
 		}
 		if p.media == nil {
-			return RetimeResult{}, &UpstreamError{Msg: "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。", Err: errNoMedia}
+			return nil, &UpstreamError{Msg: "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。", Err: errNoMedia}
 		}
 		mediaPath := am.Path
 		if !filepath.IsAbs(mediaPath) {
@@ -453,16 +591,16 @@ func (p *Pipeline) RetimeSubtitles(ctx context.Context, req RetimeRequest) (Reti
 		if err != nil {
 			switch {
 			case errors.Is(err, pathguard.ErrOutsideRoots):
-				return RetimeResult{}, err
+				return nil, err
 			case errors.Is(err, os.ErrNotExist), errors.Is(err, pathguard.ErrNotRegular):
-				return RetimeResult{}, ErrMediaMissing
+				return nil, ErrMediaMissing
 			}
-			return RetimeResult{}, err
+			return nil, err
 		}
 		_ = f.Close()
 		absMedia, err := p.files.Resolve(mediaPath)
 		if err != nil {
-			return RetimeResult{}, err
+			return nil, err
 		}
 		lenS := float64(maxEndMS)/1000 + 1
 		if it.DurationS != nil && float64(*it.DurationS)+1 > lenS {
@@ -477,190 +615,103 @@ func (p *Pipeline) RetimeSubtitles(ctx context.Context, req RetimeRequest) (Reti
 		silences, err = p.media.Silences(ctx, absMedia, 0, lenS)
 		if err != nil {
 			if ctx.Err() != nil {
-				return RetimeResult{}, ctx.Err()
+				return nil, ctx.Err()
 			}
 			if class, ok := errclass.ClassOf(err); ok && class == errclass.ClassNeedsAction {
-				return RetimeResult{}, &UpstreamError{Msg: "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。", Err: err}
+				return nil, &UpstreamError{Msg: "無法執行 ffmpeg，請確認已安裝（可執行 notesteme doctor）。", Err: err}
 			}
-			return RetimeResult{}, &UpstreamError{Msg: "ffmpeg 偵測靜音失敗，請稍後再試。", Err: err}
+			return nil, &UpstreamError{Msg: "ffmpeg 偵測靜音失敗，請稍後再試。", Err: err}
 		}
 	}
 
-	type preparedArt struct {
-		art      store.Artifact
-		destPath string
-		tmpPath  string
-		bakPath  string
-		newSHA   string
-		newSize  int64
-		timings  []string
-		swapped  bool
-	}
 	artDir := filepath.Join(p.dataDir, artifactsDir, it.ID)
 	if err := os.MkdirAll(artDir, dirPerm); err != nil {
-		return RetimeResult{}, err
+		return nil, err
 	}
-	prep := make([]preparedArt, 0, len(loaded))
-	cleanupTmp := func() {
-		for _, pr := range prep {
-			if pr.tmpPath != "" {
-				_ = os.Remove(pr.tmpPath)
-			}
-			if pr.bakPath != "" {
-				_ = os.Remove(pr.bakPath)
-			}
-		}
-	}
-	defer cleanupTmp()
 
+	plan := &retimePlan{
+		artDir:        artDir,
+		prep:          make([]preparedRetimeArt, 0, len(loaded)),
+		wantSHAs:      make(map[string]string, len(loaded)),
+		checkAttached: checkAttached,
+		wantAM:        wantAM,
+	}
 	for _, la := range loaded {
 		tr := la.tr
-		tr.Cues = retimeCues(tr.Cues, offsetMS, req.AlignSilence, silences)
-		tmpFile, err := os.CreateTemp(artDir, artifactTmpPrefix+"retime-"+la.art.ID+"-*")
-		if err != nil {
-			return RetimeResult{}, err
-		}
-		tmpPath := tmpFile.Name()
-		sha, size, werr := writeAndHashCues(tmpFile, tr)
-		if werr != nil {
-			_ = tmpFile.Close()
-			_ = os.Remove(tmpPath)
-			return RetimeResult{}, werr
-		}
-		prep = append(prep, preparedArt{
-			art:      la.art,
-			destPath: filepath.Join(p.dataDir, filepath.FromSlash(la.art.Path)),
-			tmpPath:  tmpPath,
-			newSHA:   sha,
-			newSize:  size,
-			timings:  cueTimings(tr.Cues),
+		tr.Cues = retimeCues(tr.Cues, offsetMS, alignSilence, silences)
+		newID := la.art.ID + "-rt-" + store.NewID()
+		newRel, sha, size, werr := writeArtifactFile(p.dataDir, it.ID, newID, func(w io.Writer) error {
+			return subtitle.RenderCuesJSON(w, tr)
 		})
+		if werr != nil {
+			plan.cleanupOnAbort()
+			return nil, werr
+		}
+		plan.prep = append(plan.prep, preparedRetimeArt{
+			art:     la.art,
+			oldPath: filepath.Join(p.dataDir, filepath.FromSlash(la.art.Path)),
+			newRel:  newRel,
+			newPath: filepath.Join(p.dataDir, filepath.FromSlash(newRel)),
+			newSHA:  sha,
+			newSize: size,
+			timings: cueTimings(tr.Cues),
+		})
+		plan.wantSHAs[la.art.ID] = la.art.SHA256
+	}
+	return plan, nil
+}
+
+var retimeBlockedStages = []string{
+	StageTranscript,
+	StageNormalize,
+	StageSegment,
+	StageCorrect,
+	StageTranslate,
+	StageProofread,
+}
+
+func applyRetimeTx(ctx context.Context, r *store.Repo, itemID string, plan *retimePlan) error {
+	runs, err := r.StageRunsByItem(ctx, itemID)
+	if err != nil {
+		return err
+	}
+	latest := latestRuns(runs)
+	for _, st := range retimeBlockedStages {
+		if sr, ok := latest[st]; ok && !stageStopped(sr.Status) {
+			return &TaskStateError{Code: CodeRetimeStageActive, Msg: "目前仍有字幕處理步驟在執行或等待中，請完成後再對齊時間軸。"}
+		}
 	}
 
-	wantSHAs := make(map[string]string, len(prep))
-	for _, pr := range prep {
-		wantSHAs[pr.art.ID] = pr.art.SHA256
+	curArts, err := r.CurrentArtifacts(ctx, itemID, "transcript")
+	if err != nil {
+		return err
+	}
+	if len(curArts) != len(plan.wantSHAs) {
+		return &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+	}
+	for _, ca := range curArts {
+		if plan.wantSHAs[ca.ID] != ca.SHA256 {
+			return &TaskStateError{Code: CodeRetimeConflict, Msg: "產出在時間軸對齊期間已被更新，請重試。"}
+		}
 	}
 
-	err = p.st.Tx(ctx, func(r *store.Repo) error {
-		curItem, err := r.ItemByID(ctx, it.ID)
-		if err != nil {
+	now := r.Now()
+	seenLangs := map[string]bool{}
+	for _, pr := range plan.prep {
+		if err := r.UpdateTranscriptMetrics(ctx, pr.art.ID, pr.newRel, pr.newSHA, pr.newSize, pr.timings, now); err != nil {
 			return err
 		}
-		if curItem.DeletedAt != nil {
-			return &InTrashError{ItemID: curItem.ID}
-		}
-		curArts, err := r.CurrentArtifacts(ctx, it.ID, "transcript")
-		if err != nil {
+		seenLangs[pr.art.Lang] = true
+	}
+	for lang := range seenLangs {
+		if err := r.ReindexTranscriptLang(ctx, itemID, lang); err != nil {
 			return err
 		}
-		if len(curArts) != len(wantSHAs) {
-			return invalidf("產出在時間軸對齊期間已被更新，請重試。")
-		}
-		for _, ca := range curArts {
-			if wantSHAs[ca.ID] != ca.SHA256 {
-				return invalidf("產出在時間軸對齊期間已被更新，請重試。")
-			}
-		}
-
-		// 先替原有檔案建立備份，再替換檔案並更新資料庫；若交易回復則還原。
-		for i := range prep {
-			bakFile, berr := os.CreateTemp(artDir, artifactTmpPrefix+"bak-"+prep[i].art.ID+"-*")
-			if berr != nil {
-				return berr
-			}
-			bakPath := bakFile.Name()
-			_ = bakFile.Close()
-			_ = os.Remove(bakPath)
-			if err := linkOrCopy(prep[i].destPath, bakPath); err != nil {
-				return err
-			}
-			prep[i].bakPath = bakPath
-		}
-		for i := range prep {
-			if err := os.Rename(prep[i].tmpPath, prep[i].destPath); err != nil {
-				return err
-			}
-			prep[i].tmpPath = ""
-			prep[i].swapped = true
-			if err := r.UpdateTranscriptMetrics(ctx, prep[i].art.ID, prep[i].newSHA, prep[i].newSize, prep[i].timings); err != nil {
-				return err
-			}
-		}
-		seenLangs := map[string]bool{}
-		for _, pr := range prep {
-			if seenLangs[pr.art.Lang] {
-				continue
-			}
-			seenLangs[pr.art.Lang] = true
-			if err := r.ReindexTranscriptLang(ctx, it.ID, pr.art.Lang); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		// 交易失敗：將已替換的檔案還原為備份版本。
-		for _, pr := range prep {
-			if pr.swapped && pr.bakPath != "" {
-				_ = os.Rename(pr.bakPath, pr.destPath)
-			}
-		}
-		return RetimeResult{}, err
 	}
-
-	if d, derr := os.Open(artDir); derr == nil {
-		_ = d.Sync()
-		_ = d.Close()
-	}
-
-	res := RetimeResult{
-		ItemID:       it.ID,
-		OffsetMS:     offsetMS,
-		AlignSilence: req.AlignSilence,
-		UpdatedCount: len(prep),
-		Artifacts:    make([]string, 0, len(prep)),
-	}
-	seenVar := map[string]bool{}
-	for _, pr := range prep {
-		res.Artifacts = append(res.Artifacts, pr.art.ID)
-		if !seenVar[pr.art.Variant] {
-			seenVar[pr.art.Variant] = true
-			res.Variants = append(res.Variants, pr.art.Variant)
-		}
-	}
-	return res, nil
+	return nil
 }
 
-func writeAndHashCues(f *os.File, tr subtitle.Transcript) (sha string, size int64, err error) {
-	cw, err := renderAndHashCues(f, tr)
-	if err != nil {
-		return "", 0, err
-	}
-	if err := f.Sync(); err != nil {
-		return "", 0, err
-	}
-	if err := f.Close(); err != nil {
-		return "", 0, err
-	}
-	return cw.sha, cw.n, nil
-}
-
-type hashCount struct {
-	sha string
-	n   int64
-}
-
-func renderAndHashCues(w io.Writer, tr subtitle.Transcript) (hashCount, error) {
-	h := sha256.New()
-	cw := &countWriter{w: io.MultiWriter(w, h)}
-	if err := subtitle.RenderCuesJSON(cw, tr); err != nil {
-		return hashCount{}, fmt.Errorf("寫入產出檔：%w", err)
-	}
-	return hashCount{sha: hex.EncodeToString(h.Sum(nil)), n: cw.n}, nil
-}
-
-// retimeCues 對所有字幕句套用常數位移（下限為 0）與可選的靜音邊界吸附（±500ms），維持單調遞增順序。
+// retimeCues 對所有字幕句套用常數位移（下限為 0）與可選的靜音邊界吸附（±500ms），維持單調遞增且不讓相鄰句子產生新重疊。
 func retimeCues(in []subtitle.Cue, offsetMS int64, alignSilence bool, silences []media.Silence) []subtitle.Cue {
 	out := make([]subtitle.Cue, len(in))
 	for i, c := range in {
@@ -696,7 +747,7 @@ func retimeCues(in []subtitle.Cue, offsetMS int64, alignSilence bool, silences [
 				minAllowed := int64(0)
 				if i > 0 {
 					minAllowed = out[i-1].StartMS
-					if c.StartMS >= in[i-1].EndMS && out[i-1].EndMS > minAllowed {
+					if in[i].StartMS >= in[i-1].EndMS && out[i-1].EndMS > minAllowed {
 						minAllowed = out[i-1].EndMS
 					}
 				}
@@ -706,8 +757,21 @@ func retimeCues(in []subtitle.Cue, offsetMS int64, alignSilence bool, silences [
 				}
 			}
 			if target, ok := nearestSilenceBoundary(silences, origEnd, false, silenceSnapWindowMS); ok {
-				newEnd = target
-				snappedEnd = true
+				allowed := true
+				if i+1 < len(in) && in[i].EndMS <= in[i+1].StartMS {
+					// 原本不重疊的相鄰句子：吸附後的結尾不可超過下一句位移後的起點。
+					nextStart := max(0, in[i+1].StartMS+offsetMS)
+					if origEnd > nextStart {
+						nextStart = origEnd
+					}
+					if target > nextStart {
+						allowed = false
+					}
+				}
+				if allowed {
+					newEnd = target
+					snappedEnd = true
+				}
 			}
 
 			switch {
@@ -777,9 +841,14 @@ func clampMS(v, lo, hi int64) int64 {
 	return v
 }
 
-// sanitizeMediaName 清理關聯媒體上傳檔名，移除路徑分隔符與控制字元並保留安全副檔名。
+// sanitizeMediaName 清理關聯媒體上傳檔名，移除路徑分隔符與控制字元並依 UTF-8 rune 邊界保留安全副檔名。
 func sanitizeMediaName(name string) string {
-	ext := strings.ToLower(filepath.Ext(name))
+	stem, ext := splitSafeMediaName(name)
+	return truncateUTF8Bytes(stem, MaxUploadNameBytes-len(ext), "media") + ext
+}
+
+func splitSafeMediaName(name string) (stem, ext string) {
+	ext = strings.ToLower(filepath.Ext(name))
 	if len(ext) < 2 || len(ext) > 12 {
 		ext = ""
 	} else {
@@ -790,9 +859,12 @@ func sanitizeMediaName(name string) string {
 			}
 		}
 	}
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	rawStem := strings.TrimSuffix(name, filepath.Ext(name))
+	if ext == "" && filepath.Ext(name) != "" {
+		rawStem = name
+	}
 	var b strings.Builder
-	for _, r := range stem {
+	for _, r := range rawStem {
 		switch {
 		case r == '/' || r == '\\' || r == 0 || unicode.IsControl(r):
 			continue
@@ -806,55 +878,94 @@ func sanitizeMediaName(name string) string {
 	if cleanStem == "" || cleanStem == "." || cleanStem == ".." {
 		cleanStem = "media"
 	}
-	maxStem := MaxUploadNameBytes - len(ext)
-	if len(cleanStem) > maxStem {
-		cleanStem = cleanStem[:maxStem]
-	}
-	return cleanStem + ext
+	return cleanStem, ext
 }
 
-// uniqueMediaFilename 在 dir 內產生不撞名的檔名（必要時在副檔名前加 -2、-3）。
-func uniqueMediaFilename(dir, cleanName string) string {
-	ext := filepath.Ext(cleanName)
-	stem := strings.TrimSuffix(cleanName, ext)
-	for n := 1; ; n++ {
-		cand := cleanName
+func truncateUTF8Bytes(s string, maxBytes int, fallback string) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for i, r := range s {
+		rl := utf8.RuneLen(r)
+		if n+rl > maxBytes {
+			if i == 0 {
+				return fallback[:min(len(fallback), maxBytes)]
+			}
+			return s[:i]
+		}
+		n += rl
+	}
+	return s
+}
+
+// reserveAndSaveUpload 在 dir 內以排他方式建立不撞名（UTF-8 與 255-byte 安全）的目標檔並搬移暫存檔（權限 0600）。
+func reserveAndSaveUpload(dir, rawName, tmpPath string) (name, destPath string, err error) {
+	stem, ext := splitSafeMediaName(rawName)
+	const maxTries = 10000
+	for n := 1; n <= maxTries; n++ {
+		suffix := ""
 		if n > 1 {
-			cand = fmt.Sprintf("%s-%d%s", stem, n, ext)
+			suffix = fmt.Sprintf("-%d", n)
 		}
-		if _, err := os.Lstat(filepath.Join(dir, cand)); errors.Is(err, os.ErrNotExist) {
-			return cand
+		maxStem := MaxUploadNameBytes - len(ext) - len(suffix)
+		candStem := truncateUTF8Bytes(stem, maxStem, "media")
+		cand := candStem + suffix + ext
+		candPath := filepath.Join(dir, cand)
+
+		// 先嘗試 hard link（原子且避免 EEXIST 覆寫），失敗於非存在錯誤時再以 O_CREATE|O_EXCL 複製。
+		if lerr := os.Link(tmpPath, candPath); lerr == nil {
+			if cerr := os.Chmod(candPath, 0o600); cerr != nil {
+				_ = os.Remove(candPath)
+				return "", "", cerr
+			}
+			_ = os.Remove(tmpPath)
+			return cand, candPath, nil
+		} else if errors.Is(lerr, os.ErrExist) {
+			continue
 		}
+
+		copied, cerr := copyFileExclusive(tmpPath, candPath)
+		if errors.Is(cerr, os.ErrExist) {
+			continue
+		}
+		if cerr != nil {
+			return "", "", cerr
+		}
+		_ = copied
+		_ = os.Remove(tmpPath)
+		return cand, candPath, nil
 	}
+	return "", "", errors.New("upload: 找不到可用的不重複檔名")
 }
 
-func moveFile(src, dst string) error {
-	if err := os.Rename(src, dst); err == nil {
-		return nil
-	}
+func copyFileExclusive(src, dst string) (int64, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	n, err := io.Copy(out, in)
+	if err != nil {
 		_ = out.Close()
 		_ = os.Remove(dst)
-		return err
+		return 0, err
 	}
 	if err := out.Sync(); err != nil {
 		_ = out.Close()
 		_ = os.Remove(dst)
-		return err
+		return 0, err
 	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(dst)
-		return err
+		return 0, err
 	}
-	_ = os.Remove(src)
-	return nil
+	return n, nil
 }

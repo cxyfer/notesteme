@@ -17,6 +17,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/logctx"
 	"github.com/cxyfer/notesteme/internal/netguard"
 	"github.com/cxyfer/notesteme/internal/queue"
+	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 )
@@ -427,6 +428,23 @@ func (p *Pipeline) applyResult(ctx context.Context, t store.Task, run store.Stag
 		}
 		if res.meta != nil {
 			m := res.meta.item
+			if it.Platform == source.PlatformSubtitle {
+				// 保留資料庫當下最新的 attached_media（避免任務執行期間使用者補掛或替換媒體時被舊快照覆寫）。
+				curItem, err := r.ItemByID(ctx, it.ID)
+				if err != nil {
+					return err
+				}
+				if am, ok := readAttachedMedia(curItem.Metadata); ok {
+					merged, err := withAttachedMedia(m.Metadata, am)
+					if err != nil {
+						return err
+					}
+					m.Metadata = merged
+					if am.DurationS != nil && *am.DurationS > 0 && (m.DurationS == nil || *am.DurationS > *m.DurationS) {
+						m.DurationS = am.DurationS
+					}
+				}
+			}
 			if c := res.meta.channel; c != nil {
 				id, err := r.UpsertChannel(ctx, *c)
 				if err != nil {

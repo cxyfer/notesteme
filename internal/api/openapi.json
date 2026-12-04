@@ -3232,13 +3232,12 @@
             "type": "boolean"
           },
           "kind": {
-            "description": "關聯媒體來源種類：local、upload、youtube、bilibili 或 podcast",
+            "description": "關聯媒體來源種類：local、upload、youtube 或 bilibili",
             "enum": [
               "local",
               "upload",
               "youtube",
-              "bilibili",
-              "podcast"
+              "bilibili"
             ],
             "type": "string"
           },

@@ -78,6 +78,8 @@ var domainMessages = map[string]translation{
 	"offset_ms 超出允許的範圍。":               {"offset_ms 超出允许的范围。", "offset_ms is out of the allowed range."},
 	"這個檔案不是一般檔案。":                      {"这个文件不是普通文件。", "This file is not a regular file."},
 	"產出在時間軸對齊期間已被更新，請重試。":              {"产出在时间轴对齐期间已被更新，请重试。", "Artifacts were updated during retiming; try again."},
+	"關聯媒體在時間軸對齊期間已被更新，請重試。":            {"关联媒体在时间轴对齐期间已被更新，请重试。", "Attached media was updated during retiming; try again."},
+	"目前仍有字幕處理步驟在執行或等待中，請完成後再對齊時間軸。":    {"目前仍有字幕处理步骤在执行或等待中，请完成后再对齐时间轴。", "A subtitle stage is still running or queued; wait for it to finish before retiming."},
 	"ffmpeg 偵測靜音失敗，請稍後再試。":             {"ffmpeg 检测静音失败，请稍后再试。", "ffmpeg silence detection failed; try again later."},
 	// 欄位錯誤與型別化錯誤的固定句子（validate.FieldError、InvalidError、URLError…）
 	"api_base 只能是主機，不含路徑。":                                             {"api_base 只能是主机，不含路径。", "api_base can only be a host, without a path."},

@@ -101,6 +101,16 @@ function byStageStatus(stages: readonly { stage: string; status: string }[], sta
 /** 更好的字幕來源的預估是從這個步驟開始算的（SRC-R23） */
 const BETTER_SOURCE_FROM = "transcript";
 
+function safeHttpUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ItemPage() {
   const { t } = useTranslation();
   const { id: param } = route.useParams();
@@ -657,17 +667,19 @@ function ItemView({
           <div>
             <dt>{t("item.meta.attachedMedia")}</dt>
             <dd>
-              {d.attached_media.url ? (
-                <a href={d.attached_media.url} target="_blank" rel="noreferrer noopener">
-                  {t(`item.attachMedia.kinds.${d.attached_media.kind}`, {
-                    defaultValue: d.attached_media.kind,
-                  })}
-                </a>
-              ) : (
-                t(`item.attachMedia.kinds.${d.attached_media.kind}`, {
+              {(() => {
+                const href = safeHttpUrl(d.attached_media.url);
+                const label = t(`item.attachMedia.kinds.${d.attached_media.kind}`, {
                   defaultValue: d.attached_media.kind,
-                })
-              )}
+                });
+                return href ? (
+                  <a href={href} target="_blank" rel="noreferrer noopener">
+                    {label}
+                  </a>
+                ) : (
+                  label
+                );
+              })()}
             </dd>
           </div>
         )}

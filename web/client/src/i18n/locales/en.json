@@ -682,8 +682,7 @@
         "local": "Local file",
         "upload": "Uploaded file",
         "youtube": "YouTube",
-        "bilibili": "Bilibili",
-        "podcast": "Podcast"
+        "bilibili": "Bilibili"
       }
     },
     "cues": {

@@ -124,21 +124,41 @@ type UploadFile struct {
 	SHA256 string
 }
 
-// UploadFiles 列出所有上傳（origin upload）的影音的原始檔位置（含垃圾桶中的），依新增順序。
+// UploadFiles 列出所有上傳（origin upload）與純字幕項目補掛上傳媒體的檔案位置（含垃圾桶中的），依新增順序。
 func (r *Repo) UploadFiles(ctx context.Context) ([]UploadFile, error) {
-	rows, err := r.q.ListUploadFiles(ctx)
+	return queryUploadFiles(ctx, r.dbtx())
+}
+
+func queryUploadFiles(ctx context.Context, db sqlcdb.DBTX) ([]UploadFile, error) {
+	rows, err := db.QueryContext(ctx, `
+SELECT id, source_path, content_sha256, rowid AS sort_ord
+FROM items
+WHERE origin = 'upload'
+UNION ALL
+SELECT id,
+       CAST(json_extract(metadata_json, '$.attached_media.path') AS TEXT) AS source_path,
+       COALESCE(CAST(json_extract(metadata_json, '$.attached_media.sha256') AS TEXT), '') AS content_sha256,
+       rowid AS sort_ord
+FROM items
+WHERE platform = 'subtitle'
+  AND CAST(json_extract(metadata_json, '$.attached_media.kind') AS TEXT) = 'upload'
+  AND COALESCE(CAST(json_extract(metadata_json, '$.attached_media.path') AS TEXT), '') <> ''
+ORDER BY sort_ord, source_path
+`)
 	if err != nil {
 		return nil, err
 	}
-	return toUploadFiles(rows), nil
-}
-
-func toUploadFiles(rows []sqlcdb.ListUploadFilesRow) []UploadFile {
-	out := make([]UploadFile, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, UploadFile{ItemID: row.ID, SourcePath: row.SourcePath, SHA256: row.ContentSha256})
+	defer rows.Close()
+	var out []UploadFile
+	for rows.Next() {
+		var f UploadFile
+		var sortOrd int64
+		if err := rows.Scan(&f.ItemID, &f.SourcePath, &f.SHA256, &sortOrd); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
 	}
-	return out
+	return out, rows.Err()
 }
 
 // SetItemContentSHA 寫入影音的內容雜湊；已經有雜湊時不覆蓋（只在 content_sha256 為空時寫入）。
