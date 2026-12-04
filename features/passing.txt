@@ -13,6 +13,8 @@ AGT-agent-tasks.feature: With the notify policy unclaimed tasks ask the owner
 AGT-agent-tasks.feature: Agent results are marked as agent-reported
 AGT-agent-tasks.feature: The owner switches a waiting task to the API
 AGT-agent-tasks.feature: A token without the agent scope cannot claim
+AGT-agent-tasks.feature: An agent claims and submits a translate task with cue-group validation
+AGT-agent-tasks.feature: An agent claims and submits a proofread task
 AUTH-access.feature: Unauthenticated requests are refused [example 1]
 AUTH-access.feature: Unauthenticated requests are refused [example 2]
 AUTH-access.feature: Unauthenticated requests are refused [example 3]

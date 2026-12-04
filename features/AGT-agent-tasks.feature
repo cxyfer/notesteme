@@ -185,3 +185,86 @@ Feature: Agent tasks
     And an agent "intruder" using the token "reader"
     When the agent "intruder" claims up to 1 task of kind "correct"
     Then the tool call fails with "agent"
+
+  @AGT-01 @AGT-R1 @AGT-R2 @AGT-R5 @AGT-R10
+  Scenario: An agent claims and submits a translate task with cue-group validation
+    Given a YouTube video "yt:talk01xxxxx" titled "Kafka talk"
+    And the "corrected" transcript of "yt:talk01xxxxx" in "en" is:
+      | # | start    | end      | text                                  |
+      | 1 | 00:00:01 | 00:00:03 | The reason we moved to Kafka was that |
+      | 2 | 00:00:03 | 00:00:05 | our old queue could not keep up.      |
+    And the profile "agent-translate" is:
+      """
+      stages:
+        translate: { executor: agent, prompt: translate-default }
+      language:
+        targets: [zh-Hant-TW]
+      """
+    And the owner sends "POST /api/items/yt:talk01xxxxx/rerun" with:
+      """
+      { "from": "translate", "until": "translate", "profile": "agent-translate" }
+      """
+    And the worker runs until idle
+    Then the stage "translate" of "yt:talk01xxxxx" is "awaiting_agent"
+    When the agent "claude" claims up to 1 task of kind "translate"
+    Then the agent "claude" holds 1 task
+    And the tool result contains:
+      """
+      { "tasks": [ { "kind": "translate", "target_lang": "zh-Hant-TW", "prompt": "*", "cues": "*", "output_schema": "*" } ] }
+      """
+    When the agent "claude" submits "translate-group-missing-marker" for its task 1
+    Then the submission is rejected with "alignment"
+    And the agent "claude" holds 1 task
+    When the agent "claude" submits "translate-echo-target" for its task 1
+    Then the submission is accepted
+    And the worker runs until idle
+    Then the stage "translate" of "yt:talk01xxxxx" is "done"
+    And the "translated" transcript of "yt:talk01xxxxx" in "zh-Hant-TW" has 2 cues
+    And the "translated" artifact of "yt:talk01xxxxx" has the provenance:
+      | field          | value       |
+      | executor       | agent       |
+      | agent          | claude-code |
+      | model_verified | false       |
+
+  @AGT-01 @AGT-R1 @AGT-R2 @AGT-R5 @AGT-R10
+  Scenario: An agent claims and submits a proofread task
+    Given a YouTube video "yt:talk01xxxxx" titled "Kafka talk"
+    And the "corrected" transcript of "yt:talk01xxxxx" in "en" is:
+      | # | start    | end      | text                              |
+      | 1 | 00:00:01 | 00:00:03 | We use Kafka for event streaming. |
+      | 2 | 00:00:03 | 00:00:05 | This keeps our pipeline reliable. |
+    And the "translated" transcript of "yt:talk01xxxxx" in "zh-Hant-TW" is:
+      | # | start    | end      | text                              |
+      | 1 | 00:00:01 | 00:00:03 | 我們使用 Kafka 進行事件串流處理。 |
+      | 2 | 00:00:03 | 00:00:05 | 這讓我們的處理管線維持穩定可靠。 |
+    And the profile "agent-proofread" is:
+      """
+      stages:
+        proofread: { executor: agent, prompt: proofread-default, reflect: true }
+      language:
+        targets: [zh-Hant-TW]
+      """
+    And the owner sends "POST /api/items/yt:talk01xxxxx/rerun" with:
+      """
+      { "from": "proofread", "until": "proofread", "profile": "agent-proofread" }
+      """
+    And the worker runs until idle
+    Then the stage "proofread" of "yt:talk01xxxxx" is "awaiting_agent"
+    When the agent "claude" claims up to 1 task of kind "proofread"
+    Then the agent "claude" holds 1 task
+    And the tool result contains:
+      """
+      { "tasks": [ { "kind": "proofread", "target_lang": "zh-Hant-TW", "prompt": "*", "proofread_cues": "*", "output_schema": "*" } ] }
+      """
+    When the agent "claude" submits "translate-empty" for its task 1
+    Then the submission is rejected with "schema"
+    And the agent "claude" holds 1 task
+    When the agent "claude" submits "proofread-echo" for its task 1
+    Then the submission is accepted
+    And the worker runs until idle
+    Then the stage "proofread" of "yt:talk01xxxxx" is "done"
+    And the "proofread" artifact of "yt:talk01xxxxx" has the provenance:
+      | field          | value       |
+      | executor       | agent       |
+      | agent          | claude-code |
+      | model_verified | false       |

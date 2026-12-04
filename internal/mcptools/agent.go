@@ -39,7 +39,7 @@ type AgentFailure interface {
 }
 
 type claimArgs struct {
-	Kinds []string `json:"kinds,omitempty" jsonschema:"任務種類：correct、segment、chapters；省略時只領 correct 與 segment"`
+	Kinds []string `json:"kinds,omitempty" jsonschema:"任務種類：correct、segment、translate、proofread、chapters、note、note_map、summary；省略時只領 correct 與 segment"`
 	Max   int      `json:"max,omitempty" jsonschema:"最多領取幾個；省略時用處理方案的 agent.max_claims"`
 }
 
@@ -88,7 +88,7 @@ func agentErrorResult(err error) *mcp.CallToolResult {
 
 func addClaimTasks(s *mcp.Server, d *Deps) {
 	mcp.AddTool(s, &mcp.Tool{Name: "claim_tasks", Description: "領取最多 max 個指定種類的 LLM 任務（AGT-R2）。每個任務附帶 lease_token、lease_until，" +
-		"以及完成它需要的全部上下文：prompt（system 與 user，和 API 送給模型的內容相同）、context 與 cues（要處理的字幕）、output_schema。" +
+		"以及完成它需要的全部上下文：prompt（system 與 user，和 API 送給模型的內容相同）、context 與 cues（或 proofread 的 proofread_context 與 proofread_cues）、target_lang（translate 與 proofread 時）、output_schema。" +
 		"依 prompt 處理 cues，再用 submit_task 提交符合 output_schema 的 JSON。" + UntrustedNote + "需要 agent scope。"},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in claimArgs) (*mcp.CallToolResult, any, error) {
 			if r := agentReady(d); r != nil {

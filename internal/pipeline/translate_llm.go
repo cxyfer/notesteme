@@ -12,7 +12,6 @@ import (
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/langtag"
 	"github.com/cxyfer/notesteme/internal/llm"
-	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 	"github.com/cxyfer/notesteme/internal/transcript"
@@ -49,13 +48,14 @@ type trnTarget struct {
 
 func (t trnTarget) usesLLM() bool { return t.Kind == TargetTranslate || t.Kind == TargetLocalize }
 
-// trnChunkPlan 是 translate 的 llm_chunks.plan_json：這個 chunk 屬於哪個目標，以及這次 stage run 的輸入與全部目標。
+// trnChunkPlan 是 translate 的 llm_chunks.plan_json：這個 chunk 屬於哪個目標，以及這次 stage run 的輸入、詞彙表與全部目標。
 type trnChunkPlan struct {
 	llm.Chunk
-	Chunks  int         `json:"chunks"`
-	Input   string      `json:"input"`
-	Target  int         `json:"target"`
-	Targets []trnTarget `json:"targets"`
+	Chunks   int         `json:"chunks"`
+	Input    string      `json:"input"`
+	Target   int         `json:"target"`
+	Targets  []trnTarget `json:"targets"`
+	Glossary []string    `json:"glossary,omitzero"`
 }
 
 // trnCueOut 是一句的結果；Reason 非空代表這句退回原文（TRN-R7）。
@@ -124,6 +124,10 @@ func translateSource(ctx context.Context, r *store.Repo, itemID, from string) (s
 
 // trnPrepare 讀取 translate 的設定與輸入字幕。inputID 非空時用那份產出（chunk、assemble 沿用 plan 選定的輸入）。
 func (p *Pipeline) trnPrepare(ctx context.Context, it store.Item, eff Effective, inputID string) (*trnBase, error) {
+	return p.trnPrepareWithGlossary(ctx, it, eff, inputID, nil)
+}
+
+func (p *Pipeline) trnPrepareWithGlossary(ctx context.Context, it store.Item, eff Effective, inputID string, frozenGlossary []string) (*trnBase, error) {
 	b := &trnBase{}
 	var err error
 	if b.lang, err = eff.Language(); err != nil {
@@ -173,11 +177,16 @@ func (p *Pipeline) trnPrepare(ctx context.Context, it store.Item, eff Effective,
 	}
 	b.meta, b.chapters = llmMetadata(it)
 	// 詞彙表（COR-R4）：與 correct 相同，全域、頻道、處理方案與頻道覆寫合併，再轉成原文字形；各目標再依目標語言篩選規則。
-	terms, err := p.glossaryTerms(ctx, it, eff)
-	if err != nil {
-		return nil, err
+	// plan_json 已凍結詞彙表時直接沿用，避免領取任務後詞彙表變動導致驗證與送出時不一致。
+	if frozenGlossary != nil {
+		b.glossary = slices.Clone(frozenGlossary)
+	} else {
+		terms, err := p.glossaryTerms(ctx, it, eff)
+		if err != nil {
+			return nil, err
+		}
+		b.glossary = glossaryForSource(terms, b.sourceLang, b.tr.Cues)
 	}
-	b.glossary = glossaryForSource(terms, b.sourceLang, b.tr.Cues)
 	if sumCtx, serr := p.loadUpstreamSummary(ctx, r, it.ID); serr != nil {
 		return nil, serr
 	} else {
@@ -354,7 +363,7 @@ func convertKey(p *Pipeline, it store.Item, b *trnBase, t trnTarget) string {
 	}.String() + "/" + t.Lang
 }
 
-// runTranslateLLM 是 translate 走 api executor 的任務，依 payload 的 phase 分派。
+// runTranslateLLM 是 translate 走 api 或 agent executor 的任務，依 payload 的 phase 分派。
 func (p *Pipeline) runTranslateLLM(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, pl llmPayload) (result, error) {
 	switch {
 	case t.ChunkIndex != nil:
@@ -371,11 +380,11 @@ func (p *Pipeline) runTranslateLLM(ctx context.Context, t store.Task, run store.
 		if err := json.Unmarshal(rows[0].Plan, &first); err != nil {
 			return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
 		}
-		b, err := p.trnPrepare(ctx, it, eff, first.Input)
+		b, err := p.trnPrepareWithGlossary(ctx, it, eff, first.Input, first.Glossary)
 		if err != nil {
 			return result{}, err
 		}
-		return p.trnAssemble(ctx, it, b, first.Targets, rows)
+		return p.trnAssemble(ctx, run, it, b, first.Targets, rows)
 	default:
 		return p.trnPlan(ctx, t, run, it, eff, pl.Chunks)
 	}
@@ -383,6 +392,15 @@ func (p *Pipeline) runTranslateLLM(ctx context.Context, t store.Task, run store.
 
 // trnPlan 是協調任務：決定每個目標的處理方式、切 chunk、查快取並建立 chunk 任務；沒有要送出的 chunk 時直接組出產出。
 func (p *Pipeline) trnPlan(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, force []int) (result, error) {
+	// 恢復同一筆 blocked stage run（COST-R9）時，從既有 chunk 的 plan_json 還原凍結的 Input 與 Glossary，
+	// 並重驗 Reuse 產出與 TargetPlatform 字幕軌是否仍有效（NFR-REL-2、TRN-R11）。
+	existingList, err := p.st.Read().LLMChunks(ctx, run.ID)
+	if err != nil {
+		return result{}, err
+	}
+	if len(existingList) > 0 {
+		return p.trnResumePlan(ctx, t, run, it, eff, force, existingList)
+	}
 	b, err := p.trnPrepare(ctx, it, eff, "")
 	if err != nil {
 		return result{}, err
@@ -404,7 +422,7 @@ func (p *Pipeline) trnPlan(ctx context.Context, t store.Task, run store.StageRun
 	if len(targets) == 0 {
 		// 執行時才發現每個目標都與原文相同：比照 opencc，略過並撤下不再要求的譯文。
 		return result{
-			task: taskDone, advance: true, stage: &store.StageResult{Executor: ExecutorAPI, ImplVersion: p.implVersion(StageTranslate)},
+			task: taskDone, advance: true, stage: &store.StageResult{Executor: stageExecutor(run), ImplVersion: p.implVersion(StageTranslate)},
 			state: skippedState(SkipSameLanguage), supersede: translatedSupersede(removedTranslatedLangs(arts, nil)),
 		}, nil
 	}
@@ -463,7 +481,11 @@ func (p *Pipeline) trnPlan(ctx context.Context, t store.Task, run store.StageRun
 			if err != nil {
 				return result{}, err
 			}
-			plan, err := json.Marshal(trnChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.input.ID, Target: i, Targets: targets})
+			frozen := slices.Clone(b.glossary)
+			if frozen == nil {
+				frozen = []string{}
+			}
+			plan, err := json.Marshal(trnChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.input.ID, Target: i, Targets: targets, Glossary: frozen})
 			if err != nil {
 				return result{}, err
 			}
@@ -493,7 +515,7 @@ func (p *Pipeline) trnPlan(ctx context.Context, t store.Task, run store.StageRun
 		return nil
 	}
 	if len(pending) == 0 {
-		res, err := p.trnAssemble(ctx, it, b, targets, rows)
+		res, err := p.trnAssemble(ctx, run, it, b, targets, rows)
 		if err != nil {
 			return result{}, err
 		}
@@ -506,20 +528,186 @@ func (p *Pipeline) trnPlan(ctx context.Context, t store.Task, run store.StageRun
 		if err := insertRows(ctx, tx); err != nil {
 			return false, err
 		}
-		payload, err := json.Marshal(llmPayload{ItemID: it.ID, Phase: llmPhaseChunk})
-		if err != nil {
-			return false, err
+		return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
+	}}, nil
+}
+
+type langChunkKey struct {
+	lang  string
+	chunk int
+}
+
+// trnResumePlan 恢復 blocked 的 translate stage run：保留凍結的 Input 與 Glossary，同時重驗
+// Reuse 譯文是否仍在且完好（NFR-REL-2）與 TargetPlatform 人工字幕軌是否仍存在（TRN-R11）；
+// 若目標沒有變動則沿用既有 chunk；若有目標退回需翻譯，則重算 Offset 並保留既有 chunk 狀態與結果。
+func (p *Pipeline) trnResumePlan(ctx context.Context, t store.Task, run store.StageRun, it store.Item, eff Effective, force []int, existingList []store.LLMChunk) (result, error) {
+	var first trnChunkPlan
+	if err := json.Unmarshal(existingList[0].Plan, &first); err != nil {
+		return result{}, errPermanent("chunk 的記錄不正確：" + err.Error())
+	}
+	b, err := p.trnPrepareWithGlossary(ctx, it, eff, first.Input, first.Glossary)
+	if err != nil {
+		return result{}, err
+	}
+	arts, err := p.st.Read().CurrentArtifacts(ctx, it.ID, "transcript")
+	if err != nil {
+		return result{}, err
+	}
+	targets := slices.Clone(first.Targets)
+	origKinds := map[string]TargetKind{}
+	for _, tp := range PlanTargets(b.sourceLang, b.lang) {
+		origKinds[tp.Lang] = tp.Kind
+	}
+	var platformCheck []trnTarget
+	var platformIdx []int
+	for i := range targets {
+		if targets[i].Kind == TargetPlatform {
+			tg := targets[i]
+			if k, ok := origKinds[tg.Lang]; ok {
+				tg.Kind = k
+			} else {
+				tg.Kind = TargetTranslate
+			}
+			tg.Track = nil
+			platformCheck = append(platformCheck, tg)
+			platformIdx = append(platformIdx, i)
 		}
-		for _, k := range pending {
-			idx := k
-			if _, err := tx.InsertTask(ctx, store.NewTask{
-				StageRunID: run.ID, Kind: run.Stage, Executor: queue.ExecutorBuiltin, ResourceClass: queue.ResourceLLM,
-				Priority: t.Priority, Payload: payload, ChunkIndex: &idx, MaxAttempts: queue.DefaultMaxAttempts,
-			}); err != nil {
-				return false, err
+	}
+	if len(platformCheck) > 0 {
+		if err := p.trnPlatformTracks(ctx, it, b, platformCheck); err != nil {
+			return result{}, err
+		}
+		for j, idx := range platformIdx {
+			targets[idx].Kind = platformCheck[j].Kind
+			targets[idx].Track = platformCheck[j].Track
+			targets[idx].Table = platformCheck[j].Table
+		}
+	}
+	changed := false
+	for i := range targets {
+		if targets[i].Kind != first.Targets[i].Kind {
+			changed = true
+		}
+		if targets[i].Reuse != "" {
+			targets[i].Reuse = p.currentTranslation(arts, targets[i].Lang, targets[i].Key)
+			if targets[i].Reuse == "" {
+				changed = true
 			}
 		}
-		return true, nil
+	}
+	if !changed {
+		var pending []int
+		for _, row := range existingList {
+			if row.Status == store.ChunkPending {
+				pending = append(pending, row.Chunk)
+			}
+		}
+		if len(pending) == 0 {
+			return p.trnAssemble(ctx, run, it, b, first.Targets, existingList)
+		}
+		return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
+			return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
+		}}, nil
+	}
+
+	// 有 Reuse 產出遺失或 TargetPlatform 降級：重算目標 Offset 與 chunk，並依 (lang, chunk) 保留既有結果。
+	oldByKey := make(map[langChunkKey]store.LLMChunk, len(existingList))
+	for _, ex := range existingList {
+		var op trnChunkPlan
+		if err := json.Unmarshal(ex.Plan, &op); err != nil || op.Target < 0 || op.Target >= len(first.Targets) {
+			continue
+		}
+		oldByKey[langChunkKey{lang: first.Targets[op.Target].Lang, chunk: op.Index}] = ex
+	}
+	impl := p.implVersion(StageTranslate)
+	offset := 0
+	for i := range targets {
+		tg := &targets[i]
+		if !tg.usesLLM() {
+			tg.Offset, tg.Chunks = 0, 0
+			continue
+		}
+		if tg.Prompt == "" {
+			if tg.Prompt, err = p.trnPromptRef(ctx, b, *tg); err != nil {
+				return result{}, err
+			}
+		}
+		job, err := p.trnJobFor(ctx, b, *tg)
+		if err != nil {
+			return result{}, err
+		}
+		if tg.Key == "" {
+			tg.Key = job.key(p, it, b)
+		}
+		if tg.Reuse != "" {
+			tg.Offset, tg.Chunks = 0, 0
+			continue
+		}
+		tg.Offset, tg.Chunks = offset, len(job.chunks)
+		offset += len(job.chunks)
+	}
+	frozen := slices.Clone(b.glossary)
+	if frozen == nil {
+		frozen = []string{}
+	}
+	var rows []store.LLMChunk
+	var pending []int
+	for i, tg := range targets {
+		if !tg.usesLLM() || tg.Reuse != "" {
+			continue
+		}
+		job, err := p.trnJobFor(ctx, b, tg)
+		if err != nil {
+			return result{}, err
+		}
+		for _, c := range job.chunks {
+			g := tg.Offset + c.Index
+			plan, err := json.Marshal(trnChunkPlan{Chunk: c, Chunks: len(job.chunks), Input: b.input.ID, Target: i, Targets: targets, Glossary: frozen})
+			if err != nil {
+				return result{}, err
+			}
+			if ex, ok := oldByKey[langChunkKey{lang: tg.Lang, chunk: c.Index}]; ok {
+				ex.Chunk = g
+				ex.Plan = plan
+				if ex.Status == store.ChunkPending {
+					pending = append(pending, g)
+				}
+				rows = append(rows, ex)
+				continue
+			}
+			key, err := job.chunkKey(impl, b, c)
+			if err != nil {
+				return result{}, err
+			}
+			row := store.LLMChunk{StageRunID: run.ID, Chunk: g, ItemID: it.ID, Stage: run.Stage, CacheKey: key, Status: store.ChunkPending, Plan: plan}
+			if !slices.Contains(force, g) {
+				if hit, err := p.st.Read().DoneLLMChunkByCacheKey(ctx, it.ID, run.Stage, key); err == nil {
+					row.Status, row.Output, row.Reused = store.ChunkDone, hit.Output, true
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return result{}, err
+				}
+			}
+			if row.Status == store.ChunkPending {
+				pending = append(pending, g)
+			}
+			rows = append(rows, row)
+		}
+	}
+	if len(pending) == 0 {
+		res, err := p.trnAssemble(ctx, run, it, b, targets, rows)
+		if err != nil {
+			return result{}, err
+		}
+		res.inTx = func(ctx context.Context, tx *store.Repo) (bool, error) {
+			return false, tx.ReplaceLLMChunks(ctx, run.ID, rows)
+		}
+		return res, nil
+	}
+	return result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
+		if err := tx.ReplaceLLMChunks(ctx, run.ID, rows); err != nil {
+			return false, err
+		}
+		return p.insertChunkTasksTx(ctx, tx, run, eff, it.ID, t.Priority, pending, nil)
 	}}, nil
 }
 
@@ -618,7 +806,7 @@ func (p *Pipeline) trnPrepareChunk(ctx context.Context, r *store.Repo, t store.T
 	if plan.Target < 0 || plan.Target >= len(plan.Targets) || !plan.Targets[plan.Target].usesLLM() {
 		return nil, false, errPermanent(fmt.Sprintf("chunk %d 的目標不正確", row.Chunk))
 	}
-	b, err := p.trnPrepare(ctx, it, eff, plan.Input)
+	b, err := p.trnPrepareWithGlossary(ctx, it, eff, plan.Input, plan.Glossary)
 	if err != nil {
 		return nil, false, err
 	}
@@ -903,9 +1091,9 @@ type trnRecord struct {
 }
 
 // trnAssemble 依目標清單產出每個目標的譯文。rows 是這次 stage run 的 chunk（全域編號順序）。
-func (p *Pipeline) trnAssemble(ctx context.Context, it store.Item, b *trnBase, targets []trnTarget, rows []store.LLMChunk) (result, error) {
+func (p *Pipeline) trnAssemble(ctx context.Context, run store.StageRun, it store.Item, b *trnBase, targets []trnTarget, rows []store.LLMChunk) (result, error) {
 	impl := p.implVersion(StageTranslate)
-	stage := &store.StageResult{Executor: ExecutorAPI, ImplVersion: impl}
+	stage := &store.StageResult{Executor: stageExecutor(run), ImplVersion: impl}
 	var outs []*store.NewArtifact
 	discard := func() {
 		for _, a := range outs {
@@ -926,7 +1114,7 @@ func (p *Pipeline) trnAssemble(ctx context.Context, it store.Item, b *trnBase, t
 		}
 		var art *store.NewArtifact
 		var err error
-		var fellBack bool
+		var fellBack, hasAgent bool
 		switch {
 		case tg.Kind == TargetConvert:
 			art, err = p.trnConvert(ctx, it, b, tg)
@@ -934,7 +1122,7 @@ func (p *Pipeline) trnAssemble(ctx context.Context, it store.Item, b *trnBase, t
 			art, fellBack, err = p.trnPlatform(ctx, it, b, tg)
 		case tg.usesLLM():
 			var n string
-			art, fellBack, n, err = p.trnAssembleLLM(ctx, it, b, tg, rows)
+			art, fellBack, hasAgent, n, err = p.trnAssembleLLM(ctx, it, b, tg, rows)
 			if notice == "" {
 				notice = n
 			}
@@ -945,7 +1133,7 @@ func (p *Pipeline) trnAssemble(ctx context.Context, it store.Item, b *trnBase, t
 			discard()
 			return result{}, err
 		}
-		if fellBack || tg.Kind == TargetPlatform {
+		if fellBack || hasAgent || tg.Kind == TargetPlatform {
 			clean = false
 		}
 		outs = append(outs, art)
@@ -1005,36 +1193,38 @@ func derivedFrom(a store.Artifact) []map[string]string {
 
 // trnAssembleLLM 合併一個 LLM 目標的 chunk 結果：重疊區以前一個 chunk 為準，記下退回（TRN-R7）與閱讀速度的警告（TRN-R6）。
 // 經過 Batch API 的 chunk 記下 mode 等欄位（BATCH-R8）；回傳的 notice 是 BATCH-R11 的提醒。
-func (p *Pipeline) trnAssembleLLM(ctx context.Context, it store.Item, b *trnBase, tg trnTarget, rows []store.LLMChunk) (art *store.NewArtifact, fellBack bool, notice string, err error) {
+func (p *Pipeline) trnAssembleLLM(ctx context.Context, it store.Item, b *trnBase, tg trnTarget, rows []store.LLMChunk) (art *store.NewArtifact, fellBack, hasAgent bool, notice string, err error) {
 	job, err := p.trnJobFor(ctx, b, tg)
 	if err != nil {
-		return nil, false, "", err
+		return nil, false, false, "", err
 	}
 	if len(job.chunks) != tg.Chunks {
-		return nil, false, "", errPermanent(fmt.Sprintf("%s 的切分結果有 %d 個 chunk，記錄有 %d 個", tg.Lang, len(job.chunks), tg.Chunks))
+		return nil, false, false, "", errPermanent(fmt.Sprintf("%s 的切分結果有 %d 個 chunk，記錄有 %d 個", tg.Lang, len(job.chunks), tg.Chunks))
 	}
 	viaBatch := false
 	texts := make([]*trnCueOut, len(b.tr.Cues))
 	chunkOf := make([]int, len(b.tr.Cues))
 	records := make([]chunkRecord, 0, tg.Chunks)
+	var agentRows []store.LLMChunk // Agent 提交的 chunk（AGT-R10）
+	apiChunks := 0                 // 這次由 provider 產生的 chunk
 	for _, c := range job.chunks {
 		g := tg.Offset + c.Index
 		i := slices.IndexFunc(rows, func(r store.LLMChunk) bool { return r.Chunk == g })
 		if i < 0 {
-			return nil, false, "", errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", g))
+			return nil, false, false, "", errPermanent(fmt.Sprintf("找不到 chunk %d 的記錄", g))
 		}
 		row := rows[i]
 		if row.Status != store.ChunkDone && row.Status != store.ChunkFallback {
-			return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 還沒有結果", g))
+			return nil, false, false, "", errPermanent(fmt.Sprintf("chunk %d 還沒有結果", g))
 		}
 		var out trnChunkOutput
 		if err := json.Unmarshal(row.Output, &out); err != nil {
-			return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出不正確：%v", g, err))
+			return nil, false, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出不正確：%v", g, err))
 		}
 		for _, cue := range out.Cues {
 			k := cue.I - 1
 			if k < 0 || k >= len(texts) {
-				return nil, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出有不存在的第 %d 句", g, cue.I))
+				return nil, false, false, "", errPermanent(fmt.Sprintf("chunk %d 的輸出有不存在的第 %d 句", g, cue.I))
 			}
 			if texts[k] == nil { // 重疊區：前一個 chunk 已經輸出
 				cp := cue
@@ -1053,6 +1243,12 @@ func (p *Pipeline) trnAssembleLLM(ctx context.Context, it store.Item, b *trnBase
 		if notice == "" {
 			notice = n
 		}
+		if row.Status == store.ChunkDone && row.Executor == ExecutorAgent {
+			rec.Executor, rec.Agent, rec.ModelReported = ExecutorAgent, row.Agent, row.ModelReported
+			agentRows = append(agentRows, row)
+		} else if !row.Reused && row.Executor != ExecutorAgent && (row.Status == store.ChunkDone || row.Status == store.ChunkFallback) {
+			apiChunks++
+		}
 		records = append(records, rec)
 	}
 	limit := llm.ReadingSpeedLimit(tg.Lang)
@@ -1060,7 +1256,7 @@ func (p *Pipeline) trnAssembleLLM(ctx context.Context, it store.Item, b *trnBase
 	fallbacks, warnings := []trnRecord{}, []trnRecord{}
 	for k, c := range b.tr.Cues {
 		if texts[k] == nil {
-			return nil, false, "", errPermanent(fmt.Sprintf("%s 的譯文缺少第 %d 句", tg.Lang, k+1))
+			return nil, false, false, "", errPermanent(fmt.Sprintf("%s 的譯文缺少第 %d 句", tg.Lang, k+1))
 		}
 		out := texts[k]
 		cues[k] = subtitle.Cue{Index: c.Index, StartMS: c.StartMS, EndMS: c.EndMS, Text: out.Text, Timing: c.Timing, Speaker: c.Speaker, Reflection: out.Reflection}
@@ -1084,21 +1280,24 @@ func (p *Pipeline) trnAssembleLLM(ctx context.Context, it store.Item, b *trnBase
 		"chunks": records, "fallbacks": fallbacks, "warnings": warnings,
 		"derived_from": derivedFrom(b.input),
 	}
+	if len(agentRows) > 0 {
+		agentProvenance(fields, agentRows, apiChunks > 0)
+	}
 	if tg.Kind == TargetLocalize {
 		fields["table"], fields["opencc_data"] = string(tg.Table), zhconv.DataVersion
 	}
 	if viaBatch {
 		fields["batch"] = true
 	}
-	if len(fallbacks) == 0 {
-		// 有退回的譯文不寫快取鍵：下一次重跑要重新送出（LLM-R8）。
+	if len(fallbacks) == 0 && len(agentRows) == 0 {
+		// 有退回的譯文或 Agent 提交的譯文不寫快取鍵：下一次重跑要重新送出（LLM-R8、AGT-R10）。
 		fields["cache_key"] = tg.Key
 	}
 	prov, err := p.provenance(fields, nil)
 	if err != nil {
-		return nil, false, "", err
+		return nil, false, false, "", err
 	}
 	art, err = p.writeCuesArtifact(ctx, it.ID, subtitle.Transcript{Lang: tg.Lang, Variant: subtitle.VariantTranslated, Speakers: b.tr.Speakers, Cues: cues},
 		[]string{b.input.ID}, prov)
-	return art, len(fallbacks) > 0, notice, err
+	return art, len(fallbacks) > 0, len(agentRows) > 0, notice, err
 }

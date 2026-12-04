@@ -58,7 +58,7 @@
   |---|---|---|
   | `stages.translate.reflect` | bool，預設 `false` | 單次請求反思翻譯（輸出 `initial_translation`、`reflection`、`text`） |
   | `stages.translate.length_ratio` | `{min, max}`，正數且 `min <= max` | 譯文字數與原文的比例門檻（預設 `0.3`～`3.0`） |
-  | `stages.proofread.{executor, provider, model, prompt}` | executor 是 `api`、`off`（預設） | 雙語對照校對；預設 `off` 時不要求 `provider`／`model` |
+  | `stages.proofread.{executor, provider, model, prompt}` | executor 是 `api`、`agent`、`off`（預設） | 雙語對照校對；預設 `off` 與 `agent` 時不要求 `provider`／`model` |
   | `stages.proofread.reflect` | bool，預設 `true` | 校對時輸出逐句 `reflection` 再潤飾 |
   | `stages.proofread.include_non_llm` | bool，預設 `false` | 是否也校對 OpenCC 或平台字幕軌產生的譯文 |
   | `stages.proofread.min_similarity` | 數字 0～1，預設 `0.25` | 校對結果與初譯的最低相似度 |

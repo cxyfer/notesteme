@@ -131,12 +131,12 @@ func agentInvalid(format string, a ...any) *AgentError {
 	return &AgentError{Status: 422, Code: AgentCodeInvalid, Message: fmt.Sprintf(format, a...)}
 }
 
-// AgentKinds 是 Agent 省略 kinds 時領取的任務種類（步驟）。translate 的 agent 還不支援（見 Handle）。
+// AgentKinds 是 Agent 省略 kinds 時領取的任務種類（步驟）。
 var AgentKinds = []string{StageSegment, StageCorrect}
 
-// agentClaimableKinds 是 kinds 可以指定的任務種類：AgentKinds 加上 M3 的 chapters、note 與 M4 的 summary（DIG-R1）。
+// agentClaimableKinds 是 kinds 可以指定的任務種類：AgentKinds 加上 translate、proofread、M3 的 chapters、note 與 M4 的 summary（DIG-R1）。
 // 省略 kinds 時仍只領 AgentKinds，既有的 Agent 不會突然收到新的任務。
-var agentClaimableKinds = append(slices.Clone(AgentKinds), StageChapters, StageNote, TaskNoteMap, StageSummary)
+var agentClaimableKinds = append(slices.Clone(AgentKinds), StageTranslate, StageProofread, StageChapters, StageNote, TaskNoteMap, StageSummary)
 
 // AgentTask 是領取到的一個任務與完成它需要的全部上下文（AGT-R2）。
 type AgentTask struct {
@@ -148,13 +148,18 @@ type AgentTask struct {
 	ItemID     string    `json:"item_id"`
 	Chunk      int       `json:"chunk"`
 	Chunks     int       `json:"chunks"`
+	// TargetLang 是 translate 與 proofread 的目標語言（BCP-47）；其他步驟省略。
+	TargetLang string `json:"target_lang,omitempty"`
 	// Prompt 是與 API executor 送給 provider 相同的內容：system 是系統指示，user 是固定前綴（<video_metadata>）
 	// 加上資料區塊（<transcript_data>）。
 	Prompt AgentPrompt `json:"prompt"`
 	// Context 是前文（只供參考，不輸出）；Cues 是要處理的字幕。兩者都是不可信的資料（LLM-R9）。
-	Context      []llm.Cue      `json:"context"`
-	Cues         []llm.Cue      `json:"cues"`
-	OutputSchema map[string]any `json:"output_schema"`
+	Context []llm.Cue `json:"context,omitzero"`
+	Cues    []llm.Cue `json:"cues,omitzero"`
+	// ProofreadContext 與 ProofreadCues 只用於 proofread（帶原文與初譯雙語對照）；其他步驟省略。
+	ProofreadContext []llm.ProofreadContextCue `json:"proofread_context,omitzero"`
+	ProofreadCues    []llm.ProofreadCue        `json:"proofread_cues,omitzero"`
+	OutputSchema     map[string]any            `json:"output_schema"`
 }
 
 // AgentPrompt 是渲染後的 prompt（LLM-R3）。
@@ -284,17 +289,28 @@ func (p *Pipeline) ClaimAgentTasks(ctx context.Context, agent string, kinds []st
 	return out, nil
 }
 
-// agentChunk 是一個 Agent 任務對應的 stage run、影音、llmJob 與 chunk 輸入。
+// agentChunk 是一個 Agent 任務對應的 stage run、影音、規格、chunk 輸入與結果轉換。
 type agentChunk struct {
-	run  store.StageRun
-	item store.Item
-	eff  Effective
-	job  *llmJob
-	plan chunkPlan
-	in   llm.ChunkInput
+	run         store.StageRun
+	item        store.Item
+	eff         Effective
+	kind        string
+	chunkIndex  int
+	totalChunks int
+	targetLang  string
+	prompt      AgentPrompt
+	context     []llm.Cue
+	cues        []llm.Cue
+	prfContext  []llm.ProofreadContextCue
+	prfCues     []llm.ProofreadCue
+	spec        *llm.Spec
+	in          llm.ChunkInput
+	provider    string
+	model       string
+	transform   func(validated json.RawMessage) (json.RawMessage, *llm.ValidationError, error)
 }
 
-// loadAgentChunk 依任務重建 chunk 的輸入：與 llmChunk 相同的 prepareLLM，所以 prompt 與驗證都和 API executor 一致。
+// loadAgentChunk 依任務重建 chunk 的輸入：與 API executor 使用相同的準備函式，所以 prompt 與驗證都一致。
 func (p *Pipeline) loadAgentChunk(ctx context.Context, t store.Task) (*agentChunk, error) {
 	if t.ChunkIndex == nil {
 		return nil, errPermanent("Agent 任務沒有 chunk 編號")
@@ -316,6 +332,26 @@ func (p *Pipeline) loadAgentChunk(ctx context.Context, t store.Task) (*agentChun
 	if err != nil {
 		return nil, err
 	}
+	switch run.Stage {
+	case StageTranslate:
+		w, done, err := p.trnPrepareChunk(ctx, r, t, run, it, eff)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			return nil, errLeaseExpired()
+		}
+		return newTranslateAgentChunk(run, it, eff, w)
+	case StageProofread:
+		w, done, err := p.prfPrepareChunk(ctx, r, t, run, it, eff)
+		if err != nil {
+			return nil, err
+		}
+		if done {
+			return nil, errLeaseExpired()
+		}
+		return newProofreadAgentChunk(run, it, eff, w)
+	}
 	row, err := r.LLMChunk(ctx, run.ID, *t.ChunkIndex)
 	if err != nil {
 		return nil, err
@@ -335,7 +371,135 @@ func (p *Pipeline) loadAgentChunk(ctx context.Context, t store.Task) (*agentChun
 	if err != nil {
 		return nil, err
 	}
-	return &agentChunk{run: run, item: it, eff: eff, job: job, plan: plan, in: in}, nil
+	data, err := llm.DataBlock(in.Chunk.Index, in.Chunks, in.Context, in.Cues)
+	if err != nil {
+		return nil, err
+	}
+	fixed := job.fixedFor(plan.Chunk)
+	return &agentChunk{
+		run: run, item: it, eff: eff,
+		kind:        job.taskKind(plan.Index),
+		chunkIndex:  plan.Index,
+		totalChunks: len(job.chunks),
+		prompt:      AgentPrompt{System: fixed.System, User: fixed.Prefix + "\n\n" + data},
+		context:     in.Context,
+		cues:        in.Cues,
+		spec:        job.specFor(plan.Chunk),
+		in:          in,
+		provider:    job.cfg.Provider,
+		model:       job.cfg.Model,
+	}, nil
+}
+
+func newTranslateAgentChunk(run store.StageRun, it store.Item, eff Effective, w *trnChunkWork) (*agentChunk, error) {
+	in := w.job.chunkInput(w.plan.Chunk)
+	data, err := llm.DataBlock(in.Chunk.Index, in.Chunks, in.Context, in.Cues)
+	if err != nil {
+		return nil, err
+	}
+	return &agentChunk{
+		run: run, item: it, eff: eff,
+		kind:        StageTranslate,
+		chunkIndex:  w.plan.Index,
+		totalChunks: len(w.job.chunks),
+		targetLang:  w.job.target.Lang,
+		prompt:      AgentPrompt{System: w.job.fixed.System, User: w.job.fixed.Prefix + "\n\n" + data},
+		context:     in.Context,
+		cues:        in.Cues,
+		spec:        w.job.spec,
+		in:          in,
+		provider:    w.b.cfg.Provider,
+		model:       w.b.cfg.Model,
+		transform: func(validated json.RawMessage) (json.RawMessage, *llm.ValidationError, error) {
+			return splitTranslateAgentOutput(w, validated)
+		},
+	}, nil
+}
+
+// splitTranslateAgentOutput 驗證句群的切分標記數量並拆回各 cue 的 trnChunkOutput（TRN-R3），保留反思欄位。
+func splitTranslateAgentOutput(w *trnChunkWork, validated json.RawMessage) (json.RawMessage, *llm.ValidationError, error) {
+	cues, err := llm.DecodeCues(validated)
+	if err != nil {
+		return nil, nil, err
+	}
+	units := w.units()
+	if len(cues) != len(units) {
+		return nil, nil, errPermanent(fmt.Sprintf("translate 驗證後句數不符：got %d, want %d", len(cues), len(units)))
+	}
+	outCues := make([]trnCueOut, 0, len(cues))
+	for k, u := range units {
+		if u.Count == 1 {
+			co := trnCueOut{I: u.First + 1, Text: strings.TrimSpace(cues[k].Text)}
+			if w.job.opts.Reflect {
+				co.Reflection = cues[k].Reflection
+			}
+			outCues = append(outCues, co)
+			continue
+		}
+		parts, ok := llm.SplitParts(cues[k].Text, u.Count)
+		if !ok {
+			gotMarkers := strings.Count(cues[k].Text, llm.SplitMarker)
+			msg := fmt.Sprintf("cue %d: expected %d split markers %s for %d-cue group, got %d",
+				cues[k].I, u.Count-1, llm.SplitMarker, u.Count, gotMarkers)
+			if gotMarkers == u.Count-1 {
+				msg = fmt.Sprintf("cue %d: split parts separated by %s must not be empty", cues[k].I, llm.SplitMarker)
+			}
+			return nil, &llm.ValidationError{Reason: llm.ReasonAlignment, Message: msg}, nil
+		}
+		for n, part := range parts {
+			co := trnCueOut{I: u.First + n + 1, Text: part}
+			// 整句群共用一筆 reflection；放在該句群第一句，避免連續 cue 重複同一段反思。
+			if n == 0 && w.job.opts.Reflect {
+				co.Reflection = cues[k].Reflection
+			}
+			outCues = append(outCues, co)
+		}
+	}
+	b, err := json.Marshal(trnChunkOutput{Cues: outCues})
+	return b, nil, err
+}
+
+func newProofreadAgentChunk(run store.StageRun, it store.Item, eff Effective, w *prfChunkWork) (*agentChunk, error) {
+	in := w.job.chunkInput(w.plan.Chunk)
+	data, err := llm.DataBlockProofread(in.Chunk.Index, in.Chunks, in.ProofreadContext, in.ProofreadCues)
+	if err != nil {
+		return nil, err
+	}
+	return &agentChunk{
+		run: run, item: it, eff: eff,
+		kind:        StageProofread,
+		chunkIndex:  w.plan.Index,
+		totalChunks: len(w.job.chunks),
+		targetLang:  w.job.target.Lang,
+		prompt:      AgentPrompt{System: w.job.fixed.System, User: w.job.fixed.Prefix + "\n\n" + data},
+		prfContext:  in.ProofreadContext,
+		prfCues:     in.ProofreadCues,
+		spec:        w.job.spec,
+		in:          in,
+		provider:    w.b.cfg.Provider,
+		model:       w.b.cfg.Model,
+		transform: func(validated json.RawMessage) (json.RawMessage, *llm.ValidationError, error) {
+			return convertProofreadAgentOutput(w.b.reflect, validated)
+		},
+	}, nil
+}
+
+// convertProofreadAgentOutput 把通過驗證的 proofread 輸出轉成 trnChunkOutput，保留反思欄位。
+func convertProofreadAgentOutput(reflect bool, validated json.RawMessage) (json.RawMessage, *llm.ValidationError, error) {
+	cues, err := llm.DecodeCues(validated)
+	if err != nil {
+		return nil, nil, err
+	}
+	outCues := make([]trnCueOut, len(cues))
+	for k, c := range cues {
+		co := trnCueOut{I: c.I, Text: c.Text}
+		if reflect {
+			co.Reflection = c.Reflection
+		}
+		outCues[k] = co
+	}
+	b, err := json.Marshal(trnChunkOutput{Cues: outCues})
+	return b, nil, err
 }
 
 func (p *Pipeline) agentTaskContext(ctx context.Context, t store.Task) (AgentTask, error) {
@@ -343,16 +507,14 @@ func (p *Pipeline) agentTaskContext(ctx context.Context, t store.Task) (AgentTas
 	if err != nil {
 		return AgentTask{}, err
 	}
-	data, err := llm.DataBlock(c.in.Chunk.Index, c.in.Chunks, c.in.Context, c.in.Cues)
-	if err != nil {
-		return AgentTask{}, err
-	}
 	at := AgentTask{
-		TaskID: t.ID, LeaseToken: t.LeaseToken, Kind: c.job.taskKind(c.plan.Index),
+		TaskID: t.ID, LeaseToken: t.LeaseToken, Kind: c.kind,
 		Item: source.Ref(c.item.Platform, c.item.ExternalID, c.item.Part), ItemID: c.item.ID,
-		Chunk: c.plan.Index, Chunks: len(c.job.chunks),
-		Prompt:  AgentPrompt{System: c.job.fixedFor(c.plan.Chunk).System, User: c.job.fixedFor(c.plan.Chunk).Prefix + "\n\n" + data},
-		Context: c.in.Context, Cues: c.in.Cues, OutputSchema: c.job.specFor(c.plan.Chunk).Schema,
+		Chunk: c.chunkIndex, Chunks: c.totalChunks, TargetLang: c.targetLang,
+		Prompt:  c.prompt,
+		Context: c.context, Cues: c.cues,
+		ProofreadContext: c.prfContext, ProofreadCues: c.prfCues,
+		OutputSchema: c.spec.Schema,
 	}
 	if t.LeaseUntil != nil {
 		at.LeaseUntil = t.LeaseUntil.UTC()
@@ -483,12 +645,21 @@ func (p *Pipeline) SubmitAgentTask(ctx context.Context, agent, taskID, token str
 	// 提交是在 HTTP 請求中處理任務的結果：log 另外帶上 task、item、stage（NFR-OBS-1）。
 	ctx, sc := logctx.WithTask(ctx, t.ID)
 	sc.SetItemStage(c.item.ID, c.run.Stage)
-	out, verr := c.job.specFor(c.plan.Chunk).Validate(c.in, sub.Output)
+	out, verr := c.spec.Validate(c.in, sub.Output)
 	if verr != nil {
 		return p.rejectSubmission(ctx, agent, t, verr)
 	}
+	if c.transform != nil {
+		out, verr, err = c.transform(out)
+		if err != nil {
+			return err
+		}
+		if verr != nil {
+			return p.rejectSubmission(ctx, agent, t, verr)
+		}
+	}
 	res := result{task: taskDone, keepState: true, inTx: func(ctx context.Context, tx *store.Repo) (bool, error) {
-		wake, err := finishChunkTx(ctx, tx, c.item.ID, c.run, t.Priority, c.plan.Index, store.ChunkResult{
+		wake, err := finishChunkTx(ctx, tx, c.item.ID, c.run, t.Priority, *t.ChunkIndex, store.ChunkResult{
 			Status: store.ChunkDone, Output: out, Usage: json.RawMessage(`{}`),
 			By: store.ChunkProducer{Executor: ExecutorAgent, Agent: agent, ModelReported: sanitizeAgentText(sub.ModelReported, maxAgentModelLen)},
 		})
@@ -498,7 +669,7 @@ func (p *Pipeline) SubmitAgentTask(ctx context.Context, agent, taskID, token str
 		// Agent 的結果記為 unknown、0 元，不預留、不計入預算（COST-R3）；只記在這條提交路徑，api 的 chunk 不經過這裡。
 		return wake, p.cost.RecordAgent(ctx, tx, cost.Call{
 			ItemID: c.item.ID, ItemTitle: c.item.Title, StageRunID: c.run.ID, TaskID: t.ID, Stage: c.run.Stage,
-			Provider: c.job.cfg.Provider, Model: c.job.cfg.Model,
+			Provider: c.provider, Model: c.model,
 		}, 0, 0)
 	}}
 	res.durable = true // Agent 交回的結果同樣不能因斷電遺失（NFR-REL-3）
@@ -742,7 +913,7 @@ func (p *Pipeline) SwitchStageExecutor(ctx context.Context, itemRef, stage, exec
 	if executor != ExecutorAPI {
 		return SwitchResult{}, invalidf("executor 只能是 api。")
 	}
-	if !slices.Contains(agentClaimableKinds, stage) && stage != StageTranslate {
+	if stage == TaskNoteMap || !slices.Contains(agentClaimableKinds, stage) {
 		return SwitchResult{}, invalidf("步驟 %q 不是 LLM 步驟。", stage)
 	}
 	it, err := p.itemByIDOrRef(ctx, itemRef)

@@ -177,13 +177,6 @@ func (p *Pipeline) Handle(ctx context.Context, t store.Task) error {
 		res, err = p.runNormalize(ctx, it)
 	case run.Stage == StageTranslate && executor == ExecutorOpenCC:
 		res, err = p.runTranslateOpenCC(ctx, it, eff)
-	case run.Stage == StageTranslate && executor == ExecutorAgent:
-		// translate 的驗證與退回（TRN-R5～R7）在 runTranslateLLM 中逐個翻譯單位處理，還沒有抽成 Agent 提交可以共用的形式；
-		// 在那之前不讓 Agent 的結果繞過那些檢查（依 /goal 的保守預設，見 AGT 待決問題）。
-		err = &errclass.Error{
-			Class: errclass.ClassPermanent, Source: "pipeline", Detail: "translate 不支援 agent",
-			Message: "translate 還不支援 agent 執行方式，請改用 api。",
-		}
 	case usesLLMEngine(run.Stage, executor):
 		res, err = p.runLLM(ctx, t, run, it, eff)
 	case run.Stage == StageSponsorBlock:

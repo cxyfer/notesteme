@@ -22,7 +22,7 @@ export const LLM_STAGES = [
 export type LlmStage = (typeof LLM_STAGES)[number];
 
 /**
- * StageExecutors（internal/pipeline/stages.go）：translate 另外可以用 opencc；proofread 支援 api 與 off；
+ * StageExecutors（internal/pipeline/stages.go）：translate 另外可以用 opencc；proofread 支援 api、agent 與 off；
  * frames 可以用 rules（只依規則選圖），不列 agent（schema 回 422「選圖還不支援交給 Agent。」，FRM F6）。
  * batch 是獨立欄位（BATCH-R1），不是 executor。
  */
@@ -31,7 +31,7 @@ export function stageExecutors(stage: LlmStage): string[] {
     case "translate":
       return ["api", "agent", "off", "opencc"];
     case "proofread":
-      return ["api", "off"];
+      return ["api", "agent", "off"];
     case "frames":
       return ["rules", "api", "off"];
     default:

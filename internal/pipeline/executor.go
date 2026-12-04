@@ -258,8 +258,8 @@ func planChainFor(eff Effective, from, until string, sc StageContext, has func(s
 	return chain, nil
 }
 
-// stageImplemented 回報 (stage, executor) 有沒有實作。目前是三個 M1 步驟的 local、translate 的 opencc，以及 LLM 步驟的 api 與 agent
-// （AGT；translate 的 agent 在 Handle 以 permanent 失敗並說明原因）；
+// stageImplemented 回報 (stage, executor) 有沒有實作。目前是三個 M1 步驟的 local、translate 的 opencc，
+// 以及 LLM 步驟與 proofread 的 api 與 agent（AGT）；
 // 由 Handle 的分派與 Rerun 的 501 判斷共用，之後的切片完成時在這裡登記。
 func stageImplemented(stage, executor string) bool {
 	switch {

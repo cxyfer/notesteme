@@ -119,3 +119,25 @@ func (r *Repo) SwitchAgentTaskToBuiltin(ctx context.Context, id string) (bool, e
 	ids, err := r.q.SwitchAgentTaskToBuiltin(ctx, id)
 	return len(ids) > 0, err
 }
+
+// ChunkTaskExecutors 回傳 stage run 每個 chunk 最近一個任務的 executor（chunk 編號 → tasks.executor）。
+// 用於恢復 blocked 的步驟（COST-R9）：已被切換成 builtin 的 chunk 維持 builtin，不退回 agent。
+func (r *Repo) ChunkTaskExecutors(ctx context.Context, stageRunID string) (map[int]string, error) {
+	rows, err := r.dbtx().QueryContext(ctx, `SELECT chunk_index, executor FROM tasks
+WHERE stage_run_id = ? AND chunk_index IS NOT NULL
+ORDER BY created_at, rowid`, stageRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int]string{}
+	for rows.Next() {
+		var chunk int
+		var exec string
+		if err := rows.Scan(&chunk, &exec); err != nil {
+			return nil, err
+		}
+		out[chunk] = exec
+	}
+	return out, rows.Err()
+}
