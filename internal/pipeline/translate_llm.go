@@ -274,9 +274,13 @@ func (p *Pipeline) trnJobFor(ctx context.Context, b *trnBase, target trnTarget) 
 	}
 
 	job.srcTexts = make([]string, len(b.tr.Cues))
+	flattened := false
 	for k, c := range b.tr.Cues {
 		// 匯入的 edited 字幕未經過 normalize，可能含內部換行；送給 LLM 前壓成單行，避免換行干擾句界與切分標記。
 		src := subtitle.JoinCueLines(c.Text)
+		if src != c.Text {
+			flattened = true
+		}
 		job.srcTexts[k] = src
 		if mode == llm.ModeLocalize {
 			if job.srcTexts[k], err = convertText(target.Table, src); err != nil {
@@ -319,6 +323,11 @@ func (p *Pipeline) trnJobFor(ctx context.Context, b *trnBase, target trnTarget) 
 	if reflect {
 		// 區分過去捨棄 reflection 的快取產出與 chunk（讓同設定重跑時能重新產出 reflection）。
 		params["reflect_output"] = true
+	}
+	if flattened {
+		// 區分過去直接帶原始換行送進 LLM 的快取產出（如匯入的多行 edited 字幕），
+		// 同時不影響原本就是單行正規化字幕的既有快取鍵。
+		params["flattened_multiline_input"] = true
 	}
 	if mode == llm.ModeLocalize {
 		params["table"], params["opencc_data"] = target.Table, zhconv.DataVersion
