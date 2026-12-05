@@ -629,3 +629,259 @@ func (c *trnReflectiveClient) Complete(_ context.Context, req llm.Request) (llm.
 	b, _ := json.Marshal(map[string]any{"cues": out})
 	return llm.Response{Output: b}, nil
 }
+
+// 匯入的多行 SRT（VariantEdited，未經過 normalize）送進 translate 與 proofread 時，
+// 必須保留每一行的完整內容並壓成單行再送給 LLM，不可截斷或讓原始換行干擾句界。
+func TestTranslateAndProofreadFlattenMultilineEditedSRT(t *testing.T) {
+	ctx := context.Background()
+	const multilineSRT = "20\n00:00:44,240 --> 00:00:46,700\nI have been working in large\nlanguage models for a while,\n\n" +
+		"21\n00:00:46,700 --> 00:00:48,500\nand I'm an adjunct\nprofessor at Stanford.\n\n" +
+		"22\n00:00:48,500 --> 00:00:52,840\nAnd I'm also in research at a\nstartup called Reflection AI.\n"
+
+	var trnSeen []llm.Cue
+	fakeTrn := &trnLLM{answer: func(_ int, r trnReq) []llm.Cue {
+		trnSeen = append(trnSeen, r.cues...)
+		return []llm.Cue{
+			{I: 1, Text: "我從事大型語言模型相關工作已經有一段時間了，" + llm.SplitMarker + "同時也在史丹佛大學擔任兼任教授。"},
+			{I: 3, Text: "此外，我也在一家名為 Reflection AI 的新創公司從事研究工作。"},
+		}
+	}}
+	r, it := newTrnRig(t, fakeTrn, nil, "placeholder one.", "placeholder two.", "placeholder three.")
+	if _, err := r.p.ImportSubtitle(ctx, ImportRequest{
+		ItemID: it.ID,
+		Data:   []byte(multilineSRT),
+		Format: subtitle.ImportSRT,
+		Lang:   "en",
+		Name:   "edited.srt",
+	}); err != nil {
+		t.Fatalf("ImportSubtitle: %v", err)
+	}
+
+	rerunTrn(t, r, it, "zh-Hant-TW")
+	if st := latestStage(t, r, it.ID, StageTranslate); st.Status != store.StatusDone {
+		t.Fatalf("translate = %+v", st)
+	}
+	wantUnit1 := "I have been working in large language models for a while," + llm.SplitMarker + "and I'm an adjunct professor at Stanford."
+	wantUnit2 := "And I'm also in research at a startup called Reflection AI."
+	if len(trnSeen) != 2 || trnSeen[0].Text != wantUnit1 || trnSeen[1].Text != wantUnit2 {
+		t.Fatalf("translate 送出的多行字幕未正確合併：got %+v", trnSeen)
+	}
+
+	fakePrf := &prfLLM{}
+	r.p.llm.NewClient = func(llm.ProviderConfig, string) llm.Client { return fakePrf }
+	r.p.prompts = fakeStagePrompts{kind: StageProofread, body: "校對 {{source_lang}} -> {{target_lang}}"}
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{
+		From:      StageProofread,
+		Overrides: stagesOver(StageProofread, map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "reflect": true}),
+	}); err != nil {
+		t.Fatalf("proofread Rerun: %v", err)
+	}
+	r.run()
+	if st := latestStage(t, r, it.ID, StageProofread); st.Status != store.StatusDone {
+		t.Fatalf("proofread = %+v", st)
+	}
+	var prfSeen []llm.ProofreadCue
+	for _, req := range fakePrf.reqs {
+		var data struct {
+			Cues []llm.ProofreadCue `json:"cues"`
+		}
+		raw := req.Data[len(llm.DataOpen) : len(req.Data)-len(llm.DataClose)]
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			t.Fatalf("decode proofread req: %v", err)
+		}
+		prfSeen = append(prfSeen, data.Cues...)
+	}
+	wantSources := []string{
+		"I have been working in large language models for a while,",
+		"and I'm an adjunct professor at Stanford.",
+		"And I'm also in research at a startup called Reflection AI.",
+	}
+	if len(prfSeen) != len(wantSources) {
+		t.Fatalf("proofread 句數 = %d，預期 %d：%+v", len(prfSeen), len(wantSources), prfSeen)
+	}
+	for i, want := range wantSources {
+		if prfSeen[i].Source != want {
+			t.Errorf("proofread cue %d source = %q，預期 %q", i+1, prfSeen[i].Source, want)
+		}
+		if strings.Contains(prfSeen[i].Draft, "\n") {
+			t.Errorf("proofread cue %d draft 不應含換行：%q", i+1, prfSeen[i].Draft)
+		}
+	}
+}
+
+// TRN-R11：平台目標語言字幕軌未經 normalize，alignByOverlap 必須清理格式標籤並完整合併多行內容。
+func TestAlignByOverlapCleansMultilineAndTags(t *testing.T) {
+	cue := func(start, end int64, text string) subtitle.Cue {
+		return subtitle.Cue{StartMS: start, EndMS: end, Text: text}
+	}
+	orig := []subtitle.Cue{
+		cue(0, 2500, "I have been working in large language models for a while,"),
+		cue(2500, 5000, "and I'm an adjunct professor at Stanford."),
+	}
+	tgtZH := []subtitle.Cue{
+		cue(0, 2500, "<i>我一直在從事\n大型語言模型研究，</i>"),
+		cue(2500, 5000, "{\\an8}同時也是\nStanford 兼任教授。"),
+	}
+	if got := alignByOverlap(orig, tgtZH, ""); !slices.Equal(got, []string{"我一直在從事大型語言模型研究，", "同時也是 Stanford 兼任教授。"}) {
+		t.Errorf("中文多行平台字幕 = %q", got)
+	}
+
+	tgtEN := []subtitle.Cue{
+		cue(0, 2500, "<i>I have been working in large\nlanguage models for a while,</i>"),
+		cue(2500, 5000, "and I'm an adjunct\nprofessor at Stanford."),
+	}
+	if got := alignByOverlap(orig, tgtEN, " "); !slices.Equal(got, []string{
+		"I have been working in large language models for a while,",
+		"and I'm an adjunct professor at Stanford.",
+	}) {
+		t.Errorf("英文多行平台字幕 = %q", got)
+	}
+}
+
+// 既有已快取的多行字幕重跑時不得沿用舊快取；單行字幕的既有 LLM 快取鍵則維持不變。
+func TestMultilineCacheKeyInvalidation(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. normalize：新快取鍵不同於舊版（無 Params）的快取鍵，確保舊 CJK 多行正規化產出重跑時失效。
+	rNorm := newRig(t)
+	rNorm.yt.info.Language = "zh-Hant"
+	rNorm.yt.info.Tracks = []youtube.Track{{Lang: "zh-Hant", Kind: "manual"}}
+	itNorm := rNorm.ingest(watch, nil, StageNormalize)
+	rNorm.run()
+	srcArt := currentVariant(t, rNorm, itNorm.ID, string(subtitle.VariantSource))
+	normRun := latestStage(t, rNorm, itNorm.ID, StageNormalize)
+	legacyNormKey := cacheKey{
+		Item: itNorm.ID, Stage: StageNormalize, Impl: rNorm.p.implVersion(StageNormalize), Provider: "local", Upstream: srcArt.SHA256,
+	}.String()
+	if normRun.CacheKey == legacyNormKey {
+		t.Fatalf("normalize 快取鍵必須區分舊版多行合併行為：%s", normRun.CacheKey)
+	}
+	if normRun.ImplVersion != 1 {
+		t.Errorf("normalize impl_version = %d，預期 1", normRun.ImplVersion)
+	}
+
+	// 2. translate：單行維持既有快取鍵；多行 VariantEdited 加入 flattened_multiline_input 使舊快取失效。
+	fake := &trnLLM{}
+	r, it := newTrnRig(t, fake, nil, "Single line sentence.")
+	rerunTrn(t, r, it, "zh-Hant-TW")
+	trnRun := latestStage(t, r, it.ID, StageTranslate)
+	trnSnap, err := r.st.Read().Snapshot(ctx, trnRun.ConfigSnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trnEff, err := ParseEffective(trnSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbSingle, err := r.p.trnPrepare(ctx, it, trnEff, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tjSingle, err := r.p.trnJobFor(ctx, tbSingle, trnTarget{Lang: "zh-Hant-TW", Kind: TargetTranslate, Prompt: "translate-default@1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyTrnSHA := func(tb *trnBase, tj *trnJob) string {
+		return paramsSHA(map[string]any{
+			"chunk": tb.settings.Chunk, "glossary": []string(nil), "stage": tb.extras, "target": "zh-Hant-TW", "mode": llm.ModeTranslate,
+			"reflect": false, "ratio": tb.ratio, "similarity": tj.opts.MinSimilarity, "max_group": llm.MaxGroupCues,
+		})
+	}
+	if tjSingle.paramsSHA != legacyTrnSHA(tbSingle, tjSingle) {
+		t.Errorf("單行 translate 不應改變既有快取鍵：%s", tjSingle.paramsSHA)
+	}
+
+	if _, err := r.p.ImportSubtitle(ctx, ImportRequest{
+		ItemID: it.ID,
+		Data:   []byte("1\n00:00:00,000 --> 00:00:03,000\nAnd I'm also in research at a\nstartup called Reflection AI.\n"),
+		Format: subtitle.ImportSRT,
+		Lang:   "en",
+	}); err != nil {
+		t.Fatalf("ImportSubtitle: %v", err)
+	}
+	tbMulti, err := r.p.trnPrepare(ctx, it, trnEff, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tjMulti, err := r.p.trnJobFor(ctx, tbMulti, trnTarget{Lang: "zh-Hant-TW", Kind: TargetTranslate, Prompt: "translate-default@1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tjMulti.paramsSHA == legacyTrnSHA(tbMulti, tjMulti) {
+		t.Fatalf("多行 edited 字幕的 translate paramsSHA 必須不同於舊快取鍵：%s", tjMulti.paramsSHA)
+	}
+	legacyTrnKey := cacheKey{
+		Item: it.ID, Stage: StageTranslate, Impl: r.p.implVersion(StageTranslate),
+		Upstream: tbMulti.input.SHA256 + "+" + tjMulti.fixedSHA,
+		Provider: tbMulti.cfg.Provider, Model: tbMulti.cfg.Model, Prompt: tjMulti.prompt.SHA256,
+		Params: legacyTrnSHA(tbMulti, tjMulti),
+	}.String() + "/zh-Hant-TW"
+	if tjMulti.key(r.p, it, tbMulti) == legacyTrnKey {
+		t.Fatalf("多行 edited 字幕的 translate artifact cache_key 必須不同於舊快取鍵")
+	}
+
+	// 3. proofread：單行維持既有快取鍵；多行 VariantEdited 原文使舊快取失效。
+	rerunTrn(t, r, it, "zh-Hant-TW")
+	fakePrf := &prfLLM{}
+	r.p.llm.NewClient = func(llm.ProviderConfig, string) llm.Client { return fakePrf }
+	r.p.prompts = fakeStagePrompts{kind: StageProofread, body: "校對 {{source_lang}} -> {{target_lang}}"}
+	if _, err := r.p.Rerun(ctx, it.ID, RerunRequest{
+		From:      StageProofread,
+		Overrides: stagesOver(StageProofread, map[string]any{"executor": "api", "provider": "anthropic", "model": "m", "reflect": false}),
+	}); err != nil {
+		t.Fatalf("proofread Rerun: %v", err)
+	}
+	r.run()
+	prfRun := latestStage(t, r, it.ID, StageProofread)
+	prfSnap, err := r.st.Read().Snapshot(ctx, prfRun.ConfigSnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prfEff, err := ParseEffective(prfSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pbMulti, err := r.p.prfPrepare(ctx, it, prfEff, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prfTargets := r.p.prfTargets(ctx, pbMulti)
+	if len(prfTargets) != 1 {
+		t.Fatalf("prfTargets = %+v", prfTargets)
+	}
+	pjMulti, err := r.p.prfJobFor(ctx, pbMulti, prfTargets[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPrfSHA := func(pb *prfBase, tg prfTarget) string {
+		return paramsSHA(map[string]any{
+			"chunk": pb.settings.Chunk, "glossary": []string(nil), "stage": pb.extras, "target": tg.Lang,
+			"reflect": false, "include_non_llm": pb.includeNonLLM, "min_similarity": pb.minSimilarity,
+			"ratio": pb.ratio, "draft_sha": tg.DraftSHA,
+		})
+	}
+	if pjMulti.paramsSHA == legacyPrfSHA(pbMulti, prfTargets[0]) {
+		t.Fatalf("多行 edited 字幕的 proofread paramsSHA 必須不同於舊快取鍵：%s", pjMulti.paramsSHA)
+	}
+
+	// 單行原文 + 單行初譯時，proofread 不應改變既有快取鍵。
+	if _, err := r.p.ImportSubtitle(ctx, ImportRequest{
+		ItemID: it.ID,
+		Data:   []byte("1\n00:00:00,000 --> 00:00:03,000\nSingle line edited sentence.\n"),
+		Format: subtitle.ImportSRT,
+		Lang:   "en",
+	}); err != nil {
+		t.Fatalf("ImportSubtitle single: %v", err)
+	}
+	pbSingle, err := r.p.prfPrepare(ctx, it, prfEff, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pjSingle, err := r.p.prfJobFor(ctx, pbSingle, prfTargets[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pjSingle.paramsSHA != legacyPrfSHA(pbSingle, prfTargets[0]) {
+		t.Errorf("單行 proofread 不應改變既有快取鍵：%s", pjSingle.paramsSHA)
+	}
+}

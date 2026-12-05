@@ -77,12 +77,50 @@ func cloneCues(in []Cue) []Cue {
 	return out
 }
 
+// isWideCueRune 回報 r 是否為跨行相接時不需補半形空白的寬字元（漢字、假名與全形／中日韓標點）。
+func isWideCueRune(r rune) bool {
+	return IsCJK(r) || (r >= 0x3000 && r <= 0x303F) || (r >= 0xFF00 && r <= 0xFFEF)
+}
+
+// JoinCueLines 把多行字幕文字整理成單行：統一換行、壓縮每行內部的重複空白並略過空行，
+// 前後行相接時若兩端都是中日韓文字或全形標點則直接接合，其餘以單一空白連接。
+// 單行輸入的結果與 strings.Join(strings.Fields(text), " ") 相同。
+func JoinCueLines(text string) string {
+	s := strings.ReplaceAll(text, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	if !strings.ContainsRune(s, '\n') {
+		return strings.Join(strings.Fields(s), " ")
+	}
+	var b strings.Builder
+	var prevLast rune
+	for _, raw := range strings.Split(s, "\n") {
+		line := strings.Join(strings.Fields(raw), " ")
+		if line == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			first, _ := utf8.DecodeRuneInString(line)
+			if !(isWideCueRune(prevLast) && isWideCueRune(first)) {
+				b.WriteByte(' ')
+			}
+		}
+		b.WriteString(line)
+		prevLast, _ = utf8.DecodeLastRuneInString(line)
+	}
+	return b.String()
+}
+
+// CleanCueText 實作 NRM-R3：移除 ASS 覆寫碼與字幕格式標籤，再把多行與重複空白整理成單行。
+func CleanCueText(text string) string {
+	t := assTag.ReplaceAllString(text, "")
+	t = htmlTag.ReplaceAllString(t, "")
+	return JoinCueLines(t)
+}
+
 // cleanText 實作 NRM-R3，並確保 end 不早於 start。
 func cleanText(cues []Cue) []Cue {
 	for i := range cues {
-		t := assTag.ReplaceAllString(cues[i].Text, "")
-		t = htmlTag.ReplaceAllString(t, "")
-		cues[i].Text = strings.Join(strings.Fields(t), " ")
+		cues[i].Text = CleanCueText(cues[i].Text)
 		if cues[i].EndMS < cues[i].StartMS {
 			cues[i].EndMS = cues[i].StartMS
 		}

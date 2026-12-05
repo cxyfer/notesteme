@@ -521,3 +521,79 @@ func TestPlaygroundProofread(t *testing.T) {
 	}
 	_ = it
 }
+
+// 試跑 translate 與 proofread 遇到匯入的多行 VariantEdited 字幕時，應先壓平多行再送給 LLM。
+func TestPlaygroundFlattensMultilineEditedCues(t *testing.T) {
+	ctx := context.Background()
+	var trnSent []llm.Cue
+	var prfSent []llm.ProofreadCue
+	r, _ := newPlaygroundStageRig(t, map[string]ResolvedPrompt{
+		"translate-default": {ID: "translate-default", Kind: StageTranslate, Version: 1, SHA256: "t1", Body: "翻 {{source_lang}} -> {{target_lang}}"},
+		"proofread-default": {ID: "proofread-default", Kind: StageProofread, Version: 1, SHA256: "p1", Body: "校 {{source_lang}} -> {{target_lang}}"},
+	}, func(_ context.Context, req llm.Request) (llm.Response, error) {
+		raw := req.Data[len(llm.DataOpen) : len(req.Data)-len(llm.DataClose)]
+		if strings.Contains(raw, `"draft"`) {
+			var data struct {
+				Cues []llm.ProofreadCue `json:"cues"`
+			}
+			if err := json.Unmarshal([]byte(raw), &data); err != nil {
+				return llm.Response{}, err
+			}
+			prfSent = append(prfSent, data.Cues...)
+			out := make([]map[string]any, len(data.Cues))
+			for i, c := range data.Cues {
+				out[i] = map[string]any{"i": c.I, "reflection": "ok", "text": "我也在 Reflection AI 從事研究工作。"}
+			}
+			b, _ := json.Marshal(map[string]any{"cues": out})
+			return llm.Response{Output: b}, nil
+		}
+		var data struct {
+			Cues []llm.Cue `json:"cues"`
+		}
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			return llm.Response{}, err
+		}
+		trnSent = append(trnSent, data.Cues...)
+		out := make([]map[string]any, len(data.Cues))
+		for i, c := range data.Cues {
+			out[i] = map[string]any{"i": c.I, "text": "我也在名為 Reflection AI 的新創公司從事研究。"}
+		}
+		b, _ := json.Marshal(map[string]any{"cues": out})
+		return llm.Response{Output: b}, nil
+	})
+
+	it := r.ingest("https://www.youtube.com/watch?v=mlpg01xxxxx", map[string]any{
+		"llm": map[string]any{"chunk": map[string]any{"max_tokens": 500, "overlap_cues": 0, "context_cues": 0}, "max_validation_retries": 0},
+	}, "metadata")
+	seedVariant(t, r, it, subtitle.VariantNormalized, "en", "placeholder.")
+	if _, err := r.p.ImportSubtitle(ctx, ImportRequest{
+		ItemID: it.ID,
+		Data:   []byte("1\n00:00:00,000 --> 00:00:04,000\nAnd I'm also in research at a\nstartup called Reflection AI.\n"),
+		Format: subtitle.ImportSRT,
+		Lang:   "en",
+	}); err != nil {
+		t.Fatalf("ImportSubtitle: %v", err)
+	}
+
+	resTrn, err := r.p.Playground(ctx, PlaygroundRequest{
+		Prompt: "translate-default@1", Item: it.ID, FromMS: 0, ToMS: 5000, Provider: "anthropic", Model: "m", TargetLang: "zh-Hant-TW",
+	})
+	if err != nil || !resTrn.Passed {
+		t.Fatalf("translate playground = %+v, err = %v", resTrn, err)
+	}
+	const wantLine = "And I'm also in research at a startup called Reflection AI."
+	if len(trnSent) != 1 || trnSent[0].Text != wantLine {
+		t.Fatalf("translate playground 送出內容 = %+v，預期 %q", trnSent, wantLine)
+	}
+
+	seedVariant(t, r, it, subtitle.VariantTranslated, "zh-Hant-TW", "我也在名為 Reflection AI 的新創\n從事研究。")
+	resPrf, err := r.p.Playground(ctx, PlaygroundRequest{
+		Prompt: "proofread-default@1", Item: it.ID, FromMS: 0, ToMS: 5000, Provider: "anthropic", Model: "m", TargetLang: "zh-Hant-TW",
+	})
+	if err != nil || !resPrf.Passed {
+		t.Fatalf("proofread playground = %+v, err = %v", resPrf, err)
+	}
+	if len(prfSent) != 1 || prfSent[0].Source != wantLine || prfSent[0].Draft != "我也在名為 Reflection AI 的新創從事研究。" {
+		t.Fatalf("proofread playground 送出內容 = %+v", prfSent)
+	}
+}

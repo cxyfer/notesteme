@@ -8,6 +8,10 @@ import (
 	"github.com/cxyfer/notesteme/internal/subtitle"
 )
 
+// normalizeParamsSHA 區分多行合併改為支援中日韓不補多餘空白之後的正規化輸出，
+// 讓既有已快取的舊多行字幕在重跑 normalize 時不會誤命中舊快取。
+var normalizeParamsSHA = paramsSHA(map[string]any{"multiline_join": "cjk-aware"})
+
 // runNormalize 讀取原始字幕，交給 subtitle.Normalize 整理，產出 normalized 變體。
 // 產出不依賴目標語言；來源紀錄指向 source 產出並記錄 impl_version（NRM-R8）。
 func (p *Pipeline) runNormalize(ctx context.Context, it store.Item) (result, error) {
@@ -27,6 +31,7 @@ func (p *Pipeline) runNormalize(ctx context.Context, it store.Item) (result, err
 
 	key := cacheKey{
 		Item: it.ID, Stage: StageNormalize, Impl: p.implVersion(StageNormalize), Provider: "local", Upstream: src.SHA256,
+		Params: normalizeParamsSHA,
 	}.String()
 	stage := &store.StageResult{Executor: "local", CacheKey: key, ImplVersion: p.implVersion(StageNormalize)}
 	done := store.StageState{Status: store.StatusDone}

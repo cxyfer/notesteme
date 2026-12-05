@@ -584,9 +584,10 @@ func (p *Pipeline) preparePlaygroundTranslate(ctx context.Context, r *store.Repo
 		table, hasTable = zhconv.TableFor(srcLang, targetLang, zhconv.StrategyLocalize)
 	}
 	for k, c := range pc.picked {
-		srcTexts[k] = c.Text
+		src := subtitle.JoinCueLines(c.Text)
+		srcTexts[k] = src
 		if hasTable {
-			if srcTexts[k], err = convertText(table, c.Text); err != nil {
+			if srcTexts[k], err = convertText(table, src); err != nil {
 				return nil, fmt.Errorf("轉換 cue %d（%s）：%w", k+1, table, err)
 			}
 		}
@@ -773,9 +774,11 @@ func (p *Pipeline) preparePlaygroundProofread(ctx context.Context, r *store.Repo
 	planCues := make([]llm.PlanCue, len(pc.picked))
 	for k, sc := range pc.picked {
 		dc := draftPicked[k]
-		cues[k] = llm.ProofreadCue{I: k + 1, Source: sc.Text, Draft: dc.Text}
-		ctxCues[k] = llm.ProofreadContextCue{I: k + 1, Source: sc.Text, Text: dc.Text}
-		planCues[k] = llm.PlanCue{Start: time.Duration(sc.StartMS) * time.Millisecond, Text: sc.Text + " " + dc.Text}
+		srcText := subtitle.JoinCueLines(sc.Text)
+		draftText := subtitle.JoinCueLines(dc.Text)
+		cues[k] = llm.ProofreadCue{I: k + 1, Source: srcText, Draft: draftText}
+		ctxCues[k] = llm.ProofreadContextCue{I: k + 1, Source: srcText, Text: draftText}
+		planCues[k] = llm.PlanCue{Start: time.Duration(sc.StartMS) * time.Millisecond, Text: srcText + " " + draftText}
 	}
 	chunks := llm.PlanChunks(planCues, pc.chapterStarts, pc.settings.Chunk)
 
