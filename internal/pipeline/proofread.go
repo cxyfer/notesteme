@@ -244,11 +244,17 @@ func (p *Pipeline) prfJobFor(ctx context.Context, b *prfBase, tg prfTarget) (*pr
 	cues := make([]llm.ProofreadCue, len(b.sourceTr.Cues))
 	ctxCues := make([]llm.ProofreadContextCue, len(b.sourceTr.Cues))
 	planCues := make([]llm.PlanCue, len(b.sourceTr.Cues))
+	flattened := false
 	for k, sc := range b.sourceTr.Cues {
 		dc := draftTr.Cues[k]
-		cues[k] = llm.ProofreadCue{I: k + 1, Source: sc.Text, Draft: dc.Text}
-		ctxCues[k] = llm.ProofreadContextCue{I: k + 1, Source: sc.Text, Text: dc.Text}
-		planCues[k] = llm.PlanCue{Start: time.Duration(sc.StartMS) * time.Millisecond, Text: sc.Text + " " + dc.Text}
+		srcText := subtitle.JoinCueLines(sc.Text)
+		draftText := subtitle.JoinCueLines(dc.Text)
+		if srcText != sc.Text || draftText != dc.Text {
+			flattened = true
+		}
+		cues[k] = llm.ProofreadCue{I: k + 1, Source: srcText, Draft: draftText}
+		ctxCues[k] = llm.ProofreadContextCue{I: k + 1, Source: srcText, Text: draftText}
+		planCues[k] = llm.PlanCue{Start: time.Duration(sc.StartMS) * time.Millisecond, Text: srcText + " " + draftText}
 	}
 	chunks := llm.PlanChunks(planCues, b.chapters, b.settings.Chunk)
 
@@ -268,6 +274,11 @@ func (p *Pipeline) prfJobFor(ctx context.Context, b *prfBase, tg prfTarget) (*pr
 	if b.reflect {
 		// 區分過去捨棄 reflection 的快取產出與 chunk（讓同設定重跑時能重新產出 reflection）。
 		params["reflect_output"] = true
+	}
+	if flattened {
+		// 區分過去直接帶原始換行送進 LLM 的快取產出（如匯入的多行 edited 原文或多行初譯），
+		// 同時不影響原本就是單行字幕的既有快取鍵。
+		params["flattened_multiline_input"] = true
 	}
 	return &prfJob{
 		target: tg, draftTr: draftTr, opts: opts, spec: spec, cues: cues, context: ctxCues,
