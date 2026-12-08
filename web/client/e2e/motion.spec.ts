@@ -28,6 +28,108 @@ async function running(page: Page) {
   );
 }
 
+/**
+ * 在操作開始前就監看頁面上出現的 running 動畫（activeDuration > 1ms）：
+ * drawer-in 只有 200ms，若等 keyboard.press("n") 來回結束才進 evaluate，在負載高的 Firefox／WebKit 上可能錯過整段動畫。
+ */
+async function startMotionObserver(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __motionProbe?: {
+        found: Set<string>;
+        sample: () => void;
+        onChange: (() => void) | null;
+        cleanup: () => void;
+      };
+    };
+    w.__motionProbe?.cleanup();
+    const found = new Set<string>();
+    let raf = 0;
+    let active = true;
+    const probe = {
+      found,
+      sample: () => {},
+      onChange: null as (() => void) | null,
+      cleanup: () => {},
+    };
+    const sample = () => {
+      const prevSize = found.size;
+      for (const a of document.getAnimations()) {
+        const timing = a.effect?.getComputedTiming();
+        if (a.playState === "running" && Number(timing?.activeDuration ?? 0) > 1) {
+          const t = (a.effect as KeyframeEffect | null)?.target as Element | null;
+          found.add(`${a.constructor.name} on ${t?.getAttribute("class")?.split(" ")[0] ?? ""}`);
+        }
+      }
+      if (found.size > prevSize) probe.onChange?.();
+    };
+    const onEvent = () => sample();
+    const tick = () => {
+      if (!active) return;
+      sample();
+      raf = requestAnimationFrame(tick);
+    };
+    probe.sample = sample;
+    probe.cleanup = () => {
+      active = false;
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener("animationstart", onEvent, true);
+      document.removeEventListener("transitionstart", onEvent, true);
+      delete w.__motionProbe;
+    };
+    w.__motionProbe = probe;
+    document.addEventListener("animationstart", onEvent, true);
+    document.addEventListener("transitionstart", onEvent, true);
+    raf = requestAnimationFrame(tick);
+  });
+}
+
+/** 結束監看並回傳期間觀測到的動畫清單；stopOnFirst 為 true 時一抓到就提前結束。 */
+async function collectMotionObserver(
+  page: Page,
+  opts: { durationMs: number; stopOnFirst?: boolean },
+) {
+  return page.evaluate(
+    ({ durationMs, stopOnFirst }) =>
+      new Promise<string[]>((resolve) => {
+        const w = window as unknown as {
+          __motionProbe?: {
+            found: Set<string>;
+            sample: () => void;
+            onChange: (() => void) | null;
+            cleanup: () => void;
+          };
+        };
+        const probe = w.__motionProbe;
+        if (!probe) {
+          resolve([]);
+          return;
+        }
+        probe.sample();
+        if (stopOnFirst && probe.found.size > 0) {
+          const out = [...probe.found];
+          probe.cleanup();
+          resolve(out);
+          return;
+        }
+        const done = () => {
+          clearTimeout(timer);
+          probe.onChange = null;
+          const out = [...probe.found];
+          probe.cleanup();
+          resolve(out);
+        };
+        if (stopOnFirst) {
+          probe.onChange = () => {
+            if (probe.found.size > 0) done();
+          };
+        }
+        const timer = setTimeout(done, durationMs);
+      }),
+    opts,
+  );
+}
+
 /** 開抽屜、開對話框：會產生進場轉場的操作 */
 async function openOverlays(page: Page) {
   await page.keyboard.press("n");
@@ -39,21 +141,10 @@ test.describe("NFR-A11Y-3 reduced-motion", () => {
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto("/library");
     await waitReady(page, "媒體庫");
-    await page.keyboard.press("n");
-    const seen = await page.evaluate(
-      () =>
-        new Promise<number>((resolve) => {
-          let max = 0;
-          const t0 = performance.now();
-          const tick = () => {
-            max = Math.max(max, document.getAnimations().length);
-            if (performance.now() - t0 > 400) resolve(max);
-            else requestAnimationFrame(tick);
-          };
-          tick();
-        }),
-    );
-    expect(seen, "沒有 reduce 時抽屜沒有任何動畫：檢查方式失效").toBeGreaterThan(0);
+    await startMotionObserver(page);
+    await openOverlays(page);
+    const seen = await collectMotionObserver(page, { durationMs: 1000, stopOnFirst: true });
+    expect(seen.length, "沒有 reduce 時抽屜沒有任何動畫：檢查方式失效").toBeGreaterThan(0);
   });
 
   for (const [name, path, heading] of [
@@ -68,27 +159,9 @@ test.describe("NFR-A11Y-3 reduced-motion", () => {
       // 動畫被縮成 0.01ms 一次：給一個 frame 結束
       await page.waitForTimeout(100);
       expect(await running(page)).toEqual([]);
+      await startMotionObserver(page);
       await openOverlays(page);
-      const during = await page.evaluate(
-        () =>
-          new Promise<string[]>((resolve) => {
-            const found = new Set<string>();
-            const t0 = performance.now();
-            const tick = () => {
-              for (const a of document.getAnimations()) {
-                const timing = a.effect?.getComputedTiming();
-                // 和 running() 同一個條件：總長超過 1ms 的才算
-                if (a.playState === "running" && Number(timing?.activeDuration ?? 0) > 1) {
-                  const t = (a.effect as KeyframeEffect).target as Element | null;
-                  found.add(`${a.constructor.name} on ${t?.getAttribute("class")?.split(" ")[0]}`);
-                }
-              }
-              if (performance.now() - t0 > 400) resolve([...found]);
-              else requestAnimationFrame(tick);
-            };
-            tick();
-          }),
-      );
+      const during = await collectMotionObserver(page, { durationMs: 400 });
       expect(during, `reduce 時仍有動畫：${during.join("、")}`).toEqual([]);
     });
   }

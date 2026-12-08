@@ -213,14 +213,16 @@ func TestProductionWorkerRunsInBackground(t *testing.T) {
 	c := login(t, srv)
 	id := ingest(t, c)
 
-	deadline := time.Now().Add(5 * time.Second)
+	// 只是防止卡死的上限（-race 下多套件並行時純 Go SQLite 較慢），不決定結果；
+	// 輪詢間隔放寬到 50ms，避免每 10ms 查 GET /api/items/{id} 反過來與背景 worker 搶 CPU。
+	deadline := time.Now().Add(30 * time.Second)
 	var d detail
 	for time.Now().Before(deadline) {
 		c.json("GET", "/api/items/"+id, "", &d)
 		if d.status("normalize") == "done" {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("worker 沒有在背景完成處理：%+v", d)
 }

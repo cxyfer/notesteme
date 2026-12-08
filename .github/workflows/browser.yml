@@ -99,8 +99,12 @@ jobs:
           name: notesteme-e2e-bin
           path: ${{ github.workspace }}/.e2e-bin
 
-      - name: chmod binary
-        run: chmod +x "$NOTESTEME_E2E_BIN"
+      # 200 列的資料目錄由單一 worker 的 perf 步驟建立後，供後續 3 個 worker 的 e2e 步驟沿用
+      # （perf.spec.ts 只讀不改資料，不重跑 genlib 與 e2eseed）。
+      - name: chmod binary and data dir
+        run: |
+          chmod +x "$NOTESTEME_E2E_BIN"
+          echo "NOTESTEME_E2E_DATA=$RUNNER_TEMP/e2e-data" >> "$GITHUB_ENV"
 
       - name: Playwright version
         id: pw
@@ -121,8 +125,17 @@ jobs:
         if: steps.browsers.outputs.cache-hit == 'true'
         run: npx playwright install-deps ${{ matrix.engine }}
 
+      # 先用單一 worker 跑 NFR-PERF-10（200 列），避免與其他 2 個瀏覽器 worker 搶 CPU 造成假性長工作。
+      - name: e2e (perf, single worker)
+        id: perf
+        env:
+          NOTESTEME_E2E_WORKERS: "1"
+          NOTESTEME_E2E_REPORT_DIR: ./e2e/.out/report-perf
+        run: npx playwright test --project=${{ matrix.engine }} --output=./e2e/.out/test-results-perf --grep-invert @perf10k e2e/perf.spec.ts
+
       - name: e2e
-        run: npx playwright test --project=${{ matrix.engine }} --grep-invert @perf10k
+        if: steps.perf.outcome == 'success' || steps.perf.outcome == 'failure'
+        run: npx playwright test --project=${{ matrix.engine }} --grep-invert NFR-PERF-10
 
       - name: summary
         if: always()
@@ -134,9 +147,11 @@ jobs:
           name: e2e-report-${{ matrix.engine }}
           path: |
             web/client/e2e/.out/report
+            web/client/e2e/.out/report-perf
             web/client/e2e/.out/axe
             web/client/e2e/.out/perf
             web/client/e2e/.out/test-results
+            web/client/e2e/.out/test-results-perf
           retention-days: 14
 
       - uses: actions/upload-artifact@v4

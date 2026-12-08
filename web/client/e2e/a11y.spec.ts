@@ -4,9 +4,9 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 
-import type { Page } from "@playwright/test";
+import type { Page, TestInfo } from "@playwright/test";
 
-import { axeCheck } from "./support/axe";
+import { axeCheck, type AxeContext } from "./support/axe";
 import { e2eRoutes, slug, unmappedFixtureRoutes } from "./support/routes";
 import { outDir } from "./support/server";
 import { expect, settleTransitions, test, waitReady } from "./support/test";
@@ -26,6 +26,39 @@ const shots = process.env.NOTESTEME_E2E_SHOTS === "1";
  * （同一頁仍由 Chromium 與 WebKit 以完整規則檢查）。其他錯誤照常失敗。不加排除規則。
  */
 const FIREFOX_CRASH_ATTEMPTS = 3;
+
+/**
+ * 跑一次 axe；遇到 Firefox 159 的內容程序 SIGSEGV（Page crashed）時在新分頁重現狀態並重試，
+ * 最多 FIREFOX_CRASH_ATTEMPTS 次，仍崩潰才標為具名 fixme（見上方 FIREFOX_CRASH_ATTEMPTS 說明）。
+ */
+async function axeCheckWithFirefoxRecovery(
+  current: Page,
+  info: TestInfo,
+  ctx: AxeContext,
+  recover: (fresh: Page) => Promise<void>,
+): Promise<{ page: Page; report: string }> {
+  let page = current;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const report = await axeCheck(page, info, ctx);
+      return { page, report };
+    } catch (e) {
+      const crashed = info.project.name === "firefox" && /Page crashed/.test(String(e));
+      if (!crashed) throw e;
+      info.annotations.push({
+        type: "firefox-content-crash",
+        description: `${ctx.route} ${ctx.width}px ${ctx.theme}：第 ${attempt} 次 axe 執行中 Page crashed`,
+      });
+      test.fixme(
+        attempt >= FIREFOX_CRASH_ATTEMPTS,
+        `Firefox 的內容程序在 axe 執行中連續 ${attempt} 次 SIGSEGV（引擎問題，docs/ui/README.md 10.32 第 12 點）；這一頁由 Chromium 與 WebKit 檢查`,
+      );
+      page = await page.context().newPage();
+      await recover(page);
+      await settleTransitions(page);
+    }
+  }
+}
 
 test("a11yRoutes 每一條帶 fixture ID 的路由都對應到真資料", ({ env }) => {
   expect(unmappedFixtureRoutes(env)).toEqual([]);
@@ -69,26 +102,13 @@ for (const route of e2eRoutes()) {
           await current.emulateMedia({ colorScheme: theme });
           // 主題切換的顏色轉場要結束，axe 才量到最終的顏色
           await settleTransitions(current);
-          let report: string | undefined;
-          for (let attempt = 1; report === undefined; attempt++) {
-            try {
-              report = await axeCheck(current, info, ctx);
-            } catch (e) {
-              const crashed = info.project.name === "firefox" && /Page crashed/.test(String(e));
-              if (!crashed) throw e;
-              info.annotations.push({
-                type: "firefox-content-crash",
-                description: `${route.source} ${vp.width}px ${theme}：第 ${attempt} 次 axe 執行中 Page crashed`,
-              });
-              test.fixme(
-                attempt >= FIREFOX_CRASH_ATTEMPTS,
-                `Firefox 的內容程序在 axe 執行中連續 ${attempt} 次 SIGSEGV（引擎問題，docs/ui/README.md 10.32 第 12 點）；這一頁由 Chromium 與 WebKit 檢查`,
-              );
-              current = await page.context().newPage();
-              await load(current, theme);
-              await settleTransitions(current);
-            }
-          }
+          const { page: nextPage, report } = await axeCheckWithFirefoxRecovery(
+            current,
+            info,
+            ctx,
+            (fresh) => load(fresh, theme),
+          );
+          current = nextPage;
           if (report) reports.push(report);
           if (shots && info.project.name === "chromium") {
             const dir = path.join(outDir, "screenshots", `${vp.width}`, theme);
@@ -146,113 +166,143 @@ async function checkPageAndDialogOverflow(page: Page, label: string, checkDialog
 test.describe("ASS 樣式預覽降級與彈窗 a11y（Issue #51）", () => {
   for (const vp of WIDTHS) {
     test(`/styles 縮圖失敗態與預覽彈窗 ${vp.width}px 淺色與深色`, async ({ page }, info) => {
-      await page.setViewportSize(vp);
-      await page.emulateMedia({ colorScheme: "light" });
+      const loadCompare502 = async (p: Page, theme: "light" | "dark") => {
+        await p.setViewportSize(vp);
+        await p.emulateMedia({ colorScheme: theme });
+        // 在 goto 前註冊首次 style === "default" 502 等待，兼顧 1280px 立即觸發與 375px 捲入觸發
+        const thumb502 = waitPreview502(p, "default");
+        await p.goto("/styles");
+        await waitReady(p, /字幕樣式/);
 
-      // 1) 在 goto 前註冊首次 style === "default" 502 等待，兼顧 1280px 立即觸發與 375px 捲入觸發
-      const thumb502 = waitPreview502(page, "default");
-      await page.goto("/styles");
-      await waitReady(page, /字幕樣式/);
+        const compareBtn = p.getByRole("button", { name: /放大預覽「default」樣式/ });
+        await compareBtn.scrollIntoViewIfNeeded();
+        await thumb502;
+        await expect(compareBtn.getByText(/預覽尚未可用/)).toBeVisible();
+      };
 
-      const compareBtn = page.getByRole("button", { name: /放大預覽「default」樣式/ });
-      await compareBtn.scrollIntoViewIfNeeded();
-      await thumb502;
-      await expect(compareBtn.getByText(/預覽尚未可用/)).toBeVisible();
+      const openModal502 = async (p: Page) => {
+        // 點擊 "default" 列表列「預覽」前註冊新鮮 502 等待（精準綁定 Modal 自身請求）
+        const builtinSection = p.locator("section", {
+          has: p.getByRole("heading", { name: "內建樣式" }),
+        });
+        const defaultRow = builtinSection.locator("li", {
+          has: p.getByRole("link", { name: "default", exact: true }),
+        });
+        const modal502 = waitPreview502(p, "default");
+        await defaultRow.getByRole("button", { name: "預覽" }).click();
+        await modal502;
+
+        const dialog = p.getByRole("dialog");
+        await expect(dialog.locator(".callout")).toBeVisible();
+        await expect(dialog.locator(".style-preview__approx-bar")).toBeVisible();
+      };
+
+      let current = page;
+      await loadCompare502(current, "light");
 
       const reports: string[] = [];
-      reports.push(...(await checkPageAndDialogOverflow(page, `/styles ${vp.width}px`, false)));
+      reports.push(...(await checkPageAndDialogOverflow(current, `/styles ${vp.width}px`, false)));
       for (const theme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
-        await settleTransitions(page);
-        const r = await axeCheck(page, info, {
-          route: "/styles (compare-502)",
-          width: vp.width,
-          theme,
-        });
-        if (r) reports.push(r);
+        await current.emulateMedia({ colorScheme: theme });
+        await settleTransitions(current);
+        const { page: nextPage, report } = await axeCheckWithFirefoxRecovery(
+          current,
+          info,
+          { route: "/styles (compare-502)", width: vp.width, theme },
+          (fresh) => loadCompare502(fresh, theme),
+        );
+        current = nextPage;
+        if (report) reports.push(report);
       }
 
-      // 2) 點擊 "default" 列表列「預覽」前註冊新鮮 502 等待（精準綁定 Modal 自身請求）
-      const builtinSection = page.locator("section", {
-        has: page.getByRole("heading", { name: "內建樣式" }),
-      });
-      const defaultRow = builtinSection.locator("li", {
-        has: page.getByRole("link", { name: "default", exact: true }),
-      });
-      const modal502 = waitPreview502(page, "default");
-      await defaultRow.getByRole("button", { name: "預覽" }).click();
-      await modal502;
-
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.locator(".callout")).toBeVisible();
-      await expect(dialog.locator(".style-preview__approx-bar")).toBeVisible();
+      await openModal502(current);
 
       reports.push(
-        ...(await checkPageAndDialogOverflow(page, `/styles modal ${vp.width}px`, true)),
+        ...(await checkPageAndDialogOverflow(current, `/styles modal ${vp.width}px`, true)),
       );
       for (const theme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
-        await settleTransitions(page);
-        const r = await axeCheck(page, info, {
-          route: "/styles (preview-modal-502)",
-          width: vp.width,
-          theme,
-        });
-        if (r) reports.push(r);
+        await current.emulateMedia({ colorScheme: theme });
+        await settleTransitions(current);
+        const { page: nextPage, report } = await axeCheckWithFirefoxRecovery(
+          current,
+          info,
+          { route: "/styles (preview-modal-502)", width: vp.width, theme },
+          async (fresh) => {
+            await loadCompare502(fresh, theme);
+            await openModal502(fresh);
+          },
+        );
+        current = nextPage;
+        if (report) reports.push(report);
       }
 
       expect(reports, reports.join("\n\n")).toEqual([]);
     });
 
     test(`/styles/default 內嵌降級與放大彈窗 ${vp.width}px 淺色與深色`, async ({ page }, info) => {
-      await page.setViewportSize(vp);
-      await page.emulateMedia({ colorScheme: "light" });
+      const loadInline502 = async (p: Page, theme: "light" | "dark") => {
+        await p.setViewportSize(vp);
+        await p.emulateMedia({ colorScheme: theme });
+        // 導覽前註冊內嵌預覽 502 等待
+        const inline502 = waitPreview502(p, "default");
+        await p.goto("/styles/default");
+        await waitReady(p, /^default$/);
+        await inline502;
 
-      // 1) 導覽前註冊內嵌預覽 502 等待
-      const inline502 = waitPreview502(page, "default");
-      await page.goto("/styles/default");
-      await waitReady(page, /^default$/);
-      await inline502;
+        await expect(p.locator(".style-preview__error .callout")).toBeVisible();
+        await expect(p.locator(".style-preview__approx-bar")).toBeVisible();
+      };
 
-      await expect(page.locator(".style-preview__error .callout")).toBeVisible();
-      await expect(page.locator(".style-preview__approx-bar")).toBeVisible();
+      const openExpandModal502 = async (p: Page) => {
+        // 點擊「放大預覽」前註冊新鮮 502 等待
+        const expand502 = waitPreview502(p, "default");
+        await p.getByRole("button", { name: "放大預覽" }).click();
+        await expand502;
+
+        const dialog = p.getByRole("dialog");
+        await expect(dialog.locator(".callout")).toBeVisible();
+        await expect(dialog.locator(".style-preview__approx-bar")).toBeVisible();
+      };
+
+      let current = page;
+      await loadInline502(current, "light");
 
       const reports: string[] = [];
       reports.push(
-        ...(await checkPageAndDialogOverflow(page, `/styles/default ${vp.width}px`, false)),
+        ...(await checkPageAndDialogOverflow(current, `/styles/default ${vp.width}px`, false)),
       );
       for (const theme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
-        await settleTransitions(page);
-        const r = await axeCheck(page, info, {
-          route: "/styles/default (inline-502)",
-          width: vp.width,
-          theme,
-        });
-        if (r) reports.push(r);
+        await current.emulateMedia({ colorScheme: theme });
+        await settleTransitions(current);
+        const { page: nextPage, report } = await axeCheckWithFirefoxRecovery(
+          current,
+          info,
+          { route: "/styles/default (inline-502)", width: vp.width, theme },
+          (fresh) => loadInline502(fresh, theme),
+        );
+        current = nextPage;
+        if (report) reports.push(report);
       }
 
-      // 2) 點擊「放大預覽」前註冊新鮮 502 等待
-      const expand502 = waitPreview502(page, "default");
-      await page.getByRole("button", { name: "放大預覽" }).click();
-      await expand502;
-
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.locator(".callout")).toBeVisible();
-      await expect(dialog.locator(".style-preview__approx-bar")).toBeVisible();
+      await openExpandModal502(current);
 
       reports.push(
-        ...(await checkPageAndDialogOverflow(page, `/styles/default modal ${vp.width}px`, true)),
+        ...(await checkPageAndDialogOverflow(current, `/styles/default modal ${vp.width}px`, true)),
       );
       for (const theme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme: theme });
-        await settleTransitions(page);
-        const r = await axeCheck(page, info, {
-          route: "/styles/default (expand-modal-502)",
-          width: vp.width,
-          theme,
-        });
-        if (r) reports.push(r);
+        await current.emulateMedia({ colorScheme: theme });
+        await settleTransitions(current);
+        const { page: nextPage, report } = await axeCheckWithFirefoxRecovery(
+          current,
+          info,
+          { route: "/styles/default (expand-modal-502)", width: vp.width, theme },
+          async (fresh) => {
+            await loadInline502(fresh, theme);
+            await openExpandModal502(fresh);
+          },
+        );
+        current = nextPage;
+        if (report) reports.push(report);
       }
 
       expect(reports, reports.join("\n\n")).toEqual([]);

@@ -6,12 +6,14 @@
 //   npm run e2e -- --project=chromium
 //
 // 環境變數：
-//   NOTESTEME_E2E_BIN   已建好的 binary（預設 e2e/.out/notesteme）
-//   NOTESTEME_E2E_PORT  serve 的埠（預設 18181；10,000 列的 perf 另外用 +1）
-//   NOTESTEME_E2E_SHOTS 設為 1 時截圖集寫到 e2e/.out/screenshots（browser.yml 上傳成 artifact）
+//   NOTESTEME_E2E_BIN        已建好的 binary（預設 e2e/.out/notesteme）
+//   NOTESTEME_E2E_PORT       serve 的埠（預設 18181；10,000 列的 perf 另外用 +1）
+//   NOTESTEME_E2E_SHOTS      設為 1 時截圖集寫到 e2e/.out/screenshots（browser.yml 上傳成 artifact）
+//   NOTESTEME_E2E_REPORT_DIR HTML 報告目錄（預設 e2e/.out/report）
 import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env.NOTESTEME_E2E_PORT ?? 18181);
+const reportDir = process.env.NOTESTEME_E2E_REPORT_DIR || "./e2e/.out/report";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -27,7 +29,7 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 },
   reporter: process.env.CI
-    ? [["list"], ["html", { outputFolder: "./e2e/.out/report", open: "never" }], ["github"]]
+    ? [["list"], ["html", { outputFolder: reportDir, open: "never" }], ["github"]]
     : [["list"]],
   use: {
     baseURL: `http://127.0.0.1:${port}`,
