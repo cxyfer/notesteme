@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -124,7 +125,8 @@ func readSubtitleFile(path string) ([]byte, error) {
 
 // errUnwrapPath 取出 *PathError 內部的錯誤，訊息才不會再重複一次路徑。
 func errUnwrapPath(err error) error {
-	if pe, ok := err.(*os.PathError); ok {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
 		return pe.Err
 	}
 	return err

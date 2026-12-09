@@ -129,7 +129,7 @@ func validateXML(body []byte) error {
 	depth, roots := 0, 0
 	for {
 		tok, err := dec.Token()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

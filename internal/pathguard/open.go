@@ -46,7 +46,7 @@ func (g *Guard) locate(path string) (resolved, root string, err error) {
 		if g.unrestricted {
 			return "", "", err
 		}
-		return "", "", fmt.Errorf("%w：%v", ErrOutsideRoots, err)
+		return "", "", fmt.Errorf("%w：%w", ErrOutsideRoots, err)
 	}
 	if g.unrestricted {
 		return resolved, "", nil
@@ -112,7 +112,7 @@ func openUnder(root, resolved string) (*os.File, error) {
 	if err != nil {
 		// os.Root 擋下逃出根目錄的 symlink 時，錯誤沒有匯出的哨兵，只能比對訊息。
 		if !errors.Is(err, fs.ErrNotExist) && strings.Contains(err.Error(), "escapes from parent") {
-			return nil, fmt.Errorf("%w：%v", ErrOutsideRoots, err)
+			return nil, fmt.Errorf("%w：%w", ErrOutsideRoots, err)
 		}
 		return nil, err
 	}

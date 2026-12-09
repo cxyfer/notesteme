@@ -372,18 +372,6 @@ func readResponse(resp *http.Response) (raw []byte, status int, err error) {
 	return raw, resp.StatusCode, nil
 }
 
-// getJSON 送出 GET 並把回應解碼到 out。
-func (b *backend) getJSON(ctx context.Context, path string, out any) error {
-	raw, _, err := b.call(ctx, http.MethodGet, path, nil)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("回應不是預期的 JSON：%w", err)
-	}
-	return nil
-}
-
 // handlerTransport 讓獨立模式在程序內呼叫 API handler（不經過任何 listener）。
 // handler 是 api.NewLocal，以 owner 身分執行，所以只能在程序內使用。
 //

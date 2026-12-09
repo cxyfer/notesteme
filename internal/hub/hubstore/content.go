@@ -105,7 +105,6 @@ func ChooseExisting(cands []ExistingVersion, requested string, canJoin func(stri
 	if canJoin == nil {
 		canJoin = func(v string) bool { return v == "public" || v == "authenticated" }
 	}
-	join, restore = -1, -1
 	for i, c := range cands {
 		if c.IsUploader && c.State != "withdrawn" {
 			return i, -1

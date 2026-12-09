@@ -247,7 +247,7 @@ func mergeSegmentMarksFrom(cues []llm.Cue, chunks []llm.Chunk, outputs []json.Ra
 		if outputs[k] != nil {
 			var verr *llm.ValidationError
 			if marks, verr = llm.SegmentMarks(in, outputs[k]); verr != nil {
-				return nil, fmt.Errorf("chunk %d 的輸出無法對回：%v", c.Index, verr)
+				return nil, fmt.Errorf("chunk %d 的輸出無法對回：%w", c.Index, verr)
 			}
 		}
 		for j, m := range marks {

@@ -189,8 +189,7 @@ func (r *localRig) uploadBody(body io.Reader, ct string, who func(*http.Request)
 
 // readCounter 記錄本體被讀取的次數，用來確認被拒絕的請求沒有讀取本體。
 type readCounter struct {
-	n    int
-	size int
+	n int
 }
 
 func (c *readCounter) Read(p []byte) (int, error) {

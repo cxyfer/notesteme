@@ -1,0 +1,97 @@
+version: "2"
+
+run:
+  timeout: 10m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errcheck
+    - errorlint
+    - forbidigo
+    - govet
+    - ineffassign
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - staticcheck
+    - unused
+
+  settings:
+    errcheck:
+      check-type-assertions: false
+      check-blank: false
+      exclude-functions:
+        - (io.Closer).Close
+        - (io/fs.File).Close
+        - (*os.File).Close
+        - (*os.Root).Close
+        - (*database/sql.DB).Close
+        - (*database/sql.Conn).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Stmt).Close
+        - (*database/sql.Tx).Rollback
+        - (*io.PipeReader).Close
+        - (*archive/zip.ReadCloser).Close
+        - (*compress/gzip.Reader).Close
+        - (*github.com/modelcontextprotocol/go-sdk/mcp.ClientSession).Close
+        - (net/http.ResponseWriter).Write
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^time\.Now$'
+          msg: "正式程式碼一律使用注入的 clock.Clock（NFR-TEST-2）；僅 socket deadline 與 internal/clock 例外"
+        - pattern: '^http\.(DefaultClient|Get|Post|PostForm|Head)$'
+          msg: "對外請求一律經過 netguard 建立的 *http.Client（ADR-0014），不可使用 http.DefaultClient 或套件層級便捷函式"
+    staticcheck:
+      checks:
+        - "all"
+        - "-QF*"
+        - "-ST1000"
+        - "-ST1003"
+        - "-ST1005"
+        - "-ST1018"
+        - "-ST1020"
+        - "-ST1021"
+        - "-ST1022"
+        - "-ST1023"
+
+  exclusions:
+    generated: strict
+    rules:
+      # 測試與壓測資料產生器不受 forbidigo/noctx/errcheck 限制
+      - path: '(_test\.go$|^features/|^internal/benchdata/|^internal/nfrbench/)'
+        linters:
+          - errcheck
+          - forbidigo
+          - noctx
+          - bodyclose
+          - sqlclosecheck
+          - rowserrcheck
+          - errorlint
+      # internal/clock 本身實作 System clock
+      - path: '^internal/clock/'
+        linters:
+          - forbidigo
+      # OS socket SetReadDeadline 必須使用真實 wall clock
+      - path: '^internal/(api/upload|hub/hubapi/repository)\.go$'
+        linters:
+          - forbidigo
+      # sqlc 產生檔排除靜態檢查
+      - path: '/sqlcdb/'
+        linters:
+          - errcheck
+          - staticcheck
+          - unused
+          - rowserrcheck
+          - sqlclosecheck

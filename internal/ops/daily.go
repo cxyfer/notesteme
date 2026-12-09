@@ -192,7 +192,7 @@ func (d *Daily) backup(ctx context.Context, now time.Time) (string, error) {
 	if err != nil {
 		return "", &errSnapshot{err}
 	}
-	defer arc.Close()
+	defer func() { _ = arc.Close() }()
 	free := d.FreeSpace
 	if free == nil {
 		free = backup.FreeSpace

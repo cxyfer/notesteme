@@ -20,7 +20,7 @@ func (r *Repo) EnsureSnapshotLayers(ctx context.Context, sha256, configJSON, lay
 	if err == nil {
 		return id, nil
 	}
-	if err != sql.ErrNoRows {
+	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
 	id = NewID()

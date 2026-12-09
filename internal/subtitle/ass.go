@@ -371,11 +371,11 @@ func NewASSWriter(w io.Writer, st ASSStyle, title string) *ASSWriter {
 	if lay.TranslationAt == AtTop {
 		transAlign = topAlign
 	}
-	bw.WriteString("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
-	bw.WriteString(st.Translation.styleLine("Translation", lay.BorderStyle, transAlign, lay.MarginV) + "\n")
-	bw.WriteString(st.Primary.styleLine("Primary", lay.BorderStyle, primAlign, lay.MarginV) + "\n\n")
+	_, _ = bw.WriteString("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+	_, _ = bw.WriteString(st.Translation.styleLine("Translation", lay.BorderStyle, transAlign, lay.MarginV) + "\n")
+	_, _ = bw.WriteString(st.Primary.styleLine("Primary", lay.BorderStyle, primAlign, lay.MarginV) + "\n\n")
 
-	bw.WriteString("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+	_, _ = bw.WriteString("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
 	return &ASSWriter{bw: bw, lay: lay}
 }
 

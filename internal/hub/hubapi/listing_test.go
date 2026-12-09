@@ -242,9 +242,8 @@ func TestListParameterValidation(t *testing.T) {
 
 func TestListCursorPagesAndTampering(t *testing.T) {
 	e := newRepoEnv(t, nil)
-	var all []string
 	for i := range 5 {
-		all = append(all, e.seed("alice", seedOpt{ext: fmt.Sprintf("page%07d", i), score: i % 2}).ID)
+		e.seed("alice", seedOpt{ext: fmt.Sprintf("page%07d", i), score: i % 2})
 	}
 	secret := e.seed("alice", seedOpt{ext: "pagesecret1", vis: "private", score: 100})
 	for _, sort := range []string{"score", "new"} {

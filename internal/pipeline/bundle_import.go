@@ -192,7 +192,7 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 	if err != nil {
 		return BundleImportResult{}, err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
 	placed, err := p.placeArtifacts(ctx, tmp, itemID, arts)
 	cleanup := func() {
 		for _, f := range placed {

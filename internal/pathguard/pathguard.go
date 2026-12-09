@@ -53,7 +53,7 @@ func (g *Guard) Check(path string) error {
 	}
 	resolved, err := resolve(path)
 	if err != nil {
-		return fmt.Errorf("%w：%v", ErrOutsideRoots, err)
+		return fmt.Errorf("%w：%w", ErrOutsideRoots, err)
 	}
 	for _, root := range g.roots {
 		// 根目錄本身也要解析 symlink。尚未建立的根目錄（例如還沒放過檔案的 inbox）用同樣的前綴解析；

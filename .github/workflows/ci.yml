@@ -84,6 +84,17 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+
+      - name: architecture boundaries
+        run: go test -count=1 ./internal/archtest ./internal/logctx ./internal/faultpoint
+
+      - name: deadcode
+        run: scripts/ci/deadcode.sh
+
       # 用 go.mod 的 toolchain（發布用的版本，go1.26.11）執行：標準函式庫的弱點以實際建置的版本為準。
       # 版本統一鎖定在 tools/go.mod；NFR-SEC-4：只有程式實際呼叫到的弱點才會讓指令失敗（exit 3）。
       - name: govulncheck

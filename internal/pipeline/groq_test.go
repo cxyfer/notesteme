@@ -143,7 +143,7 @@ func TestGroqTranscribesTheDownloadedAudio(t *testing.T) {
 
 // 暫存的音檔目錄在 data/tmp 底下；成功與失敗都要清掉。
 func TestGroqRemovesTheAudioDirectory(t *testing.T) {
-	r, g := newGroqRig(t)
+	r, _ := newGroqRig(t)
 	r.ingest(watch, groqOnly(), StageTranscript)
 	r.run()
 	if len(r.yt.audioDirs) != 1 || !strings.HasPrefix(r.yt.audioDirs[0], r.dir+string(os.PathSeparator)+"tmp"+string(os.PathSeparator)) {
@@ -154,6 +154,7 @@ func TestGroqRemovesTheAudioDirectory(t *testing.T) {
 	}
 
 	// Transcribe 失敗（permanent）。
+	var g *fakeGroq
 	r, g = newGroqRig(t)
 	g.err = &errclass.Error{Class: errclass.ClassPermanent, Source: "groq", Detail: "HTTP 413"}
 	r.ingest(watch, groqOnly(), StageTranscript)

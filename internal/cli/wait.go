@@ -250,6 +250,7 @@ func (e *eventStream) err() error {
 
 // subscribe 訂閱 SSE，讀到 `: ok`（server 已經登記訂閱）才返回，之後的變更一定收得到。
 func (s *session) subscribe(ctx context.Context) (*eventStream, error) {
+	//nolint:bodyclose // body 所有權移交給回傳的 *eventStream，由 e.close() 關閉
 	resp, err := s.be.open(ctx, http.MethodGet, "/api/events", nil)
 	if err != nil {
 		return nil, err
@@ -291,6 +292,7 @@ func (s *session) subscribe(ctx context.Context) (*eventStream, error) {
 	case <-ready:
 		return e, nil
 	case <-e.done:
+		e.close()
 		return nil, errors.New("事件串流在就緒前結束")
 	case <-ctx.Done():
 		e.close()

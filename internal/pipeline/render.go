@@ -799,7 +799,7 @@ func (p *Pipeline) renderPreviewPNG(ctx context.Context, st subtitle.ASSStyle, p
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	dir, err = filepath.Abs(dir)
 	if err != nil {
 		return nil, err

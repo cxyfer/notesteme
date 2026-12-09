@@ -38,7 +38,7 @@ func ValidID(id string) bool { return idRe.MatchString(id) && id != "." && id !=
 
 // corruptError 組出 ErrStateCorrupt，訊息指出檔案位置與處理方式。
 func corruptError(tools string, cause error) error {
-	return fmt.Errorf("%w：%s 無法使用（%v）；可以刪除這個檔案後重試，只會失去固定的版本與上一版的記錄。", ErrStateCorrupt, statePath(tools), cause)
+	return fmt.Errorf("%w：%s 無法使用（%w）；可以刪除這個檔案後重試，只會失去固定的版本與上一版的記錄。", ErrStateCorrupt, statePath(tools), cause)
 }
 
 // LoadState 讀取狀態；檔案不存在時回傳空的 State。無法解析或內容不合法時回傳 ErrStateCorrupt。
@@ -80,15 +80,15 @@ func saveState(tools string, st State) error {
 	}
 	if _, err := tmp.Write(append(b, '\n')); err != nil {
 		tmp.Close()
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	if err := os.Rename(tmp.Name(), statePath(tools)); err != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	return nil

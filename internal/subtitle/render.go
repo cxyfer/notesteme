@@ -105,7 +105,7 @@ func NewCueWriter(w io.Writer, format string, header Transcript) (*CueWriter, er
 	switch format {
 	case FormatSRT, FormatTXT:
 	case FormatVTT:
-		cw.bw.WriteString("WEBVTT\n\n")
+		_, _ = cw.bw.WriteString("WEBVTT\n\n")
 	case FormatCuesJSON:
 		lang, err := json.Marshal(header.Lang)
 		if err != nil {
@@ -145,17 +145,17 @@ func (cw *CueWriter) Write(c Cue) error {
 		}
 		fmt.Fprintf(bw, "%s --> %s\n%s\n\n", FormatVTTTime(c.StartMS), FormatVTTTime(c.EndMS), strings.Join(lines, "\n"))
 	case FormatTXT:
-		bw.WriteString(strings.Join(cueLines(c.Text), " "))
-		bw.WriteByte('\n')
+		_, _ = bw.WriteString(strings.Join(cueLines(c.Text), " "))
+		_ = bw.WriteByte('\n')
 	case FormatCuesJSON:
 		if cw.n > 1 {
-			bw.WriteByte(',')
+			_ = bw.WriteByte(',')
 		}
 		b, err := json.Marshal(c)
 		if err != nil {
 			return err
 		}
-		bw.Write(b)
+		_, _ = bw.Write(b)
 	}
 	// bufio.Writer 記住第一個寫入錯誤；這裡回報它，讓呼叫端在 client 斷線時停止讀取。
 	_, err := bw.Write(nil)
@@ -165,7 +165,7 @@ func (cw *CueWriter) Write(c Cue) error {
 // Close 寫出結尾並清空緩衝。
 func (cw *CueWriter) Close() error {
 	if cw.format == FormatCuesJSON {
-		cw.bw.WriteString("]}\n")
+		_, _ = cw.bw.WriteString("]}\n")
 	}
 	return cw.bw.Flush()
 }

@@ -17,17 +17,18 @@ import (
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/netguard"
+	"github.com/cxyfer/notesteme/internal/toolexec"
 )
 
 // provider 的種類。
@@ -406,7 +407,7 @@ func (c *Catalog) Test(ctx context.Context, id, kind string) (Result, error) {
 	}
 	now := c.Now
 	if now == nil {
-		now = time.Now
+		now = (clock.Real{}).Now
 	}
 	timeout := c.Timeout
 	if timeout <= 0 {
@@ -611,7 +612,7 @@ func (c *Catalog) testCommand(id string, p config.ASRProvider) error {
 	}
 	look := c.LookPath
 	if look == nil {
-		look = exec.LookPath
+		look = toolexec.SystemLookPath
 	}
 	if _, err := look(bin); err != nil {
 		return notFound

@@ -1,0 +1,63 @@
+# 單向棘輪白名單：從正式入口不可達、但為測試／驗收 harness／build-tag 專用的函式。
+# 格式：<檔案路徑> <函式或方法名稱>（忽略行號，避免微調行數造成誤報）
+# 新增前先確認是否能改放 *_test.go 或刪除；刪除函式時須同步移除對應條目。
+
+# i18n 覆蓋測試與跨套件測試工具
+internal/apierr/translate.go HasFormat
+internal/apierr/translate.go HasTemplate
+internal/apierr/translate.go Translate
+
+# app / hub 測試啟動與設定輔助入口
+internal/app/providers.go newProviderCatalog
+internal/app/serveopts.go ParseServeArgs
+internal/app/server.go StartServer
+internal/hub/hub.go Server.Blobs
+internal/hub/hub.go Server.Config
+internal/hub/hub.go Server.Handler
+internal/hub/hubconfig/s3.go fieldError.Error
+internal/hub/hubmcp/hubmcp.go Tools
+internal/mcptools/server.go Tools
+
+# 假時鐘（NFR-TEST-2 測試專用實作）
+internal/clock/fake.go Fake.Advance
+internal/clock/fake.go Fake.NewTimer
+internal/clock/fake.go Fake.Now
+internal/clock/fake.go Fake.PendingTimers
+internal/clock/fake.go Fake.Set
+internal/clock/fake.go Fake.fireDueLocked
+internal/clock/fake.go NewFake
+internal/clock/fake.go fakeTimer.C
+internal/clock/fake.go fakeTimer.Stop
+
+# faultinject build tag 專用（正式建置不含）
+internal/faultpoint/faultpoint.go Name
+
+# 單元／契約／差分測試直接呼叫的領域輔助函式
+internal/auth/lockout.go lockouts.size
+internal/bundle/write.go Write
+internal/llm/correct.go CorrectSpec
+internal/llm/engine.go OutputBudget
+internal/logctx/logctx.go BootID
+internal/netguard/netguard.go dial
+internal/notify/notify.go ValidState
+internal/pipeline/batch.go Pipeline.batchEligible
+internal/pipeline/catalog.go BuiltinProviders.HasLLMProvider
+internal/pipeline/episodefiles.go episodeFiles.Sweep
+internal/pipeline/hub.go Pipeline.bundleArtifact
+internal/pipeline/profiles.go Pipeline.validateProfileConfig
+internal/pipeline/stages.go transcriptNeedsASR
+internal/pipeline/subtitle_attach.go sanitizeMediaName
+internal/pipeline/transcript.go qualityDuration
+internal/source/groq/groq.go MeterOf
+internal/source/implemented.go ImplementedSources
+internal/source/mistral/mistral.go MeterOf
+internal/source/supadata/supadata.go MeterOf
+internal/subtitle/ass.go RenderBilingualSRT
+internal/subtitle/ass.go SliceIter
+internal/subtitle/timecode.go FormatWords
+internal/subtitle/timecode.go ParseWords
+internal/subtitle/timecode.go parseWordTime
+internal/transcript/select.go Select
+internal/vault/hook.go HookResult.Failed
+internal/zhconv/tables.go Tables
+internal/zhconv/tables.go versionFile

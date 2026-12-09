@@ -194,7 +194,7 @@ func (m *Manager) install(ctx context.Context, target, cur string, st State) (*R
 	}
 	python, err := toolexec.LookPath("python3", m.Resolver.Vars["PATH"])
 	if err != nil {
-		return nil, fmt.Errorf("%w：%v", ErrInstall, err)
+		return nil, fmt.Errorf("%w：%w", ErrInstall, err)
 	}
 	id := m.newID(target)
 	dir := filepath.Join(VersionsDir(m.Tools), id)
@@ -206,10 +206,10 @@ func (m *Manager) install(ctx context.Context, target, cur string, st State) (*R
 	}()
 
 	if err := m.run(ctx, venvTimeout, python, "-m", "venv", dir); err != nil {
-		return nil, fmt.Errorf("%w：建立 venv：%v", ErrInstall, err)
+		return nil, fmt.Errorf("%w：建立 venv：%w", ErrInstall, err)
 	}
 	if err := m.run(ctx, pipTimeout, filepath.Join(dir, "bin", "python"), PipArgs(target)...); err != nil {
-		return nil, fmt.Errorf("%w：pip：%v", ErrInstall, err)
+		return nil, fmt.Errorf("%w：pip：%w", ErrInstall, err)
 	}
 
 	got, checkErr := m.selfCheck(ctx, dir, target)
@@ -430,7 +430,7 @@ func switchLink(tools, id string) error {
 		return err
 	}
 	if err := os.Rename(tmp, link); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return nil
