@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/cxyfer/notesteme/internal/auth"
 	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/logctx"
@@ -26,21 +25,8 @@ import (
 // 與 RunChunk 相同的 Spec.Validate 驗證（AGT-R5），通過後用 finishChunkTx 寫回，與 api 的 chunk 任務完全相同。
 // 租約到期、逾時沒人領取由 AgentSweeper 處理（worker 每一輪開頭執行）。
 
-// agent 區段的預設值（AGT-R4、R9；max_claims 與 on_validation_failure 的預設依 /goal 採保守預設，見 AGT 待決問題）。
-const (
-	DefaultAgentMaxClaims = 4
-	DefaultAgentLease     = 10 * time.Minute
-	DefaultAgentTimeout   = 24 * time.Hour
-
-	OnTimeoutFallbackAPI = "fallback_api"
-	OnTimeoutNotify      = "notify"
-
-	OnValidationRequeue     = "requeue"
-	OnValidationFallbackAPI = "fallback_api"
-
-	// AgentMaxValidationFailures 是同一份租約連續驗證失敗幾次後放回佇列（AGT-R6）。
-	AgentMaxValidationFailures = 3
-)
+// AgentMaxValidationFailures 是同一份租約連續驗證失敗幾次後放回佇列（AGT-R6）。
+const AgentMaxValidationFailures = 3
 
 // ActionSwitchToAPI 是 Agent 任務逾時通知的動作（AGT-R9）。
 const ActionSwitchToAPI = "改用 API 處理"
@@ -50,51 +36,6 @@ const (
 	releaseLeaseExpired     = "lease_expired"
 	releaseValidationFailed = "validation_failed"
 )
-
-// AgentSettings 是 agent 區段（AGT 的「處理方案」介面）。
-type AgentSettings struct {
-	MaxClaims           int
-	Lease               time.Duration
-	Timeout             time.Duration
-	OnTimeout           string
-	OnValidationFailure string
-}
-
-// Agent 取出 agent 區段，沒有設定的欄位用預設值。
-func (e Effective) Agent() (AgentSettings, error) {
-	s := AgentSettings{
-		MaxClaims: DefaultAgentMaxClaims, Lease: DefaultAgentLease, Timeout: DefaultAgentTimeout,
-		OnTimeout: OnTimeoutFallbackAPI, OnValidationFailure: OnValidationRequeue,
-	}
-	m, _ := e["agent"].(map[string]any)
-	if v, ok := m["max_claims"].(float64); ok && v >= 1 && v == float64(int(v)) {
-		s.MaxClaims = int(v)
-	}
-	for key, dst := range map[string]*time.Duration{"lease": &s.Lease, "timeout": &s.Timeout} {
-		raw, ok := m[key].(string)
-		if !ok || raw == "" {
-			continue
-		}
-		d, err := auth.ParseTokenDuration(raw)
-		if err != nil {
-			return s, invalidf("agent.%s 必須是時間長度（例如 10m、24h）。", key)
-		}
-		*dst = d
-	}
-	if v, ok := m["on_timeout"].(string); ok && v != "" {
-		if v != OnTimeoutFallbackAPI && v != OnTimeoutNotify {
-			return s, invalidf("agent.on_timeout 不支援 %q。", v)
-		}
-		s.OnTimeout = v
-	}
-	if v, ok := m["on_validation_failure"].(string); ok && v != "" {
-		if v != OnValidationRequeue && v != OnValidationFallbackAPI {
-			return s, invalidf("agent.on_validation_failure 不支援 %q。", v)
-		}
-		s.OnValidationFailure = v
-	}
-	return s, nil
-}
 
 // AgentError 是 Agent 操作的錯誤：Code 是錯誤碼（lease_expired、not_found、invalid_request、validation_failed…），
 // Status 是對應的 HTTP 狀態碼，Reason 是驗證失敗的原因（例如 cue_count），Message 給 Agent 看。

@@ -1,16 +1,11 @@
-package pipeline
+package profile
 
 import (
 	"fmt"
 	"maps"
 	"slices"
 	"time"
-
-	"github.com/cxyfer/notesteme/internal/auth"
 )
-
-// M4 的處理方案欄位（M4-S0）：stages.summary（DIG 的「介面」）、stages.<stage>.batch（BATCH-R1）與
-// language.better_source（SRC-R22）。S0 只做型別、範圍與 DIG-R1 的組合檢查，語意由各自的切片使用。
 
 // language.better_source 的值（SRC-R22）；沒有設定時是 notify（讀取時補上，不寫進快照）。
 const (
@@ -24,9 +19,6 @@ const (
 	BatchAuto = "auto"
 	BatchOff  = "off"
 )
-
-// batchStages 是可以設定 batch 的步驟（BATCH-R1）。
-var batchStages = []string{StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread, StageChapters, StageNote}
 
 // stages.summary 的範圍（DIG-R2）。
 const (
@@ -45,7 +37,6 @@ const (
 	msgBatchNotExecutor = "batch 不是 executor；請改用 stages.%s.batch: auto。"
 )
 
-// stageSpecs 讓 stageFields 的每一項可以寫成 fieldSpec{…} 的清單。
 func stageSpecs(specs ...fieldSpec) []fieldSpec { return specs }
 
 func checkBatch(v *layerValidator, path string, val any) {
@@ -61,7 +52,6 @@ func checkBatch(v *layerValidator, path string, val any) {
 	}
 }
 
-// rejectBatch 在不支援 batch 的步驟上回報 batch，回傳去掉 batch 的物件（其餘欄位照原本的規則檢查）。
 func (v *layerValidator) rejectBatch(path string, m map[string]any) map[string]any {
 	if _, has := m["batch"]; !has {
 		return m
@@ -72,8 +62,6 @@ func (v *layerValidator) rejectBatch(path string, m map[string]any) map[string]a
 	return rest
 }
 
-// checkSummaryPause 是 DIG-R1：summary 關閉時不能設定 pause_after: true。
-// 處理方案沒有寫 executor 時用預設（off）；覆寫沒有寫 executor 時不知道下層的設定，不檢查。
 func (v *layerValidator) checkSummaryPause(path string, m map[string]any) {
 	if m["pause_after"] != true {
 		return
@@ -84,7 +72,6 @@ func (v *layerValidator) checkSummaryPause(path string, m map[string]any) {
 	}
 }
 
-// checkDurationRange 檢查期間字串（同 checkDuration 的寫法）介於 [lo, hi]。
 func checkDurationRange(lo, hi time.Duration) func(*layerValidator, string, any) {
 	msg := fmt.Sprintf("必須是 %s 到 %s 之間的期間。", shortDuration(lo), shortDuration(hi))
 	return func(v *layerValidator, path string, val any) {
@@ -93,7 +80,7 @@ func checkDurationRange(lo, hi time.Duration) func(*layerValidator, string, any)
 			checkDuration(v, path, val)
 			return
 		}
-		d, err := auth.ParseTokenDuration(s)
+		d, err := ParseDuration(s)
 		switch {
 		case err != nil:
 			v.add(path, msgNotDuration)
@@ -103,7 +90,6 @@ func checkDurationRange(lo, hi time.Duration) func(*layerValidator, string, any)
 	}
 }
 
-// shortDuration 把 10m0s、6h0m0s 寫成 10m、6h。
 func shortDuration(d time.Duration) string {
 	switch {
 	case d%time.Hour == 0:
@@ -114,7 +100,6 @@ func shortDuration(d time.Duration) string {
 	return d.String()
 }
 
-// validBetterSource 回報 language.better_source 的值是否合法（空字串代表沒有設定）。
 func validBetterSource(s string) bool {
 	return s == "" || slices.Contains([]string{BetterSourceNotify, BetterSourceRerun, BetterSourceOff}, s)
 }

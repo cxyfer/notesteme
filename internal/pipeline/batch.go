@@ -161,7 +161,7 @@ func (p *Pipeline) batchAPI(ctx context.Context, provider string) (BatchAPI, err
 
 // stageBatch 回傳 stages.<stage>.batch（BATCH-R1）；沒有設定時是 off。
 func stageBatch(eff Effective, stage string) string {
-	all, err := eff.stages()
+	all, err := eff.StagesMap()
 	if err != nil || all == nil {
 		return BatchOff
 	}

@@ -122,7 +122,7 @@ func resolveExecutor(eff Effective, stage string, sc StageContext) (StageResolut
 			}
 		case cfg.Executor == ExecutorAPI && (cfg.Provider == "" || cfg.Model == ""):
 			res.Skip, res.Reason = true, SkipNotConfigured
-		case stage == StageSegment && sc.ManualCaptions && eff.segmentOnManual() != OnManualRun:
+		case stage == StageSegment && sc.ManualCaptions && eff.SegmentOnManual() != OnManualRun:
 			res.Skip, res.Reason = true, SkipManualCaptions
 		}
 		return res, nil

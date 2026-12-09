@@ -1,4 +1,4 @@
-package pipeline
+package profile
 
 import (
 	"encoding/json"

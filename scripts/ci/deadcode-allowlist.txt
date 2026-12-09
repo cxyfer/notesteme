@@ -41,7 +41,7 @@ internal/logctx/logctx.go BootID
 internal/netguard/netguard.go dial
 internal/notify/notify.go ValidState
 internal/pipeline/batch.go Pipeline.batchEligible
-internal/pipeline/catalog.go BuiltinProviders.HasLLMProvider
+internal/profile/catalog.go BuiltinProviders.HasLLMProvider
 internal/pipeline/episodefiles.go episodeFiles.Sweep
 internal/pipeline/hub.go Pipeline.bundleArtifact
 internal/pipeline/profiles.go Pipeline.validateProfileConfig

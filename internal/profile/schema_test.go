@@ -1,4 +1,4 @@
-package pipeline
+package profile
 
 import (
 	"context"
@@ -634,7 +634,7 @@ func TestValidateLayer_NilDepsSkipExistence(t *testing.T) {
 // 錯誤可以直接組成 *InvalidError（D9）：Msg 是第一個錯誤的「路徑：說明」。
 func TestValidateLayer_FeedsInvalidFields(t *testing.T) {
 	errs := ValidateLayer(t.Context(), jsonDoc(t, `{ "stages": { "correct": { "executor": "api" } } }`), KindProfile, testDeps)
-	e := invalidFields(errs)
+	e := InvalidFields(errs)
 	if want := fmt.Sprintf("%s：%s", "stages.correct.provider", "executor 為 api 時必須指定 provider。"); e.Msg != want {
 		t.Errorf("Msg = %q，預期 %q", e.Msg, want)
 	}

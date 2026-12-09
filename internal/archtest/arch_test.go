@@ -26,6 +26,7 @@ type listedPkg struct {
 	ImportPath string   `json:"ImportPath"`
 	GoFiles    []string `json:"GoFiles"`
 	Imports    []string `json:"Imports"`
+	Deps       []string `json:"Deps"`
 }
 
 func repoRoot(t *testing.T) string {
@@ -124,6 +125,7 @@ func TestPureLeafPackages(t *testing.T) {
 		"internal/langtag":    true,
 		"internal/notes":      true,
 		"internal/pathguard":  true,
+		"internal/profile":    true,
 		"internal/subtitle":   true,
 		"internal/validate":   true,
 		"internal/zhconv":     true,
@@ -250,5 +252,36 @@ func TestAPILowLevelRatchet(t *testing.T) {
 		if !seen[key] {
 			t.Errorf("internal/api 棘輪白名單有過期項目 %q，請從 baseline 移除以鎖緊邊界", key)
 		}
+	}
+}
+
+// TestProfilePackagePurity 確保 internal/profile 連同全部轉移依賴（Deps）都維持零 IO／DB／HTTP／行程純度。
+func TestProfilePackagePurity(t *testing.T) {
+	forbidden := []string{
+		"database/sql",
+		"net/http",
+		"os/exec",
+		modulePrefix + "internal/api",
+		modulePrefix + "internal/app",
+		modulePrefix + "internal/cli",
+		modulePrefix + "internal/pipeline",
+		modulePrefix + "internal/queue",
+		modulePrefix + "internal/store",
+		modulePrefix + "internal/worker",
+	}
+	found := false
+	for _, p := range loadPackages(t) {
+		if relPath(p.ImportPath) != "internal/profile" {
+			continue
+		}
+		found = true
+		for _, dep := range p.Deps {
+			if slices.Contains(forbidden, dep) || strings.HasPrefix(dep, modulePrefix+"internal/hub") {
+				t.Errorf("internal/profile 不可直接或間接依賴 %s", relPath(dep))
+			}
+		}
+	}
+	if !found {
+		t.Fatal("找不到 internal/profile 套件")
 	}
 }

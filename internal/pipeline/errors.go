@@ -2,10 +2,8 @@ package pipeline
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/cxyfer/notesteme/internal/netguard"
-	"github.com/cxyfer/notesteme/internal/validate"
 )
 
 // 使用者看得到的錯誤（API 對應成 4xx／501）。
@@ -15,31 +13,11 @@ var (
 	// ErrChannel：ING-R5。
 	ErrChannel = errors.New("這是頻道。要追蹤新內容，請建立訂閱。")
 
-	// 處理方案（PRF）與 prompt（PRM）。API 對應成 404 not_found 或 409。
-	ErrProfileNotFound       = errors.New("找不到這個處理方案。")
-	ErrProfileExists         = errors.New("已經有同名的處理方案。")
-	ErrBuiltinProfile        = errors.New("內建的處理方案不能刪除。")
-	ErrPromptNotFound        = errors.New("找不到這個 prompt。")
-	ErrPromptVersionNotFound = errors.New("找不到這個 prompt 的指定版本。")
+	// 處理方案（PRF）錯誤；ErrPromptNotFound 與 ErrPromptVersionNotFound 定義於 internal/profile。
+	ErrProfileNotFound = errors.New("找不到這個處理方案。")
+	ErrProfileExists   = errors.New("已經有同名的處理方案。")
+	ErrBuiltinProfile  = errors.New("內建的處理方案不能刪除。")
 )
-
-// InvalidError 是請求內容不正確（422）。
-// Fields 不是空的時，API 把它放進回應的 errors（路徑依固定順序，D9）；Msg 是第一個錯誤的說明。
-type InvalidError struct {
-	Msg    string
-	Fields []validate.FieldError
-}
-
-func (e *InvalidError) Error() string { return e.Msg }
-
-// invalidFields 由欄位錯誤組出 *InvalidError；Msg 是第一個錯誤的「路徑：說明」。fs 不可以是空的。
-func invalidFields(fs []validate.FieldError) *InvalidError {
-	msg := "請求內容不正確。"
-	if len(fs) > 0 {
-		msg = fs[0].Path + "：" + fs[0].Message
-	}
-	return &InvalidError{Msg: msg, Fields: fs}
-}
 
 // 資源被別處引用而不能刪除時的 InUseError.Code（API 回 409，錯誤碼就是 Code）。
 const (
@@ -61,10 +39,6 @@ func (e *InUseError) Error() string {
 		return "這個處理方案還在使用中，不能刪除。"
 	}
 	return "這個項目還在使用中，不能刪除。"
-}
-
-func invalidf(format string, a ...any) *InvalidError {
-	return &InvalidError{Msg: fmt.Sprintf(format, a...)}
 }
 
 // NotImplementedError 表示功能屬於之後的切片（501）。
