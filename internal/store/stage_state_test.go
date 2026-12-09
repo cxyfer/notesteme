@@ -15,6 +15,8 @@ func TestStageStateConstructorsAreValid(t *testing.T) {
 		{"done", StageDone()},
 		{"skipped", StageSkipped("off")},
 		{"skipped_cancelled_with_msg", StageState{Status: StatusSkipped, BlockReason: "cancelled", Message: "已取消。"}},
+		{"skipped_cancelled_trashed_with_retry", StageState{Status: StatusSkipped, BlockReason: "cancelled", Message: "已取消。", Actions: []string{"重試"}}},
+		{"skipped_too_long_with_msg", StageState{Status: StatusSkipped, BlockReason: "too_long", Message: "片長超過摘要上限。"}},
 		{"waiting", StageWaiting("retryable", "retrying", &soon)},
 		{"blocked", StageBlocked("needs_action", "cookie:youtube", "needs_action", "need cookie", []string{"upload_cookie"}, "last line")},
 		{"failed", StageFailed("permanent", "bad input", []string{"rerun"}, "err line")},
@@ -38,7 +40,7 @@ func TestStageStateValidateRejectsIllegalStates(t *testing.T) {
 		{"log_excerpt on running", StageState{Status: StatusRunning, LogExcerpt: "oops"}},
 		{"skipped without reason", StageState{Status: StatusSkipped}},
 		{"skipped non-cancelled with message", StageState{Status: StatusSkipped, BlockReason: "off", Message: "noise"}},
-		{"skipped with actions", StageState{Status: StatusSkipped, BlockReason: "cancelled", Actions: []string{"rerun"}}},
+		{"skipped non-cancelled with actions", StageState{Status: StatusSkipped, BlockReason: "off", Actions: []string{"重試"}}},
 		{"done with block_reason", StageState{Status: StatusDone, BlockReason: "off"}},
 	}
 	for _, tc := range cases {

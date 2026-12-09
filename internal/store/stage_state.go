@@ -73,7 +73,8 @@ func StageFailed(errClass, message string, actions []string, logExcerpt string) 
 //   - Status 必須是已知的步驟狀態；
 //   - ResumeOn 只能出現在 blocked；
 //   - LogExcerpt 只能出現在 failed 或 blocked；
-//   - BlockReason 只能出現在 skipped 或 blocked，且非 cancelled 的 skipped 不得帶 message／actions。
+//   - BlockReason 只能出現在 skipped 或 blocked；
+//   - skipped 狀態必須提供 block_reason：僅 cancelled 允許帶 actions（DEL-R1/R5 重試），僅 cancelled 與 too_long（DIG-R2）允許帶 message。
 func (s StageState) Validate() error {
 	if !ValidStageStatus(s.Status) {
 		return fmt.Errorf("store: 不合法的步驟狀態 %q", s.Status)
@@ -89,11 +90,11 @@ func (s StageState) Validate() error {
 		if s.BlockReason == "" {
 			return fmt.Errorf("store: skipped 狀態必須提供 block_reason")
 		}
-		if len(s.Actions) > 0 {
-			return fmt.Errorf("store: skipped 狀態不可帶 actions")
+		if s.BlockReason != "cancelled" && len(s.Actions) > 0 {
+			return fmt.Errorf("store: 非 cancelled 的 skipped 狀態不可帶 actions")
 		}
-		if s.BlockReason != "cancelled" && s.Message != "" {
-			return fmt.Errorf("store: 非 cancelled 的 skipped 狀態不可帶 message")
+		if s.BlockReason != "cancelled" && s.BlockReason != "too_long" && s.Message != "" {
+			return fmt.Errorf("store: skipped（%s）不可帶 message", s.BlockReason)
 		}
 	case StatusBlocked:
 		// blocked 允許帶 block_reason、resume_on、message、actions、log_excerpt

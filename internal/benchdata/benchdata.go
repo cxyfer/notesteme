@@ -270,7 +270,7 @@ func writeItem(ctx context.Context, r *store.Repo, dir, snap string, s *itemSpec
 			return "", 0, err
 		}
 		runs[stage] = run.ID
-		state := store.StageState{Status: store.StatusSkipped}
+		state := store.StageSkipped(pipeline.SkipOff)
 		switch {
 		case stage == pipeline.StageSegment && s.failSeg:
 			// 與正式流程重試用盡後寫入的狀態相同（pipeline 的 engine），畫面上看到的是真實的類別與文案
