@@ -225,6 +225,9 @@ function judgeScroll(
 }
 
 test.describe("NFR-PERF-10", () => {
+  // 兩個量測不同時跑，避免本機多 worker 互搶 CPU。
+  test.describe.configure({ mode: "serial" });
+
   test("LCP：冷載入媒體庫 3 次的中位數 < 2 秒", async ({ browser, baseURL }, info) => {
     const storage = path.join(outDir, "state", "session.json");
     const samples: { lcp: number; el: string }[] = [];
