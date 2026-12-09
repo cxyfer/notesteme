@@ -49,7 +49,6 @@ concurrency:
 
 env:
   SQLC_VERSION: "1.31.1"
-  GOVULNCHECK_VERSION: "v1.10.0"
   GORELEASER_VERSION: "v2.20.3"
 
 jobs:
@@ -78,16 +77,17 @@ jobs:
           fi
 
       - name: go mod tidy
-        run: go mod tidy -diff
+        run: |
+          go mod tidy -diff
+          (cd tools && go mod tidy -diff)
 
       - name: go vet
         run: go vet ./...
 
       # 用 go.mod 的 toolchain（發布用的版本，go1.26.11）執行：標準函式庫的弱點以實際建置的版本為準。
-      # govulncheck v1.10.0 要求 Go >= 1.26，toolchain 已滿足。
-      # NFR-SEC-4：只有程式實際呼叫到的弱點才會讓指令失敗（exit 3）。
+      # 版本統一鎖定在 tools/go.mod；NFR-SEC-4：只有程式實際呼叫到的弱點才會讓指令失敗（exit 3）。
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }} ./...
+        run: go tool -modfile=tools/go.mod govulncheck ./...
 
       # NFR-CMP-3：API 在 M1 之後不可移除欄位或改變欄位意義。比對這次推送（或 PR）之前的 OpenAPI 快照，
       # 有破壞性變更時失敗；真的要破壞時依 NFR 的規定先寫 ADR，再把 oasdiff 輸出的那一行加進 .github/oasdiff-err-ignore.txt。
@@ -116,7 +116,7 @@ jobs:
             fi
             git show "$base:$f" > "$RUNNER_TEMP/base.json"
             echo "== $f（$base → HEAD）"
-            go run github.com/oasdiff/oasdiff@v1.37.0 breaking "$RUNNER_TEMP/base.json" "$f" --fail-on ERR "${ignore[@]}" || status=1
+            go tool -modfile=tools/go.mod oasdiff breaking "$RUNNER_TEMP/base.json" "$f" --fail-on ERR "${ignore[@]}" || status=1
           done
           exit "$status"
 
