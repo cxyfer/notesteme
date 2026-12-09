@@ -146,7 +146,7 @@ func (p *Pipeline) estimateRerun(ctx context.Context, itemID, from, profile stri
 		if err != nil {
 			return RerunEstimate{}, err
 		}
-		if res.Skip || (gatedStage(stage) && !stageImplemented(stage, res.Executor) && !geminiNoteRes(prep.eff, stage, res.Executor)) {
+		if res.Skip || (stage == StageFrames && res.Executor == ExecutorAgent) {
 			continue
 		}
 		if stage == StageTranscript && freeTranscript {

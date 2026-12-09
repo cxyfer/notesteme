@@ -249,7 +249,7 @@ func (e Effective) validateStages() error {
 			}
 			continue
 		}
-		if !IsLLMStage(stage) && !gatedStage(stage) && stage != StageProofread {
+		if !slices.Contains(configurableStages, stage) {
 			return invalidf("stages 的步驟必須是 %s 其中之一，收到 %q。", strings.Join(configurableStages, "、"), stage)
 		}
 		cfg, err := e.Stage(stage)

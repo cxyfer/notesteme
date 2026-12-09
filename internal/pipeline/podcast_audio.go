@@ -58,7 +58,6 @@ type episodeAudio struct {
 type audioDownloader struct {
 	http    *http.Client
 	media   *media.Tool
-	clk     clock.Clock
 	dataDir string
 	version string
 	// st 用來在寫入最後的檔案之前確認影音還在媒體庫中（垃圾桶與永久刪除會清掉媒體目錄）；nil 代表不檢查。
@@ -89,7 +88,7 @@ func (d audioDownloader) alive(ctx context.Context, itemID string) error {
 }
 
 func (p *Pipeline) audioDownloader() audioDownloader {
-	return audioDownloader{http: p.http, media: p.media, clk: p.clock, dataDir: p.dataDir, version: p.version, st: p.st}
+	return audioDownloader{http: p.http, media: p.media, dataDir: p.dataDir, version: p.version, st: p.st}
 }
 
 // download 下載 enc 並存成 episode<ext>（name 非空時用它當檔名，ASR 重新下載時沿用快照記錄的檔名）。
@@ -105,11 +104,8 @@ func (d audioDownloader) download(ctx context.Context, it store.Item, enc podcas
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return nil, err
 	}
-	clk := d.clk
-	if clk == nil {
-		clk = clock.Real{}
-	}
-	removeStaleParts(dir, clk.Now())
+	// fi.ModTime() 來自作業系統的真實時鐘，這裡必須對照 clock.Real{} 而非邏輯假時鐘。
+	removeStaleParts(dir, (clock.Real{}).Now())
 	ctx, cancel := context.WithTimeout(ctx, audioFetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, enc.URL, nil)

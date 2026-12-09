@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
-
-	"github.com/cxyfer/notesteme/internal/pipeline"
 )
 
 // DIG 的句型（steps.md 4.18，M4-S6）：摘要的處理方案、摘要的 seeding 與彙整設定。
@@ -24,9 +22,6 @@ func (s *Scenario) digGate() bool {
 
 // summaryProfileIs 累積處理方案 summary-test 並設為預設處理方案；YAML 必須含 stages.summary。
 func (s *Scenario) summaryProfileIs(doc *godog.DocString) error {
-	if !pipeline.StageAvailable(pipeline.StageSummary) {
-		return fmt.Errorf("summary 還沒有實作（M4）：%w", godog.ErrPending)
-	}
 	cfg, err := s.yamlMap(doc.Content, "處理方案 "+summaryProfileName)
 	if err != nil {
 		return err
@@ -42,9 +37,6 @@ func (s *Scenario) summaryProfileIs(doc *godog.DocString) error {
 
 // summaryOfIs 直接寫入影音現行的摘要（seeding）：影音不存在時先新增並做到 metadata。
 func (s *Scenario) summaryOfIs(ref string, doc *godog.DocString) error {
-	if !pipeline.StageAvailable(pipeline.StageSummary) {
-		return fmt.Errorf("summary 還沒有實作（M4）：%w", godog.ErrPending)
-	}
 	if !json.Valid([]byte(doc.Content)) {
 		return fmt.Errorf("%s 的摘要不是合法的 JSON", ref)
 	}

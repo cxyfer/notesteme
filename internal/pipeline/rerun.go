@@ -43,7 +43,7 @@ type RerunRequest struct {
 // 這個步驟還沒有實作時回 501，而且什麼都不寫（ADR-0015）。
 //
 // 錯誤：store.ErrNotFound、*InTrashError（影音在垃圾桶中，DEL-R1）、*InvalidError（步驟名稱或設定不正確）、
-// *NotImplementedError（plannedStages，或要執行的步驟還沒有實作）。
+// *NotImplementedError（指定的 (stage, executor) 組合尚未支援）。
 // Chunks 只能用在 LLM 步驟；步驟不是用 api executor 時不使用。
 func (p *Pipeline) Rerun(ctx context.Context, itemID string, req RerunRequest) (Detail, error) {
 	prep, err := p.prepareRerun(ctx, itemID, req)
@@ -152,15 +152,7 @@ type rerunPrep struct {
 
 // prepareRerun 做 Rerun 寫入之前的全部檢查與計算，不寫入任何資料；錯誤同 Rerun。
 func (p *Pipeline) prepareRerun(ctx context.Context, itemID string, req RerunRequest) (*rerunPrep, error) {
-	switch {
-	case gatedStage(req.From) && req.From != StageNote && !StageAvailable(req.From):
-		// M3 的步驟與 M4 的 summary 加進 Stages 之後、實作之前（M3-S0、M4-S0）：從它重跑回 501，
-		// 不留下半套的重跑（ADR-0020 第 1 點、ADR-0021 第 3 點）。note 在 Compose 之後判斷（GEM 可以重新產生）。
-		return nil, &NotImplementedError{What: "重跑步驟 " + req.From}
-	case ValidStage(req.From):
-	case slices.Contains(plannedStages, req.From):
-		return nil, &NotImplementedError{What: "重跑步驟 " + req.From}
-	default:
+	if !ValidStage(req.From) {
 		return nil, invalidf("from 必須是 %v 其中之一。", Stages)
 	}
 	if req.Until != "" && !ValidStage(req.Until) {
@@ -225,10 +217,6 @@ func (p *Pipeline) prepareRerun(ctx context.Context, itemID string, req RerunReq
 	eff, err := p.Compose(ctx, layers)
 	if err != nil {
 		return nil, err
-	}
-	if req.From == StageNote && !StageAvailable(StageNote) && !geminiEngine(eff) {
-		// 同上：note 的一般流程還沒有實作（M3-S4）；engine: gemini 已經可以重新產生（GEM）。
-		return nil, &NotImplementedError{What: "重跑步驟 " + req.From}
 	}
 	sha, cfgJSON, layersJSON, err := SnapshotOf(eff, layers)
 	if err != nil {

@@ -251,7 +251,7 @@ func planChainFor(eff Effective, from, until string, sc StageContext, has func(s
 		if err != nil {
 			return nil, err
 		}
-		if gatedStage(stage) && !res.Skip && !stageImplemented(stage, res.Executor) && !geminiNoteRes(eff, stage, res.Executor) {
+		if !res.Skip && stage == StageFrames && res.Executor == ExecutorAgent {
 			res.Skip, res.Reason = true, SkipNotImplemented
 		}
 		chain = append(chain, res)
@@ -293,21 +293,6 @@ func stageImplemented(stage, executor string) bool {
 		return usesLLMEngine(stage, executor)
 	}
 	return false
-}
-
-// StageAvailable 回報步驟是否有任何 executor 已經實作（給驗收 harness 判斷 M3 的步驟該不該 pending，
-// 比照 source.Implemented；steps.md 4.13 的語意補充）。不認識的步驟回傳 false。
-func StageAvailable(stage string) bool {
-	if !ValidStage(stage) {
-		return false
-	}
-	if stage == StageSponsorBlock {
-		return stageImplemented(stage, ExecutorLocal)
-	}
-	if ex := StageExecutors(stage); ex != nil {
-		return slices.ContainsFunc(ex, func(e string) bool { return e != ExecutorOff && stageImplemented(stage, e) })
-	}
-	return stageImplemented(stage, ExecutorLocal)
 }
 
 // skippedState 是前進時略過的步驟的狀態：原因寫在 block_reason，沒有 message 與 actions。

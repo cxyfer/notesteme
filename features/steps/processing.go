@@ -380,9 +380,6 @@ var gatedTargetStages = []string{pipeline.StageSummary, pipeline.StageSponsorBlo
 // 接著執行 worker 到閒置，最後確認該步驟是 done，否則失敗。
 // 目標步驟需要字幕而場景沒有準備來源時，改由 features/fixtures/items/ 填入 source（見 itemFixtureFor）。
 func (s *Scenario) itemProcessedUpTo(ref, stage string) error {
-	if slices.Contains(gatedTargetStages, stage) && !pipeline.StageAvailable(stage) {
-		return fmt.Errorf("步驟 %s 還沒有實作（M3、M4）：%w", stage, godog.ErrPending)
-	}
 	if !pipeline.ValidStage(stage) {
 		return fmt.Errorf("步驟 %q 不正確，應是 %v 其中之一", stage, pipeline.Stages)
 	}
@@ -726,10 +723,6 @@ func reached(st stageJSON, stage string) bool {
 // skipped 不算完成：之前沒有設定而被略過的步驟，場景補上設定之後要能重跑（只有目標步驟接受 skipped，見 reached）。
 func firstUnfinished(it itemJSON, upTo string) string {
 	for _, name := range pipeline.Stages {
-		// 還沒有實作的 M3 步驟與 summary 一律 skipped（off 或 not_implemented）：從它重跑會回 501，不能當成重跑的起點。
-		if slices.Contains(gatedTargetStages, name) && !pipeline.StageAvailable(name) && name != upTo {
-			continue
-		}
 		for _, st := range it.Stages {
 			if st.Stage == name && st.Status != "done" {
 				return name

@@ -30,7 +30,7 @@ func (p *Pipeline) estimateLLM(ctx context.Context, eff Effective, sc StageConte
 		if err != nil {
 			return llmEstimate{}, err
 		}
-		if res.Skip || (gatedStage(stage) && !stageImplemented(stage, res.Executor) && !geminiNoteRes(eff, stage, res.Executor)) {
+		if res.Skip || (stage == StageFrames && res.Executor == ExecutorAgent) {
 			continue
 		}
 		switch {
