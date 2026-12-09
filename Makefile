@@ -75,7 +75,7 @@ test-race: ## 執行 Go 全套 -race 測試（-p 2，低記憶體模式）
 
 test-prop: ## 執行屬性與狀態機測試（Go rapid + Web fast-check）
 	$(GO) test -count=1 -run 'TestProp|TestModel|TestDiff' ./internal/...
-	@if [ -d web/client/node_modules ]; then cd web/client && npx vitest run --testNamePattern='property|fast-check'; fi
+	@if [ -d web/client/node_modules ]; then cd web/client && npx vitest run .prop.test.; fi
 
 test-bdd: ## 執行 Godog 驗收場景（預設 tag 與 @M3,@M4,@M5）
 	$(GO) test -count=1 ./features

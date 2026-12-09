@@ -1,0 +1,55 @@
+name: Mutation Testing
+
+# 每週與手動對核心 Go 套件（gremlins）與前端安全／API 關鍵模組（Stryker）執行自動化變異測試。
+on:
+  schedule:
+    - cron: "30 20 * * 0" # 每週日 UTC 20:30（台灣時間週一 04:30）
+  workflow_dispatch:
+    inputs:
+      go_packages:
+        description: Go 變異測試套件（留空使用預設清單）
+        default: ""
+      go_threshold:
+        description: Go 最低擊殺率（%）
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  go-mutation:
+    name: Go gremlins
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: run gremlins
+        env:
+          MUTATE_PACKAGES: ${{ inputs.go_packages || '' }}
+          MUTATE_THRESHOLD: ${{ inputs.go_threshold || '60' }}
+          MUTATE_WORKERS: "4"
+        run: scripts/ci/mutate.sh
+
+  web-mutation:
+    name: Web Stryker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web/client
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: web/client/.nvmrc
+          cache: npm
+          cache-dependency-path: web/client/package-lock.json
+
+      - run: npm ci --no-audit
+      - run: npm run mutate
