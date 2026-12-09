@@ -49,17 +49,6 @@ const DEFAULT_EXECUTOR: Record<LlmStage, string> = {
   note: "api",
 };
 
-/** 內建的 provider（D10）；設定檔 llm.providers 登記的沒有列表 API，可以直接輸入。 */
-export const KNOWN_PROVIDERS = ["anthropic", "openai"] as const;
-
-/**
- * 步驟的 provider 建議清單：筆記另外有 gemini（GEM-R1：engine: gemini 需要 type 為 gemini 的 provider；
- * gemini 用在其他步驟時執行期失敗，所以只在筆記列出）。
- */
-export function knownProviders(stage: LlmStage): readonly string[] {
-  return stage === "note" ? [...KNOWN_PROVIDERS, "gemini"] : KNOWN_PROVIDERS;
-}
-
 /** stages.note.engine（GEM-R1） */
 export const NOTE_ENGINES = ["pipeline", "gemini"] as const;
 

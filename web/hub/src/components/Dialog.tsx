@@ -76,7 +76,3 @@ function Shell({
 export function Dialog(props: DialogProps) {
   return <Shell kind="dialog" {...props} />;
 }
-
-export function Drawer(props: DialogProps) {
-  return <Shell kind="drawer" {...props} />;
-}

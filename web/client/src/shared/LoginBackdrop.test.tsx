@@ -155,11 +155,15 @@ describe("LoginBackdrop", () => {
       const r = root.querySelector(".login__track")!;
       return Number(r.getAttribute("y")) + Number(r.getAttribute("height")) / 2 + 20;
     };
-    act(() => window.dispatchEvent(new Event("resize")));
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
     // 容器寬 540 > 520，但 matchMedia 成立：手機配置，中線在 padding-top
     expect(Math.abs(trackMid() - 287)).toBeLessThan(1);
     mobile = false;
-    act(() => window.dispatchEvent(new Event("resize")));
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
     expect(Math.abs(trackMid() - 600)).toBeLessThan(1);
   });
 });
