@@ -76,11 +76,11 @@ func (c *sourceCostRig) costRows(it store.Item) []store.CostRow {
 	return rows
 }
 
-func priceSource(t *testing.T, row store.CostRow) (string, *float64) {
+func priceSource(t *testing.T, row store.CostRow) (cost.PriceSource, *float64) {
 	t.Helper()
 	var up struct {
-		Source     string   `json:"source"`
-		USDPerUnit *float64 `json:"usd_per_unit"`
+		Source     cost.PriceSource `json:"source"`
+		USDPerUnit *float64         `json:"usd_per_unit"`
 	}
 	if err := json.Unmarshal([]byte(row.UnitPriceJSON), &up); err != nil {
 		t.Fatal(err)

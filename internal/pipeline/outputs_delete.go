@@ -210,6 +210,8 @@ func gitKeepReason(err error) string {
 		return KeptGitRejected
 	case vault.KindAuth:
 		return KeptGitAuth
+	case vault.KindOther:
+		return KeptGitFailed
 	}
 	return KeptGitFailed
 }

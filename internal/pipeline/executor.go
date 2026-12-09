@@ -299,7 +299,7 @@ func stageImplemented(stage, executor string) bool {
 // 不帶 message 是因為 pickAttentionStage 找第一個「不是 done 而且有 message」的步驟，
 // skipped 一帶 message 就會蓋掉 done 步驟上的提醒（SRC-R15）。
 func skippedState(reason string) store.StageState {
-	return store.StageState{Status: store.StatusSkipped, BlockReason: reason}
+	return store.StageSkipped(reason)
 }
 
 // applyChain 依 chain 處理剛建立或剛前進到的步驟：記錄解析後的 executor 與 impl_version，

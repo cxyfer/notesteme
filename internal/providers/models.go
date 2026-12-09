@@ -336,6 +336,7 @@ func (c *Catalog) fetchModelsPages(ctx context.Context, id string, timeout time.
 				q.Set("after_id", cursor)
 			case formatGemini:
 				q.Set("pageToken", cursor)
+			case formatOpenAI, formatMistral:
 			}
 			pageReq.URL.RawQuery = q.Encode()
 		}

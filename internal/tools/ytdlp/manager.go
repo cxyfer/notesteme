@@ -336,6 +336,8 @@ func externallyManaged(loc toolexec.Location) error {
 		return fmt.Errorf("%w：設定檔的 tools.%s 指定了路徑。", ErrExternallyManaged, toolexec.YtDlp.ConfigKey)
 	case toolexec.SourceEnv:
 		return fmt.Errorf("%w：環境變數 %s 指定了路徑。", ErrExternallyManaged, toolexec.YtDlp.EnvVar)
+	case toolexec.SourceManaged, toolexec.SourcePath:
+		return nil
 	}
 	return nil
 }

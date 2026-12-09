@@ -46,12 +46,14 @@ const (
 	OutcomeDiscarded    = "discarded"
 )
 
-// 計價的來源（unit_price_json.source，COST-R2）。
+// PriceSource 是計價的來源（unit_price_json.source，COST-R2）。
+type PriceSource string
+
 const (
-	SourceProvider = "provider"
-	SourceOverride = "override"
-	SourceBuiltin  = "builtin"
-	SourceUnknown  = "unknown"
+	SourceProvider PriceSource = "provider"
+	SourceOverride PriceSource = "override"
+	SourceBuiltin  PriceSource = "builtin"
+	SourceUnknown  PriceSource = "unknown"
 )
 
 // staleAfterDays 是計價表多久沒確認就提醒（COST-R13：超過 90 天，第 91 天起）。
@@ -205,7 +207,7 @@ func (s *Service) View(ctx context.Context, r *store.Repo) (BudgetView, error) {
 // Quote 是查到的單價與來源。
 type Quote struct {
 	USDPerUnit float64
-	Source     string
+	Source     PriceSource
 	CheckedAt  time.Time
 }
 
@@ -491,20 +493,20 @@ type Usage struct {
 
 // unitRate 是以單一單價計價的呼叫的 unit_price_json（COST-R1）：來源、確認日期與當時的單價。
 type unitRate struct {
-	Source     string   `json:"source"`
-	CheckedAt  string   `json:"checked_at,omitempty"`
-	USDPerUnit *float64 `json:"usd_per_unit,omitempty"`
+	Source     PriceSource `json:"source"`
+	CheckedAt  string      `json:"checked_at,omitempty"`
+	USDPerUnit *float64    `json:"usd_per_unit,omitempty"`
 }
 
 // unitPrice 是 unit_price_json（COST-R1）。
 type unitPrice struct {
-	Source       string   `json:"source"`
-	CheckedAt    string   `json:"checked_at,omitempty"`
-	InputMTok    *float64 `json:"input_mtok,omitempty"`
-	OutputMTok   *float64 `json:"output_mtok,omitempty"`
-	InputTokens  int      `json:"input_tokens"`
-	OutputTokens int      `json:"output_tokens"`
-	Batch        bool     `json:"batch"`
+	Source       PriceSource `json:"source"`
+	CheckedAt    string      `json:"checked_at,omitempty"`
+	InputMTok    *float64    `json:"input_mtok,omitempty"`
+	OutputMTok   *float64    `json:"output_mtok,omitempty"`
+	InputTokens  int         `json:"input_tokens"`
+	OutputTokens int         `json:"output_tokens"`
+	Batch        bool        `json:"batch"`
 	// BatchDiscount 只在 batch 時記錄（BATCH-R6）。
 	BatchDiscount *float64 `json:"batch_discount,omitempty"`
 }

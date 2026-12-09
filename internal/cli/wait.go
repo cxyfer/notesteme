@@ -41,6 +41,8 @@ func (v verdict) exitCode() int {
 		return exitBlocked
 	case verdictFailed:
 		return exitError
+	case verdictWaiting:
+		return exitWaiting
 	}
 	return exitWaiting
 }
@@ -323,6 +325,7 @@ func (s *session) reportStopped(sn snapshot, until string) {
 			fmt.Fprintf(s.stderr, "%s 的步驟 %s 失敗（%s）：%s\n", it.label(), st.Stage, st.ErrorClass, st.Message)
 		case verdictWaiting:
 			fmt.Fprintf(s.stderr, "%s 的步驟 %s 還沒完成（%s）。\n", it.label(), st.Stage, st.Status)
+		case verdictDone:
 		}
 	}
 }

@@ -29,9 +29,9 @@ func TestUnitPricedReserveAndSettle(t *testing.T) {
 	r.settle(res, c, Usage{Outcome: OutcomeOK, Units: 1, UnitsReported: true})
 	got := r.row(res.ID)
 	var up struct {
-		Source     string   `json:"source"`
-		CheckedAt  string   `json:"checked_at"`
-		USDPerUnit *float64 `json:"usd_per_unit"`
+		Source     PriceSource `json:"source"`
+		CheckedAt  string      `json:"checked_at"`
+		USDPerUnit *float64    `json:"usd_per_unit"`
 	}
 	_ = json.Unmarshal([]byte(got.UnitPriceJSON), &up)
 	if got.State != store.CostActual || got.Units != 1 || math.Abs(got.USD-0.04) > 1e-12 || up.Source != SourceBuiltin ||

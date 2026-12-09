@@ -101,6 +101,8 @@ func stageForArtifact(kind, variant string) string {
 			return StageTranslate
 		case subtitle.VariantProofread:
 			return StageProofread
+		case subtitle.VariantEdited:
+			return ""
 		}
 		return ""
 	case KindNote:

@@ -160,6 +160,9 @@ func (r *Repo) ExecutedRunsByItem(ctx context.Context, itemID string) ([]Execute
 
 // SetStageState 寫入步驟的狀態與說明。進入 running 時記錄開始時間，進入 done／failed／skipped 時記錄結束時間。
 func (r *Repo) SetStageState(ctx context.Context, id string, st StageState) error {
+	if err := checkStageStatus(st.Status); err != nil {
+		return err
+	}
 	return r.inTx(ctx, func(tx *Repo) error { return tx.setStageState(ctx, id, st) })
 }
 

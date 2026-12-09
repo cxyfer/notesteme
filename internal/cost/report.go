@@ -57,10 +57,10 @@ type PriceKey struct {
 // PriceEntry 是 GET /api/prices 的一列。
 type PriceEntry struct {
 	PriceKey
-	USDPerUnit float64 `json:"usd_per_unit"`
-	Source     string  `json:"source"`
-	CheckedAt  string  `json:"checked_at"`
-	Stale      bool    `json:"stale"`
+	USDPerUnit float64     `json:"usd_per_unit"`
+	Source     PriceSource `json:"source"`
+	CheckedAt  string      `json:"checked_at"`
+	Stale      bool        `json:"stale"`
 }
 
 // PriceList 是 GET /api/prices 的回應。

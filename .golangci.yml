@@ -11,6 +11,7 @@ linters:
     - copyloopvar
     - errcheck
     - errorlint
+    - exhaustive
     - forbidigo
     - govet
     - ineffassign
@@ -46,6 +47,8 @@ linters:
       errorf: true
       asserts: true
       comparison: true
+    exhaustive:
+      default-signifies-exhaustive: true
     forbidigo:
       analyze-types: true
       forbid:
@@ -73,6 +76,7 @@ linters:
       - path: '(_test\.go$|^features/|^internal/benchdata/|^internal/nfrbench/)'
         linters:
           - errcheck
+          - exhaustive
           - forbidigo
           - noctx
           - bodyclose

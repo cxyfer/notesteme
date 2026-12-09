@@ -55,7 +55,7 @@ func (p *Pipeline) ResumeBlocked(ctx context.Context, token string) (int, error)
 				return err
 			}
 			// 清除 blocked 的說明與 resume_on（SQL 在非 blocked 時一併清空）。
-			if err := r.SetStageState(ctx, run.ID, store.StageState{Status: store.StatusPending}); err != nil {
+			if err := r.SetStageState(ctx, run.ID, store.StagePending()); err != nil {
 				return err
 			}
 			if _, err := insertStageTaskLike(ctx, r, run.ItemID, run, priority, prev); err != nil {
