@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cxyfer/notesteme/internal/clock"
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/store"
 )
 
@@ -140,6 +141,7 @@ func (q *Queue) ClaimFree(ctx context.Context, running map[string]int) ([]store.
 			if err != nil {
 				return err
 			}
+			invariant.Check(ctx, len(got) <= free[class], "queue.claim.over_limit", "領取任務數超過資源類別空位上限", "class", class, "claimed", len(got), "free", free[class])
 			out = append(out, got...)
 		}
 		return nil

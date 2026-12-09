@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/store/sqlcdb"
 )
 
@@ -163,6 +164,11 @@ func (r *Repo) SetStageState(ctx context.Context, id string, st StageState) erro
 	if err := checkStageStatus(st.Status); err != nil {
 		return err
 	}
+	normalized := st
+	if normalized.Status != StatusBlocked {
+		normalized.ResumeOn = ""
+	}
+	invariant.CheckErr(ctx, normalized.Validate(), "store.stage_state.invalid", "stage_run_id", id, "status", st.Status)
 	return r.inTx(ctx, func(tx *Repo) error { return tx.setStageState(ctx, id, st) })
 }
 

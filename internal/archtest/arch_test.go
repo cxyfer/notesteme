@@ -121,6 +121,7 @@ func TestPureLeafPackages(t *testing.T) {
 		"internal/compat":     true,
 		"internal/errclass":   true,
 		"internal/faultpoint": true,
+		"internal/invariant":  true,
 		"internal/langdetect": true,
 		"internal/langtag":    true,
 		"internal/notes":      true,

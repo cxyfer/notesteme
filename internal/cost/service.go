@@ -11,6 +11,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/events"
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/notify"
 	"github.com/cxyfer/notesteme/internal/store"
 )
@@ -158,6 +159,7 @@ func (s *Service) Month(ctx context.Context, r *store.Repo, b Budget, now time.T
 	if err != nil {
 		return MonthTotals{}, err
 	}
+	invariant.Check(ctx, a >= 0 && res >= 0, "cost.month.negative_totals", "月成本總額不可為負", "actual", a, "reserved", res)
 	return MonthTotals{Month: label, Actual: Micro(a), Reserved: Micro(res)}, nil
 }
 
@@ -332,6 +334,7 @@ func (s *Service) Reserve(ctx context.Context, r *store.Repo, c Call) (Reservati
 	if err != nil {
 		return Reservation{}, err
 	}
+	invariant.Check(ctx, est >= 0, "cost.reserve.negative_estimate", "預留估算不可為負", "estimate", est)
 	b, err := s.Budget(ctx, r)
 	if err != nil {
 		return Reservation{}, err
