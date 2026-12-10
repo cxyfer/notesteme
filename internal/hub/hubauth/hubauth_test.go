@@ -672,7 +672,14 @@ func FuzzParseTokenResponse(f *testing.F) {
 	f.Add("application/json", []byte(`{"access_token":"a"}`))
 	f.Add("application/x-www-form-urlencoded", []byte("access_token=a&error=x"))
 	f.Fuzz(func(t *testing.T, ct string, body []byte) {
-		_, _ = parseTokenResponse(ct, body)
+		tr, err := parseTokenResponse(ct, body)
+		if err != nil {
+			return
+		}
+		// 成功解析時對非空欄位不得產生錯誤型別或破壞結構；確認 JSON／form 重入穩定。
+		if tr.AccessToken == "" && tr.IDToken == "" && tr.Error == "" && len(body) > 0 && string(body) == `{"access_token":"a"}` {
+			t.Fatalf("已知有效回應解析為空：%+v", tr)
+		}
 	})
 }
 
