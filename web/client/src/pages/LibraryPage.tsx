@@ -119,7 +119,7 @@ export function LibraryPage() {
     (patch: SearchPatch, opts: { replace?: boolean } = {}) => {
       void navigate({
         search: (prev: LibrarySearch) => validateLibrarySearch({ ...prev, ...patch }),
-        replace: opts.replace,
+        ...(opts.replace !== undefined ? { replace: opts.replace } : {}),
       });
     },
     [navigate],

@@ -122,7 +122,7 @@ function SearchForm({
   );
 }
 
-function Results({ q, lang }: { q: string; lang?: string }) {
+function Results({ q, lang }: { q: string; lang?: string | undefined }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const key = queryKeys.search(q, lang ?? "");

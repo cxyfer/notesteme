@@ -48,7 +48,7 @@ export function useItemDetail(id: string, opts: { pollProgress?: boolean } = {})
           q.state.data?.stages?.some((s) => s.status === "running" && s.progress)
             ? PROGRESS_POLL_MS
             : false
-      : undefined,
+      : false,
   });
 }
 

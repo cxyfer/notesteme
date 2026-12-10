@@ -10,8 +10,8 @@ export interface Cue {
   start: number;
   end: number;
   text: string;
-  timing?: string;
-  reflection?: string;
+  timing?: string | undefined;
+  reflection?: string | undefined;
 }
 
 /** HH:MM:SS(.mmm)、MM:SS 或秒數 → 秒；不正確時回傳 NaN */

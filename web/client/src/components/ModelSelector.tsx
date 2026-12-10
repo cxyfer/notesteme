@@ -17,19 +17,19 @@ export interface ModelSelectorProps {
   label: ReactNode;
   value: string;
   onChange: (value: string) => void;
-  provider?: string;
-  kind?: ProviderKind;
-  allowGemini?: boolean;
-  emptyOptionLabel?: string;
-  allowManualFallback?: boolean;
+  provider?: string | undefined;
+  kind?: ProviderKind | undefined;
+  allowGemini?: boolean | undefined;
+  emptyOptionLabel?: string | undefined;
+  allowManualFallback?: boolean | undefined;
   hint?: ReactNode;
   error?: ReactNode;
-  disabled?: boolean;
-  required?: boolean;
-  maxLength?: number;
-  placeholder?: string;
-  name?: string;
-  className?: string;
+  disabled?: boolean | undefined;
+  required?: boolean | undefined;
+  maxLength?: number | undefined;
+  placeholder?: string | undefined;
+  name?: string | undefined;
+  className?: string | undefined;
 }
 
 function modelOptionLabel(m: ProviderModel, t: ReturnType<typeof useTranslation>["t"]): string {

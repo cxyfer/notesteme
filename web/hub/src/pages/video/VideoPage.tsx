@@ -50,10 +50,11 @@ export function VideoPage() {
       : [...selected, id].slice(-2);
     setPicked(next);
     void navigate({
-      search: (s: VideoSearch) => ({
-        ...s,
-        compare: next.length === 2 ? next.join(",") : undefined,
-      }),
+      search: (s: VideoSearch) => {
+        const { compare: _prev, ...rest } = s;
+        void _prev;
+        return next.length === 2 ? { ...rest, compare: next.join(",") } : rest;
+      },
       replace: true,
     });
   };
@@ -90,7 +91,11 @@ export function VideoPage() {
           b={pair[1]!}
           onClose={() =>
             void navigate({
-              search: (s: VideoSearch) => ({ ...s, compare: undefined }),
+              search: (s: VideoSearch) => {
+                const { compare: _prev, ...rest } = s;
+                void _prev;
+                return rest;
+              },
               replace: true,
             })
           }

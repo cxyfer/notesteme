@@ -139,7 +139,7 @@ export function QueuePage() {
   });
   const className = (c: string) => t(`queue.class.${c}`, { defaultValue: c });
 
-  const setSearch = (patch: Partial<QueueSearch>) =>
+  const setSearch = (patch: { [K in keyof QueueSearch]?: QueueSearch[K] | undefined }) =>
     void navigate({
       search: (prev: QueueSearch) => validateQueueSearch({ ...prev, ...patch }),
     });

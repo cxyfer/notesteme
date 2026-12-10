@@ -177,27 +177,37 @@ export function normalizeStatus(v: unknown): string[] | undefined {
 
 /** route 的 validateSearch：只保留認得而且合法的參數，其他丟掉。 */
 export function validateLibrarySearch(raw: Record<string, unknown>): LibrarySearch {
-  const out: LibrarySearch = {
-    q: text(raw.q, MAX_Q),
-    platform: oneOf(PLATFORMS, raw.platform),
-    channel: text(raw.channel),
-    status: normalizeStatus(raw.status),
-    error_class: oneOf(ERROR_CLASSES, raw.error_class),
-    lang: text(raw.lang, 35),
-    published_from: date(raw.published_from),
-    published_to: date(raw.published_to),
-    dur_min: minutes(raw.dur_min),
-    dur_max: minutes(raw.dur_max),
-    timing: oneOf(TIMINGS, raw.timing),
-    blocked: blockReason(raw.blocked),
-    read_state: oneOf(READ_STATES, raw.read_state),
-    view: oneOf(["grid"] as const, raw.view),
-    group: oneOf(["published", "status", "none"] as const, raw.group),
-  };
-  // 拿掉 undefined，讓網址只帶有值的參數
-  for (const k of FILTER_KEYS) if (out[k] === undefined) delete out[k];
-  if (out.view === undefined) delete out.view;
-  if (out.group === undefined) delete out.group;
+  const out: LibrarySearch = {};
+  const q = text(raw.q, MAX_Q);
+  if (q !== undefined) out.q = q;
+  const platform = oneOf(PLATFORMS, raw.platform);
+  if (platform !== undefined) out.platform = platform;
+  const channel = text(raw.channel);
+  if (channel !== undefined) out.channel = channel;
+  const status = normalizeStatus(raw.status);
+  if (status !== undefined) out.status = status;
+  const errorClass = oneOf(ERROR_CLASSES, raw.error_class);
+  if (errorClass !== undefined) out.error_class = errorClass;
+  const lang = text(raw.lang, 35);
+  if (lang !== undefined) out.lang = lang;
+  const publishedFrom = date(raw.published_from);
+  if (publishedFrom !== undefined) out.published_from = publishedFrom;
+  const publishedTo = date(raw.published_to);
+  if (publishedTo !== undefined) out.published_to = publishedTo;
+  const durMin = minutes(raw.dur_min);
+  if (durMin !== undefined) out.dur_min = durMin;
+  const durMax = minutes(raw.dur_max);
+  if (durMax !== undefined) out.dur_max = durMax;
+  const timing = oneOf(TIMINGS, raw.timing);
+  if (timing !== undefined) out.timing = timing;
+  const blocked = blockReason(raw.blocked);
+  if (blocked !== undefined) out.blocked = blocked;
+  const readState = oneOf(READ_STATES, raw.read_state);
+  if (readState !== undefined) out.read_state = readState;
+  const view = oneOf(["grid"] as const, raw.view);
+  if (view !== undefined) out.view = view;
+  const group = oneOf(["published", "status", "none"] as const, raw.group);
+  if (group !== undefined) out.group = group;
   return out;
 }
 

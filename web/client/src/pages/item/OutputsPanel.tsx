@@ -53,9 +53,9 @@ export function OutputsPanel({
   error: unknown;
   onRetry: () => void;
   hasTranslation: boolean;
-  currentTime?: number;
-  originalLang?: string;
-  preferredTargetLang?: string;
+  currentTime?: number | undefined;
+  originalLang?: string | undefined;
+  preferredTargetLang?: string | undefined;
 }) {
   const { t } = useTranslation();
   const formats = DOWNLOAD_FORMATS.filter((f) => f !== "bilingual-srt" || hasTranslation);

@@ -157,7 +157,7 @@ function NewSubscriptionDrawer({
   initialUrl,
   onClose,
 }: {
-  initialUrl?: string;
+  initialUrl?: string | undefined;
   onClose: () => void;
 }) {
   const { t } = useTranslation();

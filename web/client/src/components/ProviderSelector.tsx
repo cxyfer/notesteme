@@ -19,19 +19,19 @@ export interface ProviderSelectorProps {
   label: ReactNode;
   value: string;
   onChange: (value: string) => void;
-  kind?: ProviderKind;
-  allowGemini?: boolean;
-  extraProviders?: readonly (string | ProviderOptionItem)[];
-  emptyOptionLabel?: string;
-  allowManualFallback?: boolean;
+  kind?: ProviderKind | undefined;
+  allowGemini?: boolean | undefined;
+  extraProviders?: readonly (string | ProviderOptionItem)[] | undefined;
+  emptyOptionLabel?: string | undefined;
+  allowManualFallback?: boolean | undefined;
   hint?: ReactNode;
   error?: ReactNode;
-  disabled?: boolean;
-  required?: boolean;
-  maxLength?: number;
-  placeholder?: string;
-  name?: string;
-  className?: string;
+  disabled?: boolean | undefined;
+  required?: boolean | undefined;
+  maxLength?: number | undefined;
+  placeholder?: string | undefined;
+  name?: string | undefined;
+  className?: string | undefined;
 }
 
 const FALLBACK_LLM = ["anthropic", "openai"] as const;

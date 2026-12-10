@@ -50,7 +50,7 @@ export type LineState =
       kind: "ok";
       res: Resolution;
       body: EstimateBody;
-      estimate?: EstimateResult;
+      estimate?: EstimateResult | undefined;
       estimating: boolean;
       estimateError?: unknown;
     };

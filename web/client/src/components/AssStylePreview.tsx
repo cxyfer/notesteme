@@ -48,27 +48,27 @@ export interface AssStylePreviewProps {
   /** 要預覽的樣式名稱 */
   style: string;
   /** 未儲存的草稿修改（StyleEditorPage 或其放大彈窗傳入） */
-  patch?: StylePatch;
+  patch?: StylePatch | undefined;
   /** 已載入的樣式定義（含 primary_font_auto / translation_font_auto，供 501/502 近似預覽使用） */
-  styleData?: Style;
+  styleData?: Style | undefined;
   /** 受控語言（StyleEditorPage 外部控制時傳入；傳入後以受控為準） */
-  lang?: string;
-  sourceLang?: string;
+  lang?: string | undefined;
+  sourceLang?: string | undefined;
   /** 初始預覽控制狀態快照 */
-  initialState?: Partial<PreviewOptionsState>;
+  initialState?: Partial<PreviewOptionsState> | undefined;
   /** 切換至範例畫布且未手動改語言時的偏好預設語言 */
-  sampleDefaultLang?: string;
-  sampleDefaultSourceLang?: string;
+  sampleDefaultLang?: string | undefined;
+  sampleDefaultSourceLang?: string | undefined;
   /** 表單驗證有錯時暫停送出請求（保留既有顯示圖並提示修正） */
-  disabled?: boolean;
+  disabled?: boolean | undefined;
   /** 是否顯示元件內部語言選擇器（StyleEditorPage 為 false；Modal 內為 true） */
-  showLangControls?: boolean;
+  showLangControls?: boolean | undefined;
   /** 是否顯示 <h2> 標題（內嵌為 true；Modal 內為 false） */
-  showHeading?: boolean;
+  showHeading?: boolean | undefined;
   /** 顯示「放大預覽」按鈕並回傳當前完整 PreviewOptionsState */
-  onExpand?: (state: PreviewOptionsState) => void;
+  onExpand?: ((state: PreviewOptionsState) => void) | undefined;
   /** 是否允許展開自訂範例文字；預設 true */
-  allowCustomText?: boolean;
+  allowCustomText?: boolean | undefined;
 }
 
 interface DisplayState {
@@ -170,15 +170,14 @@ export function AssStylePreview({
         : undefined;
     return {
       style,
-      item: isMediaWithItem ? item : undefined,
-      at: isMediaWithItem && at.trim() ? at.trim() : undefined,
-      lang: effectiveLang || undefined,
-      source_lang: effectiveSourceLang || undefined,
-      patch,
+      ...(isMediaWithItem ? { item } : { aspect }),
+      ...(isMediaWithItem && at.trim() ? { at: at.trim() } : {}),
+      ...(effectiveLang ? { lang: effectiveLang } : {}),
+      ...(effectiveSourceLang ? { source_lang: effectiveSourceLang } : {}),
+      ...(patch ? { patch } : {}),
       background,
-      aspect: isMediaWithItem ? undefined : aspect,
       sample_mode: sampleMode,
-      sample_text: sampleText,
+      ...(sampleText ? { sample_text: sampleText } : {}),
     };
   }, [
     style,

@@ -30,7 +30,7 @@ export interface RunOverridesValue {
   /** 目標語言的原始輸入（逗號或空白分隔）；空字串＝沿用 */
   targets: string;
   /** 字幕來源的順序與開關；undefined＝沒有動過（沿用） */
-  sources?: SourceChoice[];
+  sources?: SourceChoice[] | undefined;
   /** 這次不做的步驟 */
   skip: RunStage[];
 }

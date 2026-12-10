@@ -80,7 +80,7 @@ const PRIORITY: Record<string, number> = {
 export interface Headline {
   stage: Stage;
   /** 沒有任何執行紀錄時是 undefined（剛新增，還沒開始） */
-  run?: ApiStage;
+  run?: ApiStage | undefined;
   status: Status;
 }
 

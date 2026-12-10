@@ -202,7 +202,7 @@ export function ItemPage() {
       setSearch={(patch, replace) =>
         void navigate({
           search: (prev: ItemSearch) => validateItemSearch({ ...prev, ...patch }),
-          replace,
+          ...(replace !== undefined ? { replace } : {}),
         })
       }
     />

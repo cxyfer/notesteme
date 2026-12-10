@@ -63,7 +63,7 @@ export function CostsPage() {
   });
   const s = summary.data;
 
-  const setSearch = (patch: Partial<CostsSearch>) =>
+  const setSearch = (patch: { [K in keyof CostsSearch]?: CostsSearch[K] | undefined }) =>
     void navigate({
       search: (prev: CostsSearch) => validateCostsSearch({ ...prev, ...patch }),
       replace: true,

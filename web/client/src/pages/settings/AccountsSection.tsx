@@ -117,7 +117,7 @@ function CookieForm({
   statusPending,
 }: {
   platform: Platform;
-  status?: CookieStatus;
+  status?: CookieStatus | undefined;
   statusPending: boolean;
 }) {
   const { t } = useTranslation();

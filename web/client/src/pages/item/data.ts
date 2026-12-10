@@ -170,10 +170,10 @@ export function targetLangs(runs: readonly ApiRun[] | undefined): string[] {
 
 /** 某個步驟在設定快照裡的 executor／provider／model／prompt（來源紀錄摘要） */
 export interface StageConfig {
-  executor?: string;
-  provider?: string;
-  model?: string;
-  prompt?: string;
+  executor?: string | undefined;
+  provider?: string | undefined;
+  model?: string | undefined;
+  prompt?: string | undefined;
 }
 
 export function stageConfig(run: ApiRun | undefined): StageConfig {

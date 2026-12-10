@@ -43,7 +43,7 @@ export interface RequestOptions {
   body?: unknown;
   /** 陣列會展開成重複的參數（例如 status=a&status=b） */
   query?: Record<string, string | number | boolean | readonly string[] | undefined>;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   headers?: Record<string, string>;
   /** true 時 401 不呼叫 onUnauthorized（例如 GET /api/v1/me 用來判斷是否登入） */
   quiet401?: boolean;
@@ -98,9 +98,9 @@ export async function request<T>(
     res = await fetch(url, {
       method: m,
       headers,
-      body,
       credentials: "same-origin",
-      signal: opts.signal,
+      ...(body !== undefined ? { body } : {}),
+      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
@@ -166,7 +166,7 @@ export async function requestText(path: string, opts: RequestOptions = {}): Prom
       method: "GET",
       headers: { "Accept-Language": currentLanguage() },
       credentials: "same-origin",
-      signal: opts.signal,
+      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;

@@ -230,7 +230,7 @@ function ShownToken({
   title,
   onClose,
 }: {
-  shown?: { name: string; token: string };
+  shown?: { name: string; token: string } | undefined;
   title: string;
   onClose: () => void;
 }) {

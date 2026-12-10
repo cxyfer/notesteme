@@ -335,7 +335,7 @@ function ProviderCatalogRow({
   );
 }
 
-function ProviderRow({ id, last4 }: { id: ProviderId; last4?: string }) {
+function ProviderRow({ id, last4 }: { id: ProviderId; last4?: string | undefined }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();

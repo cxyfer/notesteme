@@ -33,15 +33,20 @@ export function shareableArtifacts(
   const done = new Set((d.stages ?? []).filter((s) => s.status === "done").map((s) => s.stage));
   const lang = d.original_lang || undefined;
   const out: Artifact[] = [];
-  if (done.has("transcript")) out.push({ kind: "transcript", variant: "source", lang });
-  if (done.has("normalize")) out.push({ kind: "transcript", variant: "normalized", lang });
-  if (done.has("segment")) out.push({ kind: "transcript", variant: "segmented", lang });
-  if (done.has("correct")) out.push({ kind: "transcript", variant: "corrected", lang });
+  const withLang = (variant: string): Artifact => ({
+    kind: "transcript",
+    variant,
+    ...(lang ? { lang } : {}),
+  });
+  if (done.has("transcript")) out.push(withLang("source"));
+  if (done.has("normalize")) out.push(withLang("normalized"));
+  if (done.has("segment")) out.push(withLang("segmented"));
+  if (done.has("correct")) out.push(withLang("corrected"));
   if (done.has("translate"))
     for (const l of targets) out.push({ kind: "transcript", variant: "translated", lang: l });
   if (done.has("proofread"))
     for (const l of targets) out.push({ kind: "transcript", variant: "proofread", lang: l });
-  if (hasEdited) out.push({ kind: "transcript", variant: "edited", lang });
+  if (hasEdited) out.push(withLang("edited"));
   if (done.has("chapters")) out.push({ kind: "chapters" });
   if (done.has("note")) out.push({ kind: "note" });
   return out;
@@ -83,9 +88,9 @@ export function HubShareDialog({
         body: {
           license,
           attest,
-          include_frames: frames || undefined,
-          visibility: visibility || undefined,
-          artifacts: all ? undefined : candidates.filter((a) => picked.has(key(a))),
+          ...(frames ? { include_frames: true } : {}),
+          ...(visibility ? { visibility } : {}),
+          ...(all ? {} : { artifacts: candidates.filter((a) => picked.has(key(a))) }),
         },
       }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.items.details() }),

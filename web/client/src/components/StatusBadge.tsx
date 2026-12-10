@@ -43,7 +43,7 @@ const ICONS: Record<Status, { icon: IconComponent; weight?: "fill" }> = {
   awaiting_user: { icon: Question }, // 問號
 };
 
-export function StatusBadge({ status, label }: { status: Status; label?: string }) {
+export function StatusBadge({ status, label }: { status: Status; label?: string | undefined }) {
   const { t } = useTranslation();
   return (
     <span className={`status status--${status}`} data-status={status}>

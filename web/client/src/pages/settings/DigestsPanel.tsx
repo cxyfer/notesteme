@@ -246,7 +246,7 @@ function DigestDialog({
   targets,
   onClose,
 }: {
-  current?: Digest;
+  current?: Digest | undefined;
   targets: string[];
   onClose: () => void;
 }) {

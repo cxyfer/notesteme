@@ -27,12 +27,12 @@ export function allowedImageUrl(src: string | undefined): string | undefined {
 
 export interface ThumbnailProps {
   platform: string;
-  externalId?: string;
+  externalId?: string | undefined;
   /** 明確給定的縮圖網址（例如之後後端提供的 Bilibili 縮圖）；優先於由 ID 推得的網址 */
-  src?: string;
+  src?: string | undefined;
   /** 占位上顯示的平台名稱（呼叫端翻譯好） */
   placeholder: string;
-  className?: string;
+  className?: string | undefined;
 }
 
 /** 縮圖是輔助資訊：alt 為空（標題就在旁邊），不送 Referer。 */

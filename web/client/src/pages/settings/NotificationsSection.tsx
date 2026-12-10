@@ -260,7 +260,13 @@ function NotifierRow({ n, onEdit }: { n: Notifier; onEdit: () => void }) {
   );
 }
 
-function NotifierDialog({ current, onClose }: { current?: Notifier; onClose: () => void }) {
+function NotifierDialog({
+  current,
+  onClose,
+}: {
+  current?: Notifier | undefined;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();

@@ -5,7 +5,7 @@ import { Button } from "./Button";
 
 export interface EmptyStateProps {
   message: ReactNode;
-  action?: { label: string; onClick: () => void };
+  action?: { label: string; onClick: () => void } | undefined;
 }
 
 export function EmptyState({ message, action }: EmptyStateProps) {

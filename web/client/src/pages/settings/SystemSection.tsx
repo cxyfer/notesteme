@@ -152,7 +152,7 @@ function YtDlp({
 }: {
   pinned: string | null;
   previous: string | null;
-  stateError?: string;
+  stateError?: string | undefined;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -210,7 +210,7 @@ function YtDlp({
 }
 
 function resultText(
-  t: (k: string, o?: Record<string, unknown>) => string,
+  t: ReturnType<typeof useTranslation>["t"],
   kind: "update" | "rollback",
   r: Result,
 ): string {

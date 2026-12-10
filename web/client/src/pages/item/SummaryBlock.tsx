@@ -14,9 +14,9 @@ export function SummaryBlock({
   onContinue,
   onCancel,
 }: {
-  summary?: Summary;
+  summary?: Summary | undefined;
   /** 停在 awaiting_user 的步驟名稱；沒有暫停時是 undefined */
-  awaiting?: string;
+  awaiting?: string | undefined;
   busy: boolean;
   onContinue: () => void;
   onCancel: () => void;

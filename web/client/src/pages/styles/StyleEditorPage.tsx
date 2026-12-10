@@ -316,7 +316,7 @@ function LineFields({
 }: {
   lineKey: LineKey;
   line: Line;
-  fontPlaceholder?: string;
+  fontPlaceholder?: string | undefined;
   onChange: <K extends keyof Line>(field: K, value: Line[K] | undefined) => void;
   errorFor: (path: string) => string | undefined;
 }) {
@@ -416,7 +416,7 @@ function ColorField({
   label: string;
   value: string;
   onChange: (v: string) => void;
-  error?: string;
+  error?: string | undefined;
 }) {
   const { t } = useTranslation();
   return (

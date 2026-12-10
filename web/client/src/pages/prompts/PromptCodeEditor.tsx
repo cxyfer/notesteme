@@ -26,15 +26,15 @@ export type VariableScanner = (
 export interface PromptCodeEditorProps {
   value: string;
   onChange: (value: string) => void;
-  readOnly?: boolean;
+  readOnly?: boolean | undefined;
   /** 可見的標籤由呼叫端提供；這裡用 aria-labelledby 連過去 */
   labelledBy: string;
-  describedBy?: string;
+  describedBy?: string | undefined;
   variables: readonly string[];
   /** 錯誤訊息（依語言）：由呼叫端產生 */
   issueMessage: (issue: VarIssue) => string;
   /** 變數的寫法；預設是 prompt 的 {{ name }} */
-  scan?: VariableScanner;
+  scan?: VariableScanner | undefined;
 }
 
 const varMark = Decoration.mark({ class: "cm-var" });

@@ -171,7 +171,7 @@ export function NotePanel({
   onRegenerate,
 }: {
   itemId: string;
-  itemUrl?: string;
+  itemUrl?: string | undefined;
   onSeek: (seconds: number) => void;
   onRegenerate: () => void;
 }) {

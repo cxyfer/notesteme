@@ -22,7 +22,7 @@ import type { Style } from "./styleModel";
 
 interface PreviewModalState {
   style: string;
-  initialState?: Partial<PreviewOptionsState>;
+  initialState?: Partial<PreviewOptionsState> | undefined;
 }
 
 export function StylesPage() {

@@ -59,11 +59,11 @@ const RESOLVE_DELAY_MS = 400;
 export interface AddDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  initialUrl?: string;
+  initialUrl?: string | undefined;
   /** 帶入要上傳的檔案（把檔案拖進視窗） */
-  initialFile?: File;
+  initialFile?: File | undefined;
   /** 抽屜上方的提示（例如書籤或分享帶進來的網址無效，ENTRY-R2、R4） */
-  notice?: string;
+  notice?: string | undefined;
 }
 
 function useDebouncedValue(value: string, ms: number) {
