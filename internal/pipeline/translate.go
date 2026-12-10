@@ -5,100 +5,30 @@ import (
 	"slices"
 
 	"github.com/cxyfer/notesteme/internal/langtag"
+	"github.com/cxyfer/notesteme/internal/profile"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 	"github.com/cxyfer/notesteme/internal/zhconv"
 )
 
-// TargetKind 是一個目標語言的處理方式（TRN-R8～R10）。
-type TargetKind string
-
-const (
-	// TargetSame：與原文相同，或只差字形而沒有轉換表（S6-Q3）；不需要處理。
-	TargetSame TargetKind = "same"
-	// TargetConvert：中文字形之間用 OpenCC 轉換（TRN-R8）。
-	TargetConvert TargetKind = "convert"
-	// TargetLocalize：先用 OpenCC 轉字形，再由 LLM 修正用詞（TRN-R9，S6b）。
-	TargetLocalize TargetKind = "localize"
-	// TargetTranslate：需要 LLM 翻譯（S6b）。
-	TargetTranslate TargetKind = "translate"
+// TargetKind、TargetPlan 與目標語言規劃函式沿用 internal/profile 的實作。
+type (
+	TargetKind = profile.TargetKind
+	TargetPlan = profile.TargetPlan
 )
 
-// TargetPlan 是一個目標語言的處理方式。
-type TargetPlan struct {
-	Lang string
-	Kind TargetKind
-	// Table 只在 Convert、Localize 時有值；Localize 的轉換表不含詞彙轉換（例如台灣用 s2tw）。
-	Table zhconv.Table
-}
+const (
+	TargetSame      = profile.TargetSame
+	TargetConvert   = profile.TargetConvert
+	TargetLocalize  = profile.TargetLocalize
+	TargetTranslate = profile.TargetTranslate
+)
 
-// PlanTargets 依原文語言與 language 設定決定每個目標語言的處理方式。目標去重（語言標記正規化後相同的只留第一個），順序不變。
-// TargetPlan.Lang 是正規化後的標記（zh_hant_tw → zh-Hant-TW）：產出的 lang、快取鍵與取代都用同一個拼法，
-// 否則大小寫不同的設定會留下兩份現行譯文（Codex P2）。
-// sourceLang 為空代表不知道原文語言：每個目標都需要翻譯。
 func PlanTargets(sourceLang string, lang Language) []TargetPlan {
-	strategy := zhconv.StrategyConvert
-	if lang.VariantStrategy == string(zhconv.StrategyLocalize) {
-		strategy = zhconv.StrategyLocalize
-	}
-	var plans []TargetPlan
-	seen := map[string]bool{}
-	for _, target := range lang.Targets {
-		key := langtag.Parse(target).String()
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		plan := planTarget(sourceLang, target, strategy)
-		plan.Lang = key
-		plans = append(plans, plan)
-	}
-	return plans
+	return profile.PlanTargets(sourceLang, lang)
 }
 
-func planTarget(source, target string, strategy zhconv.Strategy) TargetPlan {
-	p := TargetPlan{Lang: target, Kind: TargetTranslate}
-	switch {
-	case langtag.Equal(source, target):
-		p.Kind = TargetSame
-	case langtag.IsChinese(target) && langtag.Parse(target).Script != "" && langtag.ChineseScript(target) == "":
-		// 目標明確指定漢字以外的文字（zh-Latn-TW、zh-Bopo-TW）：OpenCC 只轉換漢字，交給翻譯。
-	case langtag.IsChinese(source) && langtag.IsChinese(target) && differentChineseLanguage(source, target):
-		// 雙方明確指定不同的 extlang（zh-cmn 與 zh-yue）：是不同的語言，不只是字形，OpenCC 處理不了。
-	case langtag.IsChinese(source) && langtag.IsChinese(target) && langtag.ChineseScript(source) != "":
-		// 原文的字形已知：有轉換表就轉換；沒有（同一字形，或目標沒有指定字形）就視為相同語言（S6-Q3）。
-		if t, ok := zhconv.TableFor(source, target, strategy); ok {
-			p.Kind, p.Table = TargetConvert, t
-			if strategy == zhconv.StrategyLocalize {
-				p.Kind = TargetLocalize
-			}
-		} else {
-			p.Kind = TargetSame
-		}
-	}
-	return p
-}
-
-// differentChineseLanguage 回報兩個中文標記是否都明確指定了 extlang、而且不同。
-func differentChineseLanguage(a, b string) bool {
-	ea, eb := langtag.Parse(a).Ext, langtag.Parse(b).Ext
-	return ea != "" && eb != "" && ea != eb
-}
-
-// allConvert 回報不是 same 的目標是否全部都是 convert（而且至少有一個）。
-func allConvert(plans []TargetPlan) bool {
-	n := 0
-	for _, t := range plans {
-		switch t.Kind {
-		case TargetSame:
-		case TargetConvert:
-			n++
-		default:
-			return false
-		}
-	}
-	return n > 0
-}
+func allConvert(plans []TargetPlan) bool { return profile.AllConvert(plans) }
 
 // translateInput 選 translate 的輸入：現行產出中 corrected > segmented > normalized（COR-R8），同一種變體取最近產生的
 // （arts 依建立順序排列，見 store.CurrentArtifacts）。

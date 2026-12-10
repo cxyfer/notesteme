@@ -17,6 +17,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/errclass"
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/faultpoint"
 	"github.com/cxyfer/notesteme/internal/langdetect"
 	"github.com/cxyfer/notesteme/internal/media"
@@ -721,7 +722,7 @@ func asrSpecs(d Deps) map[string]asrSpec {
 			defaultBase = groq.OpenAIDefaultBaseURL
 		}
 		out[id] = asrSpec{
-			id: id, displayName: providerDisplayName(id), costProvider: costProv,
+			id: id, displayName: estimate.ProviderDisplayName(id), costProvider: costProv,
 			defaultBaseURL: defaultBase, client: gc,
 		}
 	}

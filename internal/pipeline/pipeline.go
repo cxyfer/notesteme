@@ -16,6 +16,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/cost"
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/hubclient"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/media"
@@ -208,7 +209,7 @@ type Pipeline struct {
 	uploadHolds uploadHolds
 
 	// estimates 限制估價同時進行的 Probe 數（跨請求共用）。
-	estimates estimateLimiter
+	estimates estimate.Limiter
 
 	// previewSlots 限制每個 Pipeline 實例同時進行的樣式預覽（ffmpeg）數量；previewCache 快取無影片的合成畫布預覽。
 	previewSlots chan struct{}

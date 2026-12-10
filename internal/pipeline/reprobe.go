@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/events"
 	"github.com/cxyfer/notesteme/internal/notify"
 	"github.com/cxyfer/notesteme/internal/queue"
@@ -499,7 +500,7 @@ func (p *Pipeline) betterEstimate(ctx context.Context, it store.Item) *float64 {
 		// 訊息說「重跑會再花一次 LLM 費用」，估出「$0.00」反而誤導（SRC 待決問題 R10）。
 		return nil
 	}
-	return usd(est.USD.USD())
+	return estimate.USD(est.USD.USD())
 }
 
 // emitBetterNotify 在同一個交易中寫入通知 outbox（SRC-R21）；鍵含來源與語言，每部影音每個更好的來源只通知一次。

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/netguard"
 	"github.com/cxyfer/notesteme/internal/source/youtube"
 	"github.com/cxyfer/notesteme/internal/store"
@@ -143,9 +144,9 @@ func TestErrorTypesWrapTheirCause(t *testing.T) {
 	if asPolicyError(cause) != nil {
 		t.Error("不是防護造成的錯誤不該轉成 PolicyError")
 	}
-	lib := &libraryError{err: cause}
+	lib := &estimate.LibraryError{Err: cause}
 	if lib.Error() != "查詢媒體庫失敗：boom" || !errors.Is(lib, cause) {
-		t.Errorf("libraryError = %q", lib.Error())
+		t.Errorf("LibraryError = %q", lib.Error())
 	}
 }
 
