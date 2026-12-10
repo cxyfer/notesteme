@@ -149,6 +149,7 @@ func (q *Queue) ClaimFree(ctx context.Context, running map[ResourceClass]int) ([
 	err := q.st.Tx(ctx, func(r *store.Repo) error {
 		out = nil
 		for _, class := range classes {
+			invariant.Check(ctx, ValidResourceClass(class), "queue.claim.invalid_class", "未知的資源類別", "class", class)
 			got, err := r.ClaimTasks(ctx, store.ClaimOptions{
 				Owner: q.owner, Max: free[class], Lease: q.lease, Executor: ExecutorBuiltin,
 				ResourceClasses: []ResourceClass{class}, AgingInterval: AgingInterval,

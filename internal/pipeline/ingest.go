@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/cxyfer/notesteme/internal/errclass"
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/youtube"
@@ -386,6 +387,8 @@ func insertStageTaskLike(ctx context.Context, r *store.Repo, itemID string, run 
 
 // insertStageTaskClass 同 insertStageTaskChunks，資源類別由呼叫端決定（LLM 引擎的 plan 任務一律是 local）。
 func insertStageTaskClass(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority queue.Priority, class queue.ResourceClass, chunks []int) (store.Task, error) {
+	invariant.Check(ctx, queue.ValidResourceClass(class), "pipeline.task.invalid_class", "未知的任務資源類別", "stage", run.Stage, "class", class)
+	invariant.Check(ctx, queue.ValidPriority(priority), "pipeline.task.invalid_priority", "未知的任務優先順序", "stage", run.Stage, "priority", priority)
 	var payload []byte
 	var err error
 	if usesLLMEngine(run.Stage, run.Executor) {
