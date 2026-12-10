@@ -740,6 +740,3 @@ func (p *Pipeline) preparePlaygroundProofread(ctx context.Context, r *store.Repo
 		return nil
 	}, nil
 }
-
-// compactOneLine 把訊息壓成單行，給錯誤清單用。
-func compactOneLine(s string) string { return playground.CompactOneLine(s) }

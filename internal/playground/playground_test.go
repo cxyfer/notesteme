@@ -84,8 +84,8 @@ func TestSlotsAndHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.InUse() != 2 {
-		t.Fatalf("InUse = %d，預期 2", s.InUse())
+	if len(s.ch) != 2 {
+		t.Fatalf("佔用名額 = %d，預期 2", len(s.ch))
 	}
 	if _, err := s.Acquire(); err == nil {
 		t.Fatal("額滿時應回傳錯誤")
@@ -97,8 +97,8 @@ func TestSlotsAndHelpers(t *testing.T) {
 	}
 	r1()
 	r2()
-	if s.InUse() != 0 {
-		t.Fatalf("歸還後 InUse = %d", s.InUse())
+	if len(s.ch) != 0 {
+		t.Fatalf("歸還後佔用名額 = %d", len(s.ch))
 	}
 
 	refl := DecodeReflections(json.RawMessage(`{"cues":[{"i":1,"reflection":"keep"},{"i":2,"reflection":""}]}`))

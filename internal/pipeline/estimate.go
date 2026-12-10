@@ -92,7 +92,6 @@ func (h *pipelineEstimateHost) Sources() estimate.SourceProbe {
 		if mc == nil {
 			continue
 		}
-		mc := mc
 		out.Mistral[id] = estimate.ASRSource{
 			CostProvider: id,
 			Endpoint:     mc.Endpoint,
@@ -105,7 +104,6 @@ func (h *pipelineEstimateHost) Sources() estimate.SourceProbe {
 		}
 	}
 	for id, spec := range src.asr {
-		spec := spec
 		out.ASR[id] = estimate.ASRSource{
 			CostProvider:   spec.costProvider,
 			DefaultBaseURL: spec.defaultBaseURL,

@@ -94,9 +94,6 @@ func (s *Slots) Acquire() (release func(), err error) {
 	}
 }
 
-// InUse 回報目前佔用中的試跑名額數（供測試斷言歸還）。
-func (s *Slots) InUse() int { return len(s.ch) }
-
 // ValidateRequest 驗證試跑請求的必填欄位、時間範圍與 target_lang 格式，回傳清理後的 target_lang 與欄位錯誤清單。
 func ValidateRequest(req Request) (string, []validate.FieldError) {
 	var fields []validate.FieldError

@@ -266,8 +266,19 @@ func TestPlaygroundConcurrencyCap(t *testing.T) {
 	if _, err := r.p.Playground(context.Background(), playgroundReq(it)); err != nil {
 		t.Fatalf("名額歸還之後：%v", err)
 	}
-	if playgroundSlots.InUse() != 0 {
-		t.Errorf("試跑結束後名額沒有歸還：%d", playgroundSlots.InUse())
+	// 確認試跑結束後全部名額皆已歸還（可再度完整取得 maxPlaygrounds 個名額）。
+	recheck := make([]func(), 0, maxPlaygrounds)
+	defer func() {
+		for _, rel := range recheck {
+			rel()
+		}
+	}()
+	for range maxPlaygrounds {
+		rel, err := playgroundSlots.Acquire()
+		if err != nil {
+			t.Fatalf("試跑結束後名額沒有完全歸還：%v", err)
+		}
+		recheck = append(recheck, rel)
 	}
 }
 
