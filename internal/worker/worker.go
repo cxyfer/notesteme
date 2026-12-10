@@ -63,6 +63,8 @@ type Worker struct {
 	// draining 為 true 時不再領取（PIPE-R12）；由 roundMu 保護。
 	draining bool
 	mu       sync.Mutex
+	// locks 在測試／invariant_panic 下驗證 periodicMu < roundMu < mu 鎖序不變量。
+	locks lockGuard
 	// running 是各資源類別在記憶體中執行中的任務數；領取的空位是類別的上限減去它（PIPE-R8）。
 	running map[string]int
 	// active 是執行中的任務（以任務 ID 為 key），可以取消，也可以等它結束（PIPE-R12、PIPE-R15）。
@@ -93,8 +95,8 @@ func (w *Worker) runPeriodic(ctx context.Context) {
 	if w.periodic == nil {
 		return
 	}
-	w.periodicMu.Lock()
-	defer w.periodicMu.Unlock()
+	w.lockPeriodic()
+	defer w.unlockPeriodic()
 	if w.isDraining() {
 		return
 	}
@@ -111,14 +113,14 @@ func (w *Worker) runPeriodic(ctx context.Context) {
 func (w *Worker) RunRound(ctx context.Context) (int, error) {
 	// 定期工作在領取之前、而且不持有 roundMu 時執行（見 runPeriodic）；停止領取之後不再執行。
 	w.runPeriodic(ctx)
-	w.roundMu.Lock()
-	defer w.roundMu.Unlock()
+	w.lockRound()
+	defer w.unlockRound()
 	if w.draining {
 		return 0, nil
 	}
-	w.mu.Lock()
+	w.lockMu()
 	running := maps.Clone(w.running)
-	w.mu.Unlock()
+	w.unlockMu()
 	tasks, err := w.q.ClaimFree(ctx, running)
 	if err != nil {
 		return 0, fmt.Errorf("領取任務：%w", err)
@@ -127,10 +129,10 @@ func (w *Worker) RunRound(ctx context.Context) (int, error) {
 		// 先登記再啟動；領取到登記的整段期間都持有 roundMu，Cancel 與 Drain 取得 roundMu 之後就一定找得到這個任務。
 		tctx, cancel := context.WithCancel(ctx)
 		at := &activeTask{cancel: cancel, done: make(chan struct{})}
-		w.mu.Lock()
+		w.lockMu()
 		w.running[t.ResourceClass]++
 		w.active[t.ID] = at
-		w.mu.Unlock()
+		w.unlockMu()
 		w.wg.Add(1)
 		go w.execute(tctx, t, at)
 	}
@@ -139,15 +141,15 @@ func (w *Worker) RunRound(ctx context.Context) (int, error) {
 
 // ActiveCount 回傳執行中（已開始、還沒結束）的任務數。
 func (w *Worker) ActiveCount() int {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	w.lockMu()
+	defer w.unlockMu()
 	return len(w.active)
 }
 
 // isDraining 回傳是否已停止領取。
 func (w *Worker) isDraining() bool {
-	w.roundMu.Lock()
-	defer w.roundMu.Unlock()
+	w.lockRound()
+	defer w.unlockRound()
 	return w.draining
 }
 
@@ -157,15 +159,15 @@ func (w *Worker) execute(ctx context.Context, t store.Task, at *activeTask) {
 	ctx, _ = logctx.WithTask(logctx.WithRequestID(ctx, logctx.NewID()), t.ID)
 	defer func() {
 		at.cancel()
-		w.mu.Lock()
+		w.lockMu()
 		delete(w.active, t.ID)
-		w.mu.Unlock()
+		w.unlockMu()
 		close(at.done)
 	}()
 	defer func() {
-		w.mu.Lock()
+		w.lockMu()
 		w.running[t.ResourceClass]--
-		w.mu.Unlock()
+		w.unlockMu()
 		// 完成一個任務就有空位了；下游任務也可能已經建立。
 		w.q.Wake()
 	}()
@@ -181,16 +183,16 @@ func (w *Worker) execute(ctx context.Context, t store.Task, at *activeTask) {
 
 func (w *Worker) fail(ctx context.Context, err error) {
 	w.log.ErrorContext(ctx, "任務執行失敗", "error", err)
-	w.mu.Lock()
+	w.lockMu()
 	w.errs = append(w.errs, err)
-	w.mu.Unlock()
+	w.unlockMu()
 }
 
 // Wait 等到執行中的任務都結束，回傳（並清除）這段期間 Handler 回報的錯誤。
 func (w *Worker) Wait() error {
 	w.wg.Wait()
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	w.lockMu()
+	defer w.unlockMu()
 	err := errors.Join(w.errs...)
 	w.errs = nil
 	return err
@@ -204,17 +206,17 @@ func (w *Worker) Cancel(ctx context.Context, taskIDs []string) error {
 	// RunRound 在領取（交易 commit）與登記到 active 的整段期間都持有 roundMu。先取得它，
 	// 才不會在這之間查 active 而漏掉剛領取的任務。已領取的任務之後即使開始執行，
 	// 租約也已經因為資料庫中的 cancelled 而失效，寫回會被丟棄。
-	w.roundMu.Lock()
+	w.lockRound()
 	var waits []*activeTask
-	w.mu.Lock()
+	w.lockMu()
 	for _, id := range taskIDs {
 		if at, ok := w.active[id]; ok {
 			at.cancel()
 			waits = append(waits, at)
 		}
 	}
-	w.mu.Unlock()
-	w.roundMu.Unlock() // 只在查詢與取消期間持有；等待任務結束時不擋住領取
+	w.unlockMu()
+	w.unlockRound() // 只在查詢與取消期間持有；等待任務結束時不擋住領取
 	for _, at := range waits {
 		select {
 		case <-at.done:
@@ -234,14 +236,13 @@ const ReleaseTimeout = 10 * time.Second
 // 正常關閉一開始就要呼叫，不能等到 HTTP 關閉之後：關閉期間 worker 不該再開始新任務。
 func (w *Worker) StopClaiming() {
 	// 取得 roundMu 代表沒有一輪領取正在進行；之後的 RunRound 都會看到 draining。
-	w.roundMu.Lock()
+	w.lockRound()
 	w.draining = true
-	w.roundMu.Unlock()
+	w.unlockRound()
 	// 放開 roundMu 之後才等 periodicMu：定期工作可能正在呼叫 Cancel，而 Cancel 要取得 roundMu。
 	// 空的 critical section 是刻意的屏障：只為了等正在執行的定期工作結束（之後的定期工作會看到 draining）。
-	w.periodicMu.Lock()
-	//nolint:staticcheck // SA2001: 刻意的屏障，等待執行中的定期工作結束，見上方說明。
-	w.periodicMu.Unlock()
+	w.lockPeriodic()
+	w.unlockPeriodic()
 }
 
 // Drain 正常關閉（PIPE-R12）：停止領取，最多等 grace（用注入的 clock 計時）讓執行中的任務完成；
@@ -275,11 +276,11 @@ func (w *Worker) Drain(ctx context.Context, grace time.Duration) error {
 	case <-idle:
 	default:
 		w.log.WarnContext(ctx, "寬限期結束，取消還在執行的任務")
-		w.mu.Lock()
+		w.lockMu()
 		for _, at := range w.active {
 			at.cancel()
 		}
-		w.mu.Unlock()
+		w.unlockMu()
 		select {
 		case <-idle:
 		case <-ctx.Done():
