@@ -103,7 +103,7 @@ func TestTranslateInputFollowsStageRuns(t *testing.T) {
 	}
 	// n1 → s1 → c1 依序產生；從 normalize 重跑時 n1 被快取還原（仍排在最前面），下游兩步 skipped。
 	arts := []store.Artifact{mk("n1", "normalized"), mk("s1", "segmented"), mk("c1", "corrected")}
-	run := func(status string) store.StageRun { return store.StageRun{Status: status} }
+	run := func(status store.StageStatus) store.StageRun { return store.StageRun{Status: status} }
 	for _, tt := range []struct {
 		name   string
 		latest map[string]store.StageRun
@@ -132,7 +132,7 @@ func TestTranslateInputRejectsStaleNormalizedAndRerunFrom(t *testing.T) {
 	mk := func(id, variant string) store.Artifact {
 		return store.Artifact{ID: id, Kind: "transcript", Variant: variant}
 	}
-	run := func(status string) store.StageRun { return store.StageRun{Status: status} }
+	run := func(status store.StageStatus) store.StageRun { return store.StageRun{Status: status} }
 	arts := []store.Artifact{mk("n1", "normalized")}
 	if _, ok := translateInput(arts, map[string]store.StageRun{StageNormalize: run("pending")}, ""); ok {
 		t.Error("normalize 是 pending：舊的 normalized 不採用")

@@ -423,7 +423,7 @@ type RetryableTask struct {
 	Stage         string
 	ResourceClass ResourceClass
 	Attempts      int
-	Status        string // failed、blocked 或 skipped（原因 cancelled）
+	Status        StageStatus // failed、blocked 或 skipped（原因 cancelled）
 	BlockReason   string
 	ErrorClass    string
 	Message       string
@@ -441,7 +441,7 @@ func (r *Repo) RetryableTasks(ctx context.Context, max int) ([]RetryableTask, er
 	for _, row := range rows {
 		out = append(out, RetryableTask{
 			ID: row.ID, ItemID: row.ItemID, Platform: row.Platform, ExternalID: row.ExternalID, Part: int(row.Part),
-			Stage: row.Stage, ResourceClass: ResourceClass(row.ResourceClass), Attempts: int(row.Attempts), Status: row.Status,
+			Stage: row.Stage, ResourceClass: ResourceClass(row.ResourceClass), Attempts: int(row.Attempts), Status: StageStatus(row.Status),
 			BlockReason: row.BlockReason, ErrorClass: row.ErrorClass, Message: row.ErrorMessage, FinishedAt: msToTime(row.FinishedAt),
 		})
 	}

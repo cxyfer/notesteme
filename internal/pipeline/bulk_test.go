@@ -269,7 +269,7 @@ func TestOverview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func(it store.Item, stage, status string, st store.StageState) store.StageRun {
+	add := func(it store.Item, stage string, status store.StageStatus, st store.StageState) store.StageRun {
 		t.Helper()
 		run, err := r.st.Write().InsertStageRun(ctx, store.NewStageRun{ItemID: it.ID, Stage: stage, Status: store.StatusPending, ConfigSnapshotID: snap})
 		if err != nil {
@@ -333,7 +333,7 @@ func TestOverview(t *testing.T) {
 	if ov.NeedsTotal != 1 || len(ov.Needs) != 1 {
 		t.Fatalf("需要你處理 = %+v", ov.Needs)
 	}
-	if n := ov.Needs[0]; n.ID != b.ID || n.Stage != StageTranscript || n.Status != store.StatusFailed || n.Reason != "permanent" || n.Message != "壞了" || n.Actions == nil {
+	if n := ov.Needs[0]; n.ID != b.ID || n.Stage != StageTranscript || store.StageStatus(n.Status) != store.StatusFailed || n.Reason != "permanent" || n.Message != "壞了" || n.Actions == nil {
 		t.Errorf("第一個需要處理的步驟 = %+v", n)
 	}
 

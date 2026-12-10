@@ -16,7 +16,7 @@ func TestClaimAndReleasePublishStageEvents(t *testing.T) {
 
 	claim(t, s, claimOpts("w1", 1))
 	evs := got()
-	if len(evs) != 1 || evs[0].Stage != "metadata" || evs[0].Status != StatusRunning || evs[0].Item != "yt:abc123xxxxx" {
+	if len(evs) != 1 || evs[0].Stage != "metadata" || StageStatus(evs[0].Status) != StatusRunning || evs[0].Item != "yt:abc123xxxxx" {
 		t.Fatalf("領取後的事件 = %+v，預期一個 metadata running", evs)
 	}
 
@@ -28,7 +28,7 @@ func TestClaimAndReleasePublishStageEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	evs = got()
-	if len(evs) != 2 || evs[1].Stage != "metadata" || evs[1].Status != StatusPending {
+	if len(evs) != 2 || evs[1].Stage != "metadata" || StageStatus(evs[1].Status) != StatusPending {
 		t.Fatalf("放回後的事件 = %+v，預期第二個是 metadata pending", evs)
 	}
 

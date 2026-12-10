@@ -33,6 +33,8 @@ func retryableRun(run store.StageRun) bool {
 		return true
 	case store.StatusSkipped:
 		return run.BlockReason == SkipCancelled
+	case store.StatusPending, store.StatusRunning, store.StatusWaiting, store.StatusAwaitingAgent, store.StatusDone:
+		return false
 	}
 	return false
 }

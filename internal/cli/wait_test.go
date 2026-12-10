@@ -11,12 +11,13 @@ import (
 	"github.com/cxyfer/notesteme/internal/app"
 	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/pipeline"
+	"github.com/cxyfer/notesteme/internal/store"
 )
 
 func stagesOf(pairs ...string) []stageView {
 	var out []stageView
 	for i := 0; i+1 < len(pairs); i += 2 {
-		out = append(out, stageView{Stage: pairs[i], Status: pairs[i+1]})
+		out = append(out, stageView{Stage: pairs[i], Status: store.StageStatus(pairs[i+1])})
 	}
 	return out
 }
@@ -25,10 +26,10 @@ func stagesOf(pairs ...string) []stageView {
 func stagesFor(status, last string) []stageView {
 	out := make([]stageView, 0, len(pipeline.Stages))
 	for _, name := range pipeline.Stages {
-		out = append(out, stageView{Stage: name, Status: status})
+		out = append(out, stageView{Stage: name, Status: store.StageStatus(status)})
 	}
 	if last != "" {
-		out[len(out)-1].Status = last
+		out[len(out)-1].Status = store.StageStatus(last)
 	}
 	return out
 }

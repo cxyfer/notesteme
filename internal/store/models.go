@@ -5,16 +5,18 @@ import (
 	"time"
 )
 
-// 步驟狀態（plan 第 5.3 節）。
+// StageStatus 是步驟狀態（plan 第 5.3 節）。
+type StageStatus string
+
 const (
-	StatusPending       = "pending"
-	StatusRunning       = "running"
-	StatusWaiting       = "waiting"
-	StatusAwaitingAgent = "awaiting_agent"
-	StatusBlocked       = "blocked"
-	StatusDone          = "done"
-	StatusSkipped       = "skipped"
-	StatusFailed        = "failed"
+	StatusPending       StageStatus = "pending"
+	StatusRunning       StageStatus = "running"
+	StatusWaiting       StageStatus = "waiting"
+	StatusAwaitingAgent StageStatus = "awaiting_agent"
+	StatusBlocked       StageStatus = "blocked"
+	StatusDone          StageStatus = "done"
+	StatusSkipped       StageStatus = "skipped"
+	StatusFailed        StageStatus = "failed"
 )
 
 // TaskStatus 是任務狀態（ADR-0004）。
@@ -140,7 +142,7 @@ type StageRun struct {
 	Stage       string
 	Lang        string
 	Variant     string
-	Status      string
+	Status      StageStatus
 	BlockReason string
 	ResumeOn    string // blocked 時機器可讀的恢復條件，例如 cookie:bilibili；其他狀態為空
 	ErrorClass  string
@@ -163,7 +165,7 @@ type StageRun struct {
 type ExecutedRun struct {
 	ID          string
 	Stage       string
-	Status      string
+	Status      StageStatus
 	StartedAt   time.Time
 	FinishedAt  *time.Time
 	CacheKey    string
@@ -178,13 +180,13 @@ type NewStageRun struct {
 	Stage            string
 	Lang             string
 	Variant          string
-	Status           string
+	Status           StageStatus
 	ConfigSnapshotID string
 }
 
 // StageState 是步驟狀態與相關說明；每個欄位都會寫入（沒有設定的視為清除）。
 type StageState struct {
-	Status      string
+	Status      StageStatus
 	BlockReason string
 	ResumeOn    string // 只在 blocked 時寫入（格式見 errclass.Error.ResumeOn），其他狀態一律清空
 	ErrorClass  string

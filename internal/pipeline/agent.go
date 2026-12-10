@@ -820,10 +820,12 @@ func (p *Pipeline) agentTimeout(ctx context.Context, r *store.Repo, runID string
 }
 
 // stageFinished 回報步驟是否已經結束（不會再改變）。
-func stageFinished(status string) bool {
+func stageFinished(status store.StageStatus) bool {
 	switch status {
 	case store.StatusDone, store.StatusFailed, store.StatusSkipped:
 		return true
+	case store.StatusPending, store.StatusRunning, store.StatusWaiting, store.StatusAwaitingAgent, store.StatusBlocked:
+		return false
 	}
 	return false
 }

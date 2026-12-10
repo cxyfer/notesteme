@@ -9,7 +9,7 @@ import (
 )
 
 // summaryAt 新增一部影音，summary 步驟在 clk 的現在以 status（與 reason）結束。
-func summaryAt(t *testing.T, s *Store, ext, status, reason string) string {
+func summaryAt(t *testing.T, s *Store, ext string, status StageStatus, reason string) string {
 	t.Helper()
 	ctx := context.Background()
 	var id string

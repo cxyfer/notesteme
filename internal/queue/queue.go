@@ -46,9 +46,8 @@ func ValidPriority(p Priority) bool {
 	switch p {
 	case PriorityBackfill, PrioritySubscription, PriorityManual:
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 // 內建 worker 執行的任務，executor 為 builtin。

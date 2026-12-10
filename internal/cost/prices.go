@@ -16,9 +16,8 @@ func (u Unit) Valid() bool {
 	switch u {
 	case UnitTokens, UnitCredit, UnitAudioHour, UnitInputMTok, UnitOutputMTok:
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 // ValidPriceUnit 回報 u 是否為單價表合法的計價單位（不含帳本彙總用的 tokens）。
@@ -28,9 +27,8 @@ func (u Unit) ValidPriceUnit() bool {
 		return true
 	case UnitTokens:
 		return false
-	default:
-		return false
 	}
+	return false
 }
 
 // UnitAudioHour 是以音訊長度（小時）計價的單位。

@@ -124,7 +124,7 @@ func (rt *routes) queueStatus(ctx context.Context) (QueueStatus, error) {
 	for _, f := range failed {
 		out.Failed = append(out.Failed, QueueFailedTask{
 			ID: f.ID, ItemID: f.ItemID, Item: source.Ref(f.Platform, f.ExternalID, f.Part), Stage: f.Stage,
-			ResourceClass: string(f.ResourceClass), Status: f.Status, BlockReason: f.BlockReason, ErrorClass: f.ErrorClass,
+			ResourceClass: string(f.ResourceClass), Status: string(f.Status), BlockReason: f.BlockReason, ErrorClass: f.ErrorClass,
 			Message: f.Message, Attempts: f.Attempts, FinishedAt: f.FinishedAt,
 		})
 	}

@@ -64,7 +64,7 @@ func (g *rig) notifier(t *testing.T, id string, events ...string) {
 }
 
 // item 新增一部影音，summary 步驟在現在完成（status）；awaiting 時下一個步驟停在等你決定。
-func (g *rig) item(t *testing.T, ext, title string, dur int, status string, awaiting bool) string {
+func (g *rig) item(t *testing.T, ext, title string, dur int, status store.StageStatus, awaiting bool) string {
 	t.Helper()
 	ctx := context.Background()
 	var id string

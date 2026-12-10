@@ -133,7 +133,7 @@ func (s *session) printIngested(ctx context.Context, items []ingested) error {
 		}
 		stages := make(map[string]string, len(v.Stages))
 		for _, st := range v.Stages {
-			stages[st.Stage] = st.Status
+			stages[st.Stage] = string(st.Status)
 		}
 		out := make(map[string]any, len(obj)+1)
 		for k, raw := range obj {

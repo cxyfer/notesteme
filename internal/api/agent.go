@@ -82,7 +82,7 @@ func (rt *routes) useASRNow(ctx context.Context, in *useASRInput) (*useASROutput
 		return nil, rt.mapErr(ctx, err)
 	}
 	out := &useASROutput{}
-	out.Body.ItemID, out.Body.Stage, out.Body.Status = run.ItemID, run.Stage, run.Status
+	out.Body.ItemID, out.Body.Stage, out.Body.Status = run.ItemID, run.Stage, string(run.Status)
 	return out, nil
 }
 

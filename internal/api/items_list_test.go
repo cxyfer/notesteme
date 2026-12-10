@@ -26,7 +26,7 @@ func seedLibrary(t *testing.T, r *itemsRig) []string {
 	}
 	specs := []struct {
 		platform, ext, title string
-		normalize            string
+		normalize            store.StageStatus
 	}{
 		{"youtube", "pg100xxxxxx", "PostgreSQL in 100 Seconds", store.StatusDone},
 		{"youtube", "agile43xxxx", "我们都只是在假装着做Agile", store.StatusPending},
@@ -474,7 +474,11 @@ func TestListItemsBlockedFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type run struct{ stage, status, reason string }
+	type run struct {
+		stage  string
+		status store.StageStatus
+		reason string
+	}
 	mk := func(ext string, runs ...run) string {
 		t.Helper()
 		it, _, err := w.InsertItemIfAbsent(ctx, store.NewItem{Platform: "youtube", ExternalID: ext, URL: "https://example.test/" + ext})

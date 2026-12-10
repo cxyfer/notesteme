@@ -269,7 +269,7 @@ func toStage(s store.StageRun, attempts int) Stage {
 		actions = []string{}
 	}
 	return Stage{
-		Stage: s.Stage, Status: s.Status, BlockReason: s.BlockReason, Executor: s.Executor, ErrorClass: s.ErrorClass, NotBefore: s.NotBefore,
+		Stage: s.Stage, Status: string(s.Status), BlockReason: s.BlockReason, Executor: s.Executor, ErrorClass: s.ErrorClass, NotBefore: s.NotBefore,
 		Message: s.Message, Actions: actions, ActionCodes: pipeline.ActionCodes(actions), ConfigSnapshotID: s.ConfigSnapshotID, ArtifactID: s.ArtifactID,
 		StartedAt: s.StartedAt, FinishedAt: s.FinishedAt, Attempts: attempts, LogExcerpt: stageLogExcerpt(s),
 	}
@@ -799,7 +799,7 @@ func (rt *routes) listRuns(ctx context.Context, in *itemInput) (*runsOutput, err
 			cfg = json.RawMessage("{}")
 		}
 		out.Body.Runs = append(out.Body.Runs, Run{
-			ID: r.ID, Stage: r.Stage, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
+			ID: r.ID, Stage: r.Stage, Status: string(r.Status), StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 			CacheKey: r.CacheKey, ImplVersion: r.ImplVersion, Config: cfg,
 		})
 	}

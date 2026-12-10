@@ -54,9 +54,8 @@ func (o Outcome) Valid() bool {
 	switch o {
 	case OutcomeOK, OutcomeInvalid, OutcomeHTTPError, OutcomeNetworkError, OutcomeDiscarded:
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 // PriceSource 是計價的來源（unit_price_json.source，COST-R2）。

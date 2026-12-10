@@ -6,19 +6,23 @@ import (
 	"time"
 )
 
-// ValidStageStatus 回報 status 是否為合法的步驟狀態。
-func ValidStageStatus(status string) bool {
-	switch status {
+// Valid 回報 s 是否為合法的步驟狀態。
+func (s StageStatus) Valid() bool {
+	switch s {
 	case StatusPending, StatusRunning, StatusWaiting, StatusAwaitingAgent,
 		StatusBlocked, StatusDone, StatusSkipped, StatusFailed:
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
-func checkStageStatus(status string) error {
-	if !ValidStageStatus(status) {
+// ValidStageStatus 回報 status 是否為合法的步驟狀態。
+func ValidStageStatus(status StageStatus) bool {
+	return status.Valid()
+}
+
+func checkStageStatus(status StageStatus) error {
+	if !status.Valid() {
 		return fmt.Errorf("store: 不合法的步驟狀態 %q", status)
 	}
 	return nil
@@ -98,7 +102,7 @@ func (s StageState) Validate() error {
 		}
 	case StatusBlocked:
 		// blocked 允許帶 block_reason、resume_on、message、actions、log_excerpt
-	default:
+	case StatusPending, StatusRunning, StatusWaiting, StatusAwaitingAgent, StatusDone, StatusFailed:
 		if s.BlockReason != "" {
 			return fmt.Errorf("store: %s 狀態不可帶 block_reason %q", s.Status, s.BlockReason)
 		}

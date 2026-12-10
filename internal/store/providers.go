@@ -299,7 +299,7 @@ type ActiveStageRunSnapshot struct {
 	StageRunID    string
 	ItemID        string
 	Stage         string
-	Status        string
+	Status        StageStatus
 	UntilStage    string
 	Platform      string
 	ExternalID    string
@@ -320,7 +320,7 @@ func (r *Repo) ActiveOrRetryableStageRunSnapshots(ctx context.Context) ([]Active
 			StageRunID:    row.StageRunID,
 			ItemID:        row.ItemID,
 			Stage:         row.Stage,
-			Status:        row.Status,
+			Status:        StageStatus(row.Status),
 			UntilStage:    row.UntilStage,
 			Platform:      row.Platform,
 			ExternalID:    row.ExternalID,
