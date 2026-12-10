@@ -22,13 +22,13 @@ import (
 
 // stageView 是 API 回應中步驟的欄位（只列出 CLI 會用到的）。
 type stageView struct {
-	Stage       string     `json:"stage"`
-	Status      string     `json:"status"`
-	BlockReason string     `json:"block_reason"`
-	ErrorClass  string     `json:"error_class"`
-	NotBefore   *time.Time `json:"not_before"`
-	Message     string     `json:"message"`
-	Actions     []string   `json:"actions"`
+	Stage       string            `json:"stage"`
+	Status      store.StageStatus `json:"status"`
+	BlockReason string            `json:"block_reason"`
+	ErrorClass  string            `json:"error_class"`
+	NotBefore   *time.Time        `json:"not_before"`
+	Message     string            `json:"message"`
+	Actions     []string          `json:"actions"`
 }
 
 // itemView 是 GET /api/items/{id} 回應中 CLI 會用到的欄位。
@@ -153,7 +153,7 @@ func decodeItem(raw []byte) (itemView, map[string]json.RawMessage, error) {
 func stageSummary(stages []stageView) string {
 	parts := make([]string, 0, len(stages))
 	for _, st := range stages {
-		parts = append(parts, st.Stage+"="+st.Status)
+		parts = append(parts, st.Stage+"="+string(st.Status))
 	}
 	return strings.Join(parts, " ")
 }
@@ -397,7 +397,7 @@ func parseChunkList(raw string) ([]int, error) {
 
 // firstPendingStage 依 pipeline.Stages 順序回傳第一個狀態為 pending 的步驟名稱；全數非 pending 時回傳空字串。
 func firstPendingStage(stages []stageView) string {
-	byStage := make(map[string]string, len(stages))
+	byStage := make(map[string]store.StageStatus, len(stages))
 	for _, st := range stages {
 		byStage[st.Stage] = st.Status
 	}

@@ -302,10 +302,12 @@ func (p *Pipeline) dropTrashedTask(ctx context.Context, itemID string) error {
 }
 
 // stageStopped 回報步驟是否已經停下或結束：晚到的 chunk 結果不能改變它的狀態。
-func stageStopped(status string) bool {
+func stageStopped(status store.StageStatus) bool {
 	switch status {
 	case store.StatusBlocked, store.StatusFailed, store.StatusSkipped, store.StatusDone:
 		return true
+	case store.StatusPending, store.StatusRunning, store.StatusWaiting, store.StatusAwaitingAgent:
+		return false
 	}
 	return false
 }

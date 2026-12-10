@@ -181,7 +181,7 @@ type ActiveStageRun struct {
 	ID        string
 	ItemID    string
 	Stage     string
-	Status    string
+	Status    StageStatus
 	StartedAt *time.Time
 	CreatedAt time.Time
 	// TaskCreatedAt 是最新的未完成任務建立的時間；TaskNotBefore 是最晚的重試時間（沒有時為 nil）。
@@ -200,7 +200,7 @@ func (r *Repo) ActiveStageRuns(ctx context.Context) ([]ActiveStageRun, error) {
 	out := make([]ActiveStageRun, 0, len(rows))
 	for _, row := range rows {
 		a := ActiveStageRun{
-			ID: row.ID, ItemID: row.ItemID, Stage: row.Stage, Status: row.Status,
+			ID: row.ID, ItemID: row.ItemID, Stage: row.Stage, Status: StageStatus(row.Status),
 			StartedAt: msToTime(row.StartedAt), CreatedAt: fromMs(row.CreatedAt), TaskCreatedAt: fromMs(row.TaskCreatedAt),
 		}
 		if row.TaskNotBefore > 0 {

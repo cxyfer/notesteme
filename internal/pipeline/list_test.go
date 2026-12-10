@@ -105,7 +105,7 @@ type lItem struct {
 	dur           *int
 	published     *time.Time
 	// stages 是 stage → 狀態（建立一筆 stage run）。
-	stages   map[string]string
+	stages   map[string]store.StageStatus
 	errClass map[string]string
 	timings  []string
 }
@@ -184,8 +184,8 @@ func (e *listEnv) seed(items ...lItem) []store.Item {
 	return out
 }
 
-func done(stages ...string) map[string]string {
-	m := map[string]string{}
+func done(stages ...string) map[string]store.StageStatus {
+	m := map[string]store.StageStatus{}
 	for _, s := range stages {
 		m[s] = store.StatusDone
 	}
@@ -199,9 +199,9 @@ func libraryFixture(e *listEnv) map[string]store.Item {
 			published: tp("2026-01-10T00:00:00Z"), stages: done(StageMetadata, StageTranscript, StageNormalize), timings: []string{"source"}},
 		lItem{platform: "youtube", ext: "agile", title: "我们都只是在假装着做Agile", lang: "zh", channel: "zhchan", dur: ip(600),
 			published: tp("2026-03-01T00:00:00Z"),
-			stages:    map[string]string{StageMetadata: "done", StageTranscript: "failed", StageNormalize: "pending"},
+			stages:    map[string]store.StageStatus{StageMetadata: "done", StageTranscript: "failed", StageNormalize: "pending"},
 			errClass:  map[string]string{StageTranscript: "permanent"}, timings: []string{"source", "interpolated"}},
-		lItem{platform: "bilibili", ext: "BV1xx", title: "", stages: map[string]string{StageMetadata: "pending"}},
+		lItem{platform: "bilibili", ext: "BV1xx", title: "", stages: map[string]store.StageStatus{StageMetadata: "pending"}},
 	)
 	return map[string]store.Item{"pg": items[0], "agile": items[1], "bili": items[2]}
 }
@@ -344,7 +344,7 @@ func TestListItemsStatusUsesLatestRun(t *testing.T) {
 	// 同一毫秒建立的兩筆 run 以 rowid 決定哪一筆是最新的。
 	e2 := newListEnv(t)
 	it2 := e2.seed(lItem{platform: "youtube", ext: "b", title: "B"})[0]
-	for _, st := range []string{store.StatusFailed, store.StatusDone} {
+	for _, st := range []store.StageStatus{store.StatusFailed, store.StatusDone} {
 		if _, err := e2.st.Write().InsertStageRun(context.Background(), store.NewStageRun{
 			ItemID: it2.ID, Stage: StageTranscript, Status: st, ConfigSnapshotID: e2.snap,
 		}); err != nil {

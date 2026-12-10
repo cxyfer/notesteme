@@ -55,6 +55,8 @@ func runEvent(it store.Item, latest map[string]store.StageRun, stage string) (no
 			Name: notify.EventItemBlocked, DedupeKey: notify.DedupeItemBlocked(it.ID, stage, cur.BlockReason),
 			Stage: stage, ErrorClass: cur.ErrorClass, Message: cur.Message, Actions: cur.Actions,
 		}, true
+	case store.StatusPending, store.StatusRunning, store.StatusWaiting, store.StatusAwaitingAgent, store.StatusDone, store.StatusSkipped:
+		// 非失敗／停住狀態往下檢查是否整條管線已完成
 	}
 	if it.UntilStage != "" && it.UntilStage != Stages[len(Stages)-1] {
 		return notify.Event{}, false

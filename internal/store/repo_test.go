@@ -155,7 +155,7 @@ func claim(t *testing.T, s *Store, o ClaimOptions) []Task {
 	return out
 }
 
-func newTask(t *testing.T, s *Store, sr StageRun, prio int, nb *time.Time) Task {
+func newTask(t *testing.T, s *Store, sr StageRun, prio TaskPriority, nb *time.Time) Task {
 	t.Helper()
 	tk, err := s.Write().InsertTask(context.Background(), NewTask{StageRunID: sr.ID, Kind: "metadata", Executor: "builtin", ResourceClass: "download", Priority: prio, NotBefore: nb})
 	if err != nil {
@@ -227,11 +227,11 @@ func TestClaimTasksFiltersAndLimits(t *testing.T) {
 		t.Errorf("執行者不符不應領取：%v", ids(got))
 	}
 	o := claimOpts("w", 2)
-	o.ResourceClasses = []string{"asr"}
+	o.ResourceClasses = []ResourceClass{"asr"}
 	if got := claim(t, s, o); len(got) != 0 {
 		t.Errorf("資源類別不符不應領取：%v", ids(got))
 	}
-	o.ResourceClasses = []string{"download", "asr"}
+	o.ResourceClasses = []ResourceClass{"download", "asr"}
 	if got := claim(t, s, o); len(got) != 2 {
 		t.Errorf("Max=2 應只領取 2 個，實際 %d", len(got))
 	}

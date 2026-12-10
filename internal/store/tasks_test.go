@@ -64,7 +64,7 @@ func TestQueueTasksFirstPendingIsWhatClaimTakes(t *testing.T) {
 	aging := 10 * time.Minute
 	type seeded struct {
 		name string
-		prio int
+		prio TaskPriority
 		wait time.Duration // 建立後再等多久才建立下一個任務
 		nb   time.Duration // not_before 距離建立時間（0 代表沒有）
 	}

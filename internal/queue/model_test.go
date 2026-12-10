@@ -24,8 +24,8 @@ const (
 type modelTask struct {
 	id         string
 	stageRunID string
-	class      string
-	priority   int
+	class      ResourceClass
+	priority   Priority
 	state      modelTaskState
 	owner      string
 	leaseToken string
@@ -42,10 +42,10 @@ type queueMachine struct {
 	snapID     string
 	seq        int
 	tasks      map[string]*modelTask
-	limits     map[string]int
+	limits     map[ResourceClass]int
 	pausedAll  bool
-	pausedCls  map[string]bool
-	allClasses []string
+	pausedCls  map[ResourceClass]bool
+	allClasses []ResourceClass
 }
 
 func newQueueMachine(outer *testing.T, t *rapid.T) *queueMachine {
@@ -74,8 +74,8 @@ func newQueueMachine(outer *testing.T, t *rapid.T) *queueMachine {
 	if err := q.Control().Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	limits := map[string]int{}
-	allClasses := append(append([]string(nil), Classes...), ResourceLocal)
+	limits := map[ResourceClass]int{}
+	allClasses := append(append([]ResourceClass(nil), Classes...), ResourceLocal)
 	for _, c := range allClasses {
 		limits[c] = q.Control().Limit(c)
 	}
@@ -88,13 +88,13 @@ func newQueueMachine(outer *testing.T, t *rapid.T) *queueMachine {
 		snapID:     snapID,
 		tasks:      map[string]*modelTask{},
 		limits:     limits,
-		pausedCls:  map[string]bool{},
+		pausedCls:  map[ResourceClass]bool{},
 		allClasses: allClasses,
 	}
 }
 
-func (m *queueMachine) runningCounts() map[string]int {
-	counts := map[string]int{}
+func (m *queueMachine) runningCounts() map[ResourceClass]int {
+	counts := map[ResourceClass]int{}
 	for _, tk := range m.tasks {
 		if tk.state == mClaimed && tk.owner == m.q.Owner() {
 			counts[tk.class]++
@@ -105,7 +105,7 @@ func (m *queueMachine) runningCounts() map[string]int {
 
 func (m *queueMachine) Enqueue(t *rapid.T) {
 	class := rapid.SampledFrom(m.allClasses).Draw(t, "class")
-	prio := rapid.SampledFrom([]int{PriorityBackfill, PrioritySubscription, PriorityManual}).Draw(t, "priority")
+	prio := rapid.SampledFrom([]Priority{PriorityBackfill, PrioritySubscription, PriorityManual}).Draw(t, "priority")
 	m.seq++
 	stageName := fmt.Sprintf("stage-%d", m.seq)
 	var tk store.Task
@@ -133,7 +133,7 @@ func (m *queueMachine) Enqueue(t *rapid.T) {
 func (m *queueMachine) SetLimit(t *rapid.T) {
 	class := rapid.SampledFrom(Classes).Draw(t, "class")
 	limit := rapid.IntRange(1, 4).Draw(t, "limit")
-	if err := m.q.Control().SetLimits(m.ctx, map[string]int{class: limit}); err != nil {
+	if err := m.q.Control().SetLimits(m.ctx, map[ResourceClass]int{class: limit}); err != nil {
 		t.Fatalf("SetLimits(%s, %d)：%v", class, limit, err)
 	}
 	m.limits[class] = limit
@@ -177,7 +177,7 @@ func (m *queueMachine) ClaimFree(t *rapid.T) {
 	if m.pausedAll && len(got) > 0 {
 		t.Fatalf("全域暫停時不該領取任何任務，卻領到 %d 筆", len(got))
 	}
-	perClass := map[string]int{}
+	perClass := map[ResourceClass]int{}
 	for _, tk := range got {
 		perClass[tk.ResourceClass]++
 		if m.pausedCls[tk.ResourceClass] {

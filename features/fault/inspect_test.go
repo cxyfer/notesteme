@@ -41,7 +41,7 @@ func (o *outcome) complete() error {
 		return fmt.Errorf("還有 %d 個沒有結束的任務（卡住）", o.openTasks)
 	}
 	for k, v := range o.stages {
-		if !strings.HasPrefix(v, store.StatusDone+"/") && !strings.HasPrefix(v, store.StatusSkipped+"/") {
+		if !strings.HasPrefix(v, string(store.StatusDone)+"/") && !strings.HasPrefix(v, string(store.StatusSkipped)+"/") {
 			return fmt.Errorf("步驟 %s 是 %s", k, v)
 		}
 	}

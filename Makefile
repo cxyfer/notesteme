@@ -29,6 +29,7 @@ fmt-check: ## 檢查 Go 程式碼格式（gofmt）
 
 vet: ## 執行 go vet 與 go.mod 整潔檢查
 	$(GO) vet ./...
+	$(GO) vet -tags faultinject ./internal/faultpoint ./features/fault
 	$(GO) mod tidy -diff
 	cd tools && $(GO) mod tidy -diff
 

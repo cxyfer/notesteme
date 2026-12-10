@@ -66,7 +66,7 @@ type Worker struct {
 	// locks 在測試／invariant_panic 下驗證 periodicMu < roundMu < mu 鎖序不變量。
 	locks lockGuard
 	// running 是各資源類別在記憶體中執行中的任務數；領取的空位是類別的上限減去它（PIPE-R8）。
-	running map[string]int
+	running map[queue.ResourceClass]int
 	// active 是執行中的任務（以任務 ID 為 key），可以取消，也可以等它結束（PIPE-R12、PIPE-R15）。
 	active map[string]*activeTask
 	errs   []error
@@ -81,7 +81,7 @@ type activeTask struct {
 
 // New 建立 Worker。
 func New(q *queue.Queue, h Handler, clk clock.Clock, log *slog.Logger) *Worker {
-	return &Worker{q: q, h: h, clk: clk, log: log, running: map[string]int{}, active: map[string]*activeTask{}, maxRounds: MaxRounds}
+	return &Worker{q: q, h: h, clk: clk, log: log, running: map[queue.ResourceClass]int{}, active: map[string]*activeTask{}, maxRounds: MaxRounds}
 }
 
 // SetPeriodic 設定每一輪開頭執行的定期工作。必須在開始 RunRound、Run 之前呼叫。

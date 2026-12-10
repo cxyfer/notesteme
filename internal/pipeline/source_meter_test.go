@@ -45,10 +45,10 @@ func newSourceCostRig(t *testing.T, o cost.Options) *sourceCostRig {
 	return &sourceCostRig{rig: r, svc: svc, g: g, sd: sd}
 }
 
-func (c *sourceCostRig) price(provider, model, unit string, usd float64) {
+func (c *sourceCostRig) price(provider, model string, unit cost.Unit, usd float64) {
 	c.t.Helper()
 	err := c.st.Tx(context.Background(), func(r *store.Repo) error {
-		_, err := c.svc.PutPrice(context.Background(), r, map[string]any{"provider": provider, "model": model, "unit_type": unit, "usd_per_unit": usd})
+		_, err := c.svc.PutPrice(context.Background(), r, map[string]any{"provider": provider, "model": model, "unit_type": string(unit), "usd_per_unit": usd})
 		return err
 	})
 	if err != nil {
@@ -102,7 +102,7 @@ func TestGroqTranscriptionIsRecordedByTheAudioHour(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	row := rows[0]
-	if row.Stage != StageTranscript || row.Provider != "groq" || row.Model != groq.DefaultModel || row.UnitType != cost.UnitAudioHour ||
+	if row.Stage != StageTranscript || row.Provider != "groq" || row.Model != groq.DefaultModel || cost.Unit(row.UnitType) != cost.UnitAudioHour ||
 		row.State != store.CostActual || cost.Outcome(row.Outcome) != cost.OutcomeOK || row.Attempt != 1 || math.Abs(row.Units-0.5) > 1e-9 ||
 		math.Abs(row.USD-0.02) > 1e-9 || row.TaskID == "" || row.StageRunID == "" {
 		t.Errorf("row = %+v", row)
@@ -132,7 +132,7 @@ func TestWhisper1TranscriptionIsRecordedByTheAudioHour(t *testing.T) {
 		t.Fatalf("rows = %+v, err = %v", rows, err)
 	}
 	row := rows[0]
-	if row.Provider != "openai" || row.Model != "whisper-1" || row.UnitType != cost.UnitAudioHour ||
+	if row.Provider != "openai" || row.Model != "whisper-1" || cost.Unit(row.UnitType) != cost.UnitAudioHour ||
 		math.Abs(row.Units-0.5) > 1e-9 || math.Abs(row.USD-0.18) > 1e-9 {
 		t.Errorf("row = %+v", row)
 	}
@@ -193,7 +193,7 @@ func TestGroqChunksAreRecordedOneByOne(t *testing.T) {
 	}
 	var hours float64
 	for i, row := range rows {
-		if row.Attempt != i+1 || row.State != store.CostActual || row.UnitType != cost.UnitAudioHour {
+		if row.Attempt != i+1 || row.State != store.CostActual || cost.Unit(row.UnitType) != cost.UnitAudioHour {
 			t.Errorf("row %d = %+v", i, row)
 		}
 		hours += row.Units
@@ -241,7 +241,7 @@ func TestSupadataIsRecordedByTheCredit(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	row := rows[0]
-	if row.Provider != supadata.ID || row.Model != supadata.PriceModel || row.UnitType != cost.UnitCredit || row.Units != 3 ||
+	if row.Provider != supadata.ID || row.Model != supadata.PriceModel || cost.Unit(row.UnitType) != cost.UnitCredit || row.Units != 3 ||
 		row.State != store.CostUnknown || row.USD != 0 || cost.Outcome(row.Outcome) != cost.OutcomeOK {
 		t.Errorf("row = %+v", row)
 	}

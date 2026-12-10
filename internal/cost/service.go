@@ -34,8 +34,8 @@ const ResumeToken = "budget"
 
 // 成本紀錄的單位（COST-R1）。
 const (
-	UnitTokens = "tokens"
-	UnitCredit = "credit"
+	UnitTokens Unit = "tokens"
+	UnitCredit Unit = "credit"
 )
 
 // Outcome 是一次外部計費呼叫的結果分類（COST-R1）。
@@ -54,9 +54,8 @@ func (o Outcome) Valid() bool {
 	switch o {
 	case OutcomeOK, OutcomeInvalid, OutcomeHTTPError, OutcomeNetworkError, OutcomeDiscarded:
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 // PriceSource 是計價的來源（unit_price_json.source，COST-R2）。
@@ -244,8 +243,8 @@ func (s *Service) builtinCheckedAt(ctx context.Context, r *store.Repo) (time.Tim
 }
 
 // Lookup 依 COST-R2 的 (2)～(3) 查單價：先覆寫，再內建計價表；provider 有自訂的 base_url 時不套用內建計價表。
-func (s *Service) Lookup(ctx context.Context, r *store.Repo, provider, model, unit string, customBase bool) (Quote, bool, error) {
-	o, ok, err := r.PriceOverride(ctx, provider, model, unit)
+func (s *Service) Lookup(ctx context.Context, r *store.Repo, provider, model string, unit Unit, customBase bool) (Quote, bool, error) {
+	o, ok, err := r.PriceOverride(ctx, provider, model, string(unit))
 	if err != nil {
 		return Quote{}, false, err
 	}
@@ -294,13 +293,13 @@ type Call struct {
 	Batch bool
 	// Unit 是計價單位：空字串是 LLM 的 tokens（輸入與輸出分別計價）；UnitAudioHour（ASR）、UnitCredit（Supadata）
 	// 以單一單價計價（COST-R1）。
-	Unit string
+	Unit Unit
 	// Units 是 Unit 不是 tokens 時估算的單位數（音訊小時、credit 數），用於預留（COST-R5）。
 	Units float64
 }
 
 // unit 是這次呼叫寫進 cost_ledger.unit_type 的單位。
-func (c Call) unit() string {
+func (c Call) unit() Unit {
 	if c.Unit == "" || c.Unit == UnitTokens {
 		return UnitTokens
 	}
@@ -359,9 +358,10 @@ func (s *Service) Reserve(ctx context.Context, r *store.Repo, c Call) (Reservati
 			return Reservation{}, err
 		}
 	}
+	invariant.Check(ctx, c.unit().Valid(), "cost.reserve.invalid_unit", "未知的計價單位", "unit", c.unit())
 	id, err := r.InsertCostRow(ctx, store.CostRow{
 		ItemID: c.ItemID, ItemTitle: c.ItemTitle, StageRunID: c.StageRunID, TaskID: c.TaskID, Stage: c.Stage,
-		Provider: c.Provider, Model: c.Model, UnitType: c.unit(), USD: est.USD(), State: store.CostReserved,
+		Provider: c.Provider, Model: c.Model, UnitType: string(c.unit()), USD: est.USD(), State: store.CostReserved,
 		Attempt: attempt, At: s.clock.Now(),
 	})
 	if err != nil {
@@ -567,7 +567,7 @@ func (s *Service) settlement(ctx context.Context, r *store.Repo, c Call, u Usage
 	}
 	invariant.Check(ctx, u.Outcome == "" || u.Outcome.Valid(), "cost.settle.invalid_outcome", "未知的呼叫結果分類", "outcome", u.Outcome)
 	set := store.CostSettlement{
-		State: store.CostActual, Units: float64(up.InputTokens + up.OutputTokens), UnitType: UnitTokens, Outcome: string(u.Outcome),
+		State: store.CostActual, Units: float64(up.InputTokens + up.OutputTokens), UnitType: string(UnitTokens), Outcome: string(u.Outcome),
 	}
 	reported, hasReported := Micro(0), false
 	if u.ProviderUSD != nil {
@@ -615,7 +615,8 @@ func (s *Service) unitSettlement(ctx context.Context, r *store.Repo, c Call, u U
 		units = 0
 	}
 	invariant.Check(ctx, u.Outcome == "" || u.Outcome.Valid(), "cost.settle.invalid_outcome", "未知的呼叫結果分類", "outcome", u.Outcome)
-	set := store.CostSettlement{State: store.CostActual, Units: units, UnitType: c.unit(), Outcome: string(u.Outcome)}
+	invariant.Check(ctx, c.unit().Valid(), "cost.settle.invalid_unit", "未知的計價單位", "unit", c.unit())
+	set := store.CostSettlement{State: store.CostActual, Units: units, UnitType: string(c.unit()), Outcome: string(u.Outcome)}
 	up := unitRate{Source: SourceUnknown}
 	if priced {
 		p := q.USDPerUnit
@@ -698,7 +699,7 @@ func (s *Service) RecordAgent(ctx context.Context, r *store.Repo, c Call, inputT
 	}
 	_, err = r.InsertCostRow(ctx, store.CostRow{
 		ItemID: c.ItemID, ItemTitle: c.ItemTitle, StageRunID: c.StageRunID, TaskID: c.TaskID, Stage: c.Stage,
-		Provider: c.Provider, Model: c.Model, Units: float64(max(inputTokens, 0) + max(outputTokens, 0)), UnitType: UnitTokens,
+		Provider: c.Provider, Model: c.Model, Units: float64(max(inputTokens, 0) + max(outputTokens, 0)), UnitType: string(UnitTokens),
 		State: store.CostUnknown, Attempt: attempt, Outcome: string(OutcomeOK), UnitPriceJSON: string(raw), At: s.clock.Now(),
 	})
 	return err

@@ -172,7 +172,7 @@ func TestAgentClaimIsAtomic(t *testing.T) {
 func TestAgentClaimLimits(t *testing.T) {
 	r, _, _ := newAgentFlowRig(t, nil, nil)
 	limit := 3
-	r.p.SetAgentLimit(func(string) int { return limit })
+	r.p.SetAgentLimit(func(queue.ResourceClass) int { return limit })
 	if got := claim(t, r, "a1", 10); len(got) != 3 {
 		t.Fatalf("第一次領取 %d 個，預期 3（llm 上限）", len(got))
 	}
@@ -184,7 +184,7 @@ func TestAgentClaimLimits(t *testing.T) {
 	}
 
 	r2, _, _ := newAgentFlowRig(t, nil, nil)
-	r2.p.SetAgentLimit(func(string) int { return 0 })
+	r2.p.SetAgentLimit(func(queue.ResourceClass) int { return 0 })
 	if got := claim(t, r2, "a1", 10); len(got) != 0 {
 		t.Errorf("暫停時領到 %d 個，預期 0", len(got))
 	}

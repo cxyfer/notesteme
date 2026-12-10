@@ -49,7 +49,7 @@ func (p *Pipeline) SetImplVersion(stage string, v int) error {
 // M3 的步驟依 ADR-0020 第 3 點：sponsorblock 是 download；chapters、note 走 api 或 agent 時是 llm；
 // frames 的任務由 FRM 的切片依 tasks.kind 分類，這裡先給候選擷取的 frames 類別。
 // M4 的 summary 走 api 或 agent 時是 llm（ADR-0021 第 6 點）。
-func resourceClass(stage, executor string, transcriptASR bool) string {
+func resourceClass(stage, executor string, transcriptASR bool) queue.ResourceClass {
 	switch {
 	case stage == StageChapters || stage == StageNote || stage == StageSummary || stage == StageProofread:
 		if executor == ExecutorAPI || executor == ExecutorAgent {

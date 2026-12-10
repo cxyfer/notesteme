@@ -42,7 +42,7 @@ type Alerter struct {
 	DiskUsage func(dir string) (int, error)
 	// Paused 回報整個佇列是否被 owner 暫停；ClassPaused 回報資源類別是否被暫停（OPS-R14 排除這些步驟）。
 	Paused      func() bool
-	ClassPaused func(class string) bool
+	ClassPaused func(class store.ResourceClass) bool
 }
 
 // managedKinds 是 alerts 工作管理的告警種類（backup_failed 由 backup.daily 自己管理）。
@@ -223,7 +223,7 @@ func (a *Alerter) anyClassPaused(classes []string) bool {
 		return false
 	}
 	for _, c := range classes {
-		if a.ClassPaused(c) {
+		if a.ClassPaused(store.ResourceClass(c)) {
 			return true
 		}
 	}

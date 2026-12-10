@@ -50,9 +50,9 @@ func newCostMachine(outer *testing.T, t *rapid.T) *costMachine {
 		Estimates: map[string]float64{"correct": 0.10},
 	})
 	// 設定測試用單價覆寫，使有預算限制時 Reserve 通過 COST-R7 單價檢查。
-	for _, unit := range []string{UnitInputMTok, UnitOutputMTok} {
+	for _, unit := range []Unit{UnitInputMTok, UnitOutputMTok} {
 		if err := st.Write().UpsertPriceOverride(ctx, store.PriceOverride{
-			Provider: "anthropic", Model: "test-model", UnitType: unit, USDPerUnit: 5.0, CheckedAt: clk.Now(),
+			Provider: "anthropic", Model: "test-model", UnitType: string(unit), USDPerUnit: 5.0, CheckedAt: clk.Now(),
 		}); err != nil {
 			t.Fatal(err)
 		}

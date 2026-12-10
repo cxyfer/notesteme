@@ -111,9 +111,9 @@ type AgentPrompt struct {
 
 // SetAgentLimit 設定 Agent 領取時的資源類別上限（AGT-R2：不超過 llm 類別的並行上限）。
 // 沒有設定時用 queue.DefaultLimit。
-func (p *Pipeline) SetAgentLimit(limit func(class string) int) { p.agentLimit = limit }
+func (p *Pipeline) SetAgentLimit(limit func(class queue.ResourceClass) int) { p.agentLimit = limit }
 
-func (p *Pipeline) classLimit(class string) int {
+func (p *Pipeline) classLimit(class queue.ResourceClass) int {
 	if p.agentLimit != nil {
 		return p.agentLimit(class)
 	}
@@ -186,7 +186,7 @@ func (p *Pipeline) ClaimAgentTasks(ctx context.Context, agent string, kinds []st
 		}
 		got, err := r.ClaimTasks(ctx, store.ClaimOptions{
 			Owner: agent, Max: room, Lease: DefaultAgentLease, Executor: ExecutorAgent,
-			ResourceClasses: []string{queue.ResourceLLM}, Kinds: kinds, AgingInterval: queue.AgingInterval,
+			ResourceClasses: []queue.ResourceClass{queue.ResourceLLM}, Kinds: kinds, AgingInterval: queue.AgingInterval,
 		})
 		if err != nil {
 			return err
@@ -820,10 +820,12 @@ func (p *Pipeline) agentTimeout(ctx context.Context, r *store.Repo, runID string
 }
 
 // stageFinished 回報步驟是否已經結束（不會再改變）。
-func stageFinished(status string) bool {
+func stageFinished(status store.StageStatus) bool {
 	switch status {
 	case store.StatusDone, store.StatusFailed, store.StatusSkipped:
 		return true
+	case store.StatusPending, store.StatusRunning, store.StatusWaiting, store.StatusAwaitingAgent, store.StatusBlocked:
+		return false
 	}
 	return false
 }

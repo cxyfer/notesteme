@@ -242,16 +242,16 @@ func TestQueueListsAgentTasksWithTheirLease(t *testing.T) {
 		t.Errorf("內建 worker 的任務 = %+v、%+v", b0, b1)
 	}
 	if a0.Executor != queue.ExecutorAgent || a0.State != "leased" || a0.Agent != "claude-code" || a0.LeaseUntil == nil ||
-		!a0.LeaseUntil.Equal(lease) || a0.ResourceClass != queue.ResourceLLM {
+		!a0.LeaseUntil.Equal(lease) || queue.ResourceClass(a0.ResourceClass) != queue.ResourceLLM {
 		t.Errorf("被領取的 Agent 任務 = %+v（預期租約到 %v）", a0, lease)
 	}
 	if a1.Executor != queue.ExecutorAgent || a1.State != "pending" || a1.Agent != "" || a1.LeaseUntil != nil {
 		t.Errorf("等待中的 Agent 任務 = %+v", a1)
 	}
-	if c := classOf(t, st, queue.ResourceLLM); c.Running != 0 || c.Waiting != 0 {
+	if c := classOf(t, st, string(queue.ResourceLLM)); c.Running != 0 || c.Waiting != 0 {
 		t.Errorf("llm 不計 Agent 的任務：%+v", c)
 	}
-	if c := classOf(t, st, queue.ResourceDownload); c.Running != 1 || c.Waiting != 1 {
+	if c := classOf(t, st, string(queue.ResourceDownload)); c.Running != 1 || c.Waiting != 1 {
 		t.Errorf("download = %+v", c)
 	}
 }

@@ -55,7 +55,7 @@ func TestBilibiliMetadataUsesInferredLanguageForResourceClass(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		tracks []string
-		want   string
+		want   store.ResourceClass
 	}{
 		{"AI 字幕軌符合推斷出的原文語言", []string{"ai-zh"}, "download"},
 		{"沒有字幕軌", nil, "asr"},

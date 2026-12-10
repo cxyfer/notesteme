@@ -110,7 +110,7 @@ func (p *Pipeline) Overview(ctx context.Context, since time.Time) (Overview, err
 		if a.Status == store.StatusFailed || reason == "" {
 			reason = a.ErrorClass
 		}
-		out.Needs = append(out.Needs, OverviewNeed{ID: a.ItemID, Ref: attentionRef(a), Title: a.Title, Stage: a.Stage, Status: a.Status,
+		out.Needs = append(out.Needs, OverviewNeed{ID: a.ItemID, Ref: attentionRef(a), Title: a.Title, Stage: a.Stage, Status: string(a.Status),
 			Reason: reason, Message: a.Message, Actions: a.Actions, UpdatedAt: a.UpdatedAt()})
 	}
 

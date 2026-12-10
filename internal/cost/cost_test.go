@@ -214,10 +214,10 @@ func (r *rig) budget(body map[string]any) {
 	}
 }
 
-func (r *rig) price(provider, model, unit string, usd float64) {
+func (r *rig) price(provider, model string, unit Unit, usd float64) {
 	r.t.Helper()
 	err := r.st.Tx(r.ctx, func(tx *store.Repo) error {
-		_, err := r.svc.PutPrice(r.ctx, tx, map[string]any{"provider": provider, "model": model, "unit_type": unit, "usd_per_unit": usd})
+		_, err := r.svc.PutPrice(r.ctx, tx, map[string]any{"provider": provider, "model": model, "unit_type": string(unit), "usd_per_unit": usd})
 		return err
 	})
 	if err != nil {
@@ -537,21 +537,21 @@ func TestPricesAPI(t *testing.T) {
 		path string
 	}{
 		{map[string]any{"provider": "a", "model": "m", "unit_type": "per_request", "usd_per_unit": 1.0}, "unit_type"},
-		{map[string]any{"provider": "a", "model": "m", "unit_type": UnitInputMTok, "usd_per_unit": -0.5}, "usd_per_unit"},
-		{map[string]any{"provider": "a", "model": "m", "unit_type": UnitInputMTok, "usd_per_unit": 10000.01}, "usd_per_unit"},
-		{map[string]any{"provider": "", "model": "m", "unit_type": UnitInputMTok, "usd_per_unit": 1.0}, "provider"},
-		{map[string]any{"provider": "a\nb", "model": "m", "unit_type": UnitInputMTok, "usd_per_unit": 1.0}, "provider"},
-		{map[string]any{"provider": "a", "model": strings.Repeat("字", 201), "unit_type": UnitInputMTok, "usd_per_unit": 1.0}, "model"},
-		{map[string]any{"provider": "a", "model": "m", "unit_type": UnitInputMTok, "usd_per_unit": 1.0, "checked_at": "2026-12-01"}, "checked_at"},
-		{map[string]any{"provider": "a", "model": "m", "unit_type": UnitInputMTok, "usd_per_unit": 1.0, "checked_at": "11/01"}, "checked_at"},
-		{map[string]any{"provider": "a", "model": "m", "unit_type": UnitInputMTok, "usd_per_unit": 1.0, "x": 1}, "x"},
+		{map[string]any{"provider": "a", "model": "m", "unit_type": string(UnitInputMTok), "usd_per_unit": -0.5}, "usd_per_unit"},
+		{map[string]any{"provider": "a", "model": "m", "unit_type": string(UnitInputMTok), "usd_per_unit": 10000.01}, "usd_per_unit"},
+		{map[string]any{"provider": "", "model": "m", "unit_type": string(UnitInputMTok), "usd_per_unit": 1.0}, "provider"},
+		{map[string]any{"provider": "a\nb", "model": "m", "unit_type": string(UnitInputMTok), "usd_per_unit": 1.0}, "provider"},
+		{map[string]any{"provider": "a", "model": strings.Repeat("字", 201), "unit_type": string(UnitInputMTok), "usd_per_unit": 1.0}, "model"},
+		{map[string]any{"provider": "a", "model": "m", "unit_type": string(UnitInputMTok), "usd_per_unit": 1.0, "checked_at": "2026-12-01"}, "checked_at"},
+		{map[string]any{"provider": "a", "model": "m", "unit_type": string(UnitInputMTok), "usd_per_unit": 1.0, "checked_at": "11/01"}, "checked_at"},
+		{map[string]any{"provider": "a", "model": "m", "unit_type": string(UnitInputMTok), "usd_per_unit": 1.0, "x": 1}, "x"},
 	} {
 		var inv *InvalidError
 		if err := put(c.body); !errors.As(err, &inv) || len(inv.Fields) != 1 || inv.Fields[0].Path != c.path {
 			t.Errorf("PutPrice(%v) = %v，預期 %s 的錯誤", c.body, err, c.path)
 		}
 	}
-	if err := put(map[string]any{"provider": "groq", "model": "whisper-large-v3", "unit_type": UnitAudioHour, "usd_per_unit": 0.2, "checked_at": "2026-11-01"}); err != nil {
+	if err := put(map[string]any{"provider": "groq", "model": "whisper-large-v3", "unit_type": string(UnitAudioHour), "usd_per_unit": 0.2, "checked_at": "2026-11-01"}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := r.svc.Prices(r.ctx, r.st.Read())
@@ -587,7 +587,7 @@ func TestPricesAPI(t *testing.T) {
 	del := func(body map[string]any) error {
 		return r.st.Tx(r.ctx, func(tx *store.Repo) error { return r.svc.DeletePrice(r.ctx, tx, body) })
 	}
-	key := map[string]any{"provider": "groq", "model": "whisper-large-v3", "unit_type": UnitAudioHour}
+	key := map[string]any{"provider": "groq", "model": "whisper-large-v3", "unit_type": string(UnitAudioHour)}
 	if err := del(key); err != nil {
 		t.Fatal(err)
 	}

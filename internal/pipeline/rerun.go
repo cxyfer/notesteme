@@ -29,7 +29,7 @@ type RerunRequest struct {
 	// ReuseCandidates 只用於 From 為 frames（FRM-R13）：沿用現行的候選畫面只重新選圖；沒有現行的候選或其他步驟時忽略。
 	ReuseCandidates bool
 	// Priority 是任務的優先級；0 代表手動重跑（queue.PriorityManual）。改用更好的字幕自動重跑用 backfill（SRC-R22）。
-	Priority int
+	Priority queue.Priority
 }
 
 // Rerun 從指定步驟重新建立 stage run 與任務（PIPE-R7、plan 第 5.1 節）：

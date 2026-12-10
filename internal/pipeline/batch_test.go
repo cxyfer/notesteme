@@ -153,7 +153,7 @@ type batchRigConfig struct {
 	retries *int           // llm.max_validation_retries（預設 1）
 	api     func(*fakeBatchAPI)
 	// priority 是新增時的優先序（預設 subscription）。
-	priority int
+	priority queue.Priority
 }
 
 // newBatchRig 建立 correct 設定 batch: auto 的影音（4 句、每句一個 chunk），執行到 correct 送出 batch。
@@ -170,8 +170,8 @@ func newBatchRig(t *testing.T, c batchRigConfig) *batchRig {
 	t.Cleanup(func() { _ = st.Close() })
 	svc := cost.New(clk, nil, c.opts)
 	err = st.Tx(ctx, func(r *store.Repo) error {
-		for unit, usd := range map[string]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
-			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit, "usd_per_unit": usd}); err != nil {
+		for unit, usd := range map[cost.Unit]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
+			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit), "usd_per_unit": usd}); err != nil {
 				return err
 			}
 		}

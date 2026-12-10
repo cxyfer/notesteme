@@ -68,7 +68,7 @@ func TestEmitRunEventWritesTheOutbox(t *testing.T) {
 	ctx := context.Background()
 	e := newListEnv(t)
 	tx := e.st.Write()
-	it := e.add(ctx, tx, lItem{platform: "youtube", ext: "abc123xxxxx", title: "T", channel: "Chan", stages: map[string]string{StageMetadata: store.StatusFailed}})
+	it := e.add(ctx, tx, lItem{platform: "youtube", ext: "abc123xxxxx", title: "T", channel: "Chan", stages: map[string]store.StageStatus{StageMetadata: store.StatusFailed}})
 	// 沒有設定通知：什麼都不做。
 	if err := e.p.emitRunEvent(ctx, tx, it, StageMetadata); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestEmitRunEventWritesTheOutbox(t *testing.T) {
 		t.Errorf("payload = %s %v", rows[0].PayloadJSON, err)
 	}
 	// 沒有事件時不寫入（例如只有 pending 的影音）。
-	it2 := e.add(ctx, tx, lItem{platform: "youtube", ext: "def456xxxxx", stages: map[string]string{StageMetadata: store.StatusPending}})
+	it2 := e.add(ctx, tx, lItem{platform: "youtube", ext: "def456xxxxx", stages: map[string]store.StageStatus{StageMetadata: store.StatusPending}})
 	if err := e.p.emitRunEvent(ctx, tx, it2, StageMetadata); err != nil {
 		t.Fatal(err)
 	}

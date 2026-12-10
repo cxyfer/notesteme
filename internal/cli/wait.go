@@ -76,6 +76,7 @@ func judge(v itemView, until string) (verdict, *stageView) {
 				return verdictFailed, st
 			case store.StatusBlocked:
 				return verdictBlocked, st
+			case store.StatusPending, store.StatusRunning, store.StatusWaiting, store.StatusAwaitingAgent, store.StatusDone, store.StatusSkipped:
 			}
 		}
 		if name == target {

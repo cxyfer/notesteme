@@ -677,7 +677,7 @@ func (p *Pipeline) llmPlan(ctx context.Context, t store.Task, run store.StageRun
 // insertChunkTasksTx 在寫入交易中建立各 pending chunk 的任務；executor 為 agent 時設好領取期限並讓步驟等待 Agent（AGT-R1）。
 // 若某 chunk 先前已被切換為 builtin（例如 switch-executor、fallback_api 之後發生 budget_blocked 再恢復），保留 builtin 不退回 agent。
 // kindFn 回傳空字串時略過該 chunk；kindFn 為 nil 時使用 run.Stage。回傳是否需要喚醒內建 worker。
-func (p *Pipeline) insertChunkTasksTx(ctx context.Context, tx *store.Repo, run store.StageRun, eff Effective, itemID string, priority int, pending []int, kindFn func(int) string) (bool, error) {
+func (p *Pipeline) insertChunkTasksTx(ctx context.Context, tx *store.Repo, run store.StageRun, eff Effective, itemID string, priority queue.Priority, pending []int, kindFn func(int) string) (bool, error) {
 	payload, err := json.Marshal(llmPayload{ItemID: itemID, Phase: llmPhaseChunk})
 	if err != nil {
 		return false, err
@@ -916,7 +916,7 @@ func paidLanded(stage string) func() {
 
 // finishChunkTx 在寫回的交易中寫入一個 chunk 的結果；所有 chunk 都有結果時建立 assemble 任務（回傳 true，要喚醒 worker）。
 // api 的 chunk 任務與 Agent 的提交（AGT-R5）共用：兩條路徑寫回的內容與之後的前進完全相同。
-func finishChunkTx(ctx context.Context, tx *store.Repo, itemID string, run store.StageRun, priority, chunk int, res store.ChunkResult) (bool, error) {
+func finishChunkTx(ctx context.Context, tx *store.Repo, itemID string, run store.StageRun, priority queue.Priority, chunk int, res store.ChunkResult) (bool, error) {
 	ok, err := tx.FinishLLMChunk(ctx, run.ID, chunk, res)
 	if err != nil || !ok {
 		return false, err

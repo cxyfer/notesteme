@@ -21,6 +21,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/notify"
 	"github.com/cxyfer/notesteme/internal/pathguard"
+	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
 	"github.com/cxyfer/notesteme/internal/source/cmdasr"
 	"github.com/cxyfer/notesteme/internal/source/groq"
@@ -232,7 +233,7 @@ type Pipeline struct {
 	sponsor     SponsorBlockLookup
 	sponsorBase string
 	// agentLimit 回傳資源類別的並行上限，Agent 領取時用（AGT-R2）；nil 時用 queue.DefaultLimit。
-	agentLimit func(class string) int
+	agentLimit func(class queue.ResourceClass) int
 	// notify 見 Deps.Notify。
 	notify *notify.Outbox
 	// cost 見 Deps.Cost。
