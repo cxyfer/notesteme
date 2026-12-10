@@ -137,7 +137,8 @@ function VirtualListInner<T>(
   );
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    const row = (e.target as HTMLElement).closest<HTMLElement>("[data-index]");
+    if (!(e.target instanceof HTMLElement)) return;
+    const row = e.target.closest<HTMLElement>("[data-index]");
     if (!row || e.altKey || e.ctrlKey || e.metaKey) return;
     const i = Number(row.dataset.index);
     const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 0) / estimateSize));
@@ -151,7 +152,7 @@ function VirtualListInner<T>(
     }[e.key];
     if (target === undefined) return;
     // 只在焦點是列本身的焦點目標時接管方向鍵（列裡的其他控制元件照常運作）
-    if (!(e.target as HTMLElement).hasAttribute("data-row-focus")) return;
+    if (!e.target.hasAttribute("data-row-focus")) return;
     e.preventDefault();
     moveTo(target);
   }
@@ -163,7 +164,8 @@ function VirtualListInner<T>(
       className={["vlist", className].filter(Boolean).join(" ")}
       onKeyDown={onKeyDown}
       onFocus={(e) => {
-        const row = (e.target as HTMLElement).closest<HTMLElement>("[data-index]");
+        if (!(e.target instanceof HTMLElement)) return;
+        const row = e.target.closest<HTMLElement>("[data-index]");
         if (row) setActive(Number(row.dataset.index));
       }}
     >

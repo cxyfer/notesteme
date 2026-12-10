@@ -6,10 +6,9 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   if (target.isContentEditable) return true;
   const tag = target.tagName;
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
-  if (tag !== "INPUT") return false;
-  const type = (target as HTMLInputElement).type;
+  if (!(target instanceof HTMLInputElement)) return false;
   return !["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"].includes(
-    type,
+    target.type,
   );
 }
 
