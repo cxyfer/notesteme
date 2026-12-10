@@ -86,7 +86,11 @@ func (g *rig) item(t *testing.T, ext, title string, dur int, status string, awai
 		if err != nil {
 			return err
 		}
-		if err := r.SetStageState(ctx, run.ID, store.StageState{Status: status}); err != nil {
+		st := store.StageState{Status: status}
+		if status == store.StatusSkipped {
+			st.BlockReason = pipeline.SkipOff
+		}
+		if err := r.SetStageState(ctx, run.ID, st); err != nil {
 			return err
 		}
 		if awaiting {

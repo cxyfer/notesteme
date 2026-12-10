@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"fmt"
+
 	"github.com/cxyfer/notesteme/internal/profile"
 )
 
@@ -125,6 +127,10 @@ var (
 	defaultImplVersion = profile.DefaultImplVersion
 	nextStage          = profile.NextStage
 	invalidFields      = profile.InvalidFields
-	invalidf           = profile.Invalidf
 	paramsSHA          = profile.ParamsSHA
 )
+
+// invalidf 建立不含欄位列表的 *InvalidError；保留函式形式供 apierr 靜態檢查追蹤 pipeline 內所有呼叫點。
+func invalidf(format string, a ...any) *InvalidError {
+	return &InvalidError{Msg: fmt.Sprintf(format, a...)}
+}

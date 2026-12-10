@@ -288,10 +288,12 @@ func TestOverview(t *testing.T) {
 	}
 	for i, stage := range Stages {
 		status := store.StatusDone
+		st := store.StageState{}
 		if i%2 == 1 {
 			status = store.StatusSkipped
+			st.BlockReason = SkipOff
 		}
-		add(done, stage, status, store.StageState{})
+		add(done, stage, status, st)
 	}
 
 	ov, err := r.p.Overview(ctx, since)
