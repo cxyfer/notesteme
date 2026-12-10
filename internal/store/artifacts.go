@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/store/sqlcdb"
 )
 
@@ -216,6 +217,13 @@ func (r *Repo) PurgeOldArtifacts(ctx context.Context, itemID, kind, variant, lan
 		if err != nil {
 			return nil, err
 		}
+		invariant.Check(
+			ctx,
+			!a.Pinned && a.SupersededBy != "" && !parents[a.ID],
+			"store.artifact.purge_protected",
+			"不得清除 pinned、現行或仍被其他產出引用的版本",
+			"artifact_id", a.ID, "pinned", a.Pinned, "superseded_by", a.SupersededBy,
+		)
 		if err := r.q.DetachStageRunsFromArtifact(ctx, &row.ID); err != nil {
 			return nil, err
 		}

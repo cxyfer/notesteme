@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"path"
 	"strconv"
@@ -56,8 +57,13 @@ func CanonicalURL(raw string) (*url.URL, error) {
 	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
 		port = ""
 	}
-	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
-		host = "[" + host + "]" // IPv6 字面值
+	if strings.Contains(host, ":") {
+		bare := strings.Trim(host, "[]")
+		addr, err := netip.ParseAddr(bare)
+		if err != nil || !addr.Is6() {
+			return nil, errors.New("podcast: 網址主機不正確")
+		}
+		host = "[" + bare + "]" // IPv6 字面值
 	}
 	u.Host = host
 	if port != "" {

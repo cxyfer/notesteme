@@ -383,7 +383,7 @@ func TestBatchSubmitWaitAndComplete(t *testing.T) {
 		t.Fatalf("成本紀錄 = %+v reserved=%v", rows, b.reserved())
 	}
 	for _, r := range rows {
-		if r.State != store.CostActual || r.Outcome != cost.OutcomeOK || r.USD != 0.005 || !strings.Contains(r.UnitPriceJSON, `"batch":true`) || !strings.Contains(r.UnitPriceJSON, `"batch_discount":0.5`) {
+		if r.State != store.CostActual || cost.Outcome(r.Outcome) != cost.OutcomeOK || r.USD != 0.005 || !strings.Contains(r.UnitPriceJSON, `"batch":true`) || !strings.Contains(r.UnitPriceJSON, `"batch_discount":0.5`) {
 			t.Errorf("紀錄 = %+v", r)
 		}
 	}
@@ -574,7 +574,7 @@ func TestBatchLateResultsAfterTimeoutAreDiscarded(t *testing.T) {
 	}
 	discarded := 0
 	for _, r := range b.costRows() {
-		if r.Outcome == cost.OutcomeDiscarded {
+		if cost.Outcome(r.Outcome) == cost.OutcomeDiscarded {
 			discarded++
 			if r.State != store.CostActual || r.USD != 0.005 {
 				t.Errorf("discarded = %+v", r)
@@ -608,7 +608,7 @@ func TestBatchRerunRemovesTasks(t *testing.T) {
 	b.poll()
 	discarded := 0
 	for _, r := range b.costRows() {
-		if r.Outcome == cost.OutcomeDiscarded {
+		if cost.Outcome(r.Outcome) == cost.OutcomeDiscarded {
 			discarded++
 		}
 	}

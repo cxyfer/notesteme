@@ -16,7 +16,16 @@ import tseslint from "typescript-eslint";
 const tsconfigDir = path.dirname(fileURLToPath(import.meta.url));
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "coverage", "src/api/schema.d.ts", "e2e/.out"] },
+  {
+    ignores: [
+      "dist",
+      "node_modules",
+      "coverage",
+      ".stryker-tmp",
+      "src/api/schema.d.ts",
+      "e2e/.out",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

@@ -179,7 +179,7 @@ func (m *costMachine) Settle(t *rapid.T) {
 	actualMicro := Micro(rapid.Int64Range(0, 250_000).Draw(t, "actualMicro"))
 	usd := actualMicro.USD()
 	call := Call{ItemID: mr.itemID, Stage: "correct", Provider: "anthropic", Model: "test-model"}
-	usage := Usage{Outcome: "success", ProviderUSD: &usd}
+	usage := Usage{Outcome: OutcomeOK, ProviderUSD: &usd}
 
 	if err := m.st.Tx(m.ctx, func(r *store.Repo) error {
 		return m.svc.Settle(m.ctx, r, mr.res, call, usage)

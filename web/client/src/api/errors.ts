@@ -29,6 +29,12 @@ export function isApiError(e: unknown): e is ApiError {
   return e instanceof ApiError;
 }
 
+function isApiErrorBody(body: unknown): body is ApiErrorBody {
+  return (
+    typeof body === "object" && body !== null && "code" in body && typeof body.code === "string"
+  );
+}
+
 /** 從非 2xx 的回應建立 ApiError；本體不是預期的格式時 code 是 bad_response。 */
 export async function errorFromResponse(res: Response): Promise<ApiError> {
   let body: unknown;
@@ -37,9 +43,13 @@ export async function errorFromResponse(res: Response): Promise<ApiError> {
   } catch {
     body = undefined;
   }
-  if (body && typeof body === "object" && typeof (body as { code?: unknown }).code === "string") {
-    const b = body as ApiErrorBody;
-    return new ApiError(res.status, b.code, typeof b.message === "string" ? b.message : "", b);
+  if (isApiErrorBody(body)) {
+    return new ApiError(
+      res.status,
+      body.code,
+      typeof body.message === "string" ? body.message : "",
+      body,
+    );
   }
   return new ApiError(res.status, CLIENT_CODES.badResponse, res.statusText);
 }

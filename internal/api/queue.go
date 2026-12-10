@@ -100,7 +100,7 @@ func (rt *routes) queueStatus(ctx context.Context) (QueueStatus, error) {
 	for _, e := range entries {
 		task := QueueTask{
 			ID: e.ID, ItemID: e.ItemID, Item: source.Ref(e.Platform, e.ExternalID, e.Part), Stage: e.Stage,
-			ResourceClass: e.ResourceClass, State: e.State, Attempts: e.Attempts, NotBefore: e.NotBefore,
+			ResourceClass: e.ResourceClass, State: string(e.State), Attempts: e.Attempts, NotBefore: e.NotBefore,
 			Executor: e.Executor,
 		}
 		switch {

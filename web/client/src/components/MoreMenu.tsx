@@ -30,7 +30,8 @@ export function MoreMenu({ items, label }: MoreMenuProps) {
   useEffect(() => {
     if (!open) return;
     function onDown(e: PointerEvent) {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
+      if (root.current && (!(e.target instanceof Node) || !root.current.contains(e.target)))
+        setOpen(false);
     }
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;

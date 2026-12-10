@@ -24,12 +24,35 @@ export interface ServerEvent {
   subscription?: string;
 }
 
+function isEventType(v: unknown): v is EventType {
+  return typeof v === "string" && EVENT_TYPES.some((t) => t === v);
+}
+
+function optString(obj: Record<string, unknown>, key: string): string | undefined {
+  const v = obj[key];
+  return typeof v === "string" ? v : undefined;
+}
+
 export function parseEvent(data: string): ServerEvent | undefined {
   try {
-    const v = JSON.parse(data) as Partial<ServerEvent>;
-    if (typeof v.type !== "string" || !(EVENT_TYPES as readonly string[]).includes(v.type))
-      return undefined;
-    return { item: "", item_id: "", ...v } as ServerEvent;
+    const raw: unknown = JSON.parse(data);
+    if (typeof raw !== "object" || raw === null) return undefined;
+    const obj = Object.fromEntries(Object.entries(raw));
+    if (!isEventType(obj.type)) return undefined;
+    const ev: ServerEvent = {
+      type: obj.type,
+      item: optString(obj, "item") ?? "",
+      item_id: optString(obj, "item_id") ?? "",
+    };
+    const stage = optString(obj, "stage");
+    if (stage !== undefined) ev.stage = stage;
+    const status = optString(obj, "status");
+    if (status !== undefined) ev.status = status;
+    const title = optString(obj, "title");
+    if (title !== undefined) ev.title = title;
+    const subscription = optString(obj, "subscription");
+    if (subscription !== undefined) ev.subscription = subscription;
+    return ev;
   } catch {
     return undefined;
   }

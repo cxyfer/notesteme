@@ -36,7 +36,7 @@ type LocalTarget struct {
 	SHA256 string
 	// Origin 是 store.OriginInbox、OriginManual 或 OriginUpload。
 	// inbox 遇到 tombstone 不建立影音、也不移除 tombstone；手動與上傳先移除 tombstone（DEL-R11）。
-	Origin string
+	Origin store.ItemOrigin
 	// Info 是 ffprobe 的結果；目前只供呼叫端記錄，新增時不使用（metadata 步驟會重新探測）。
 	Info *media.Info
 	// ID 預先指定影音 ID（上傳檔要先知道 ID 才能決定 uploads/<id>/）；空白時由 store 產生。

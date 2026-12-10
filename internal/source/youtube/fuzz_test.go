@@ -12,7 +12,13 @@ func FuzzParseInfo(f *testing.F) {
 	f.Add([]byte(`{"id":"abc","subtitles":{"en":null},"language":null}`))
 	f.Add([]byte(`[]`))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		_, _ = parseInfo(b)
+		info, err := parseInfo(b)
+		if err != nil {
+			return
+		}
+		if info.DurationS != nil && *info.DurationS < 0 {
+			t.Fatalf("DurationS 不得為負：%d", *info.DurationS)
+		}
 	})
 }
 
@@ -22,7 +28,11 @@ func FuzzParseURL(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		if u, err := url.Parse(s); err == nil {
-			_, _ = Parse(u)
+			if tgt, ok := Parse(u); ok {
+				if tgt.Kind == "" || tgt.ID == "" {
+					t.Fatalf("Parse(%q) ok=true 但回傳空目標：%+v", s, tgt)
+				}
+			}
 		}
 	})
 }

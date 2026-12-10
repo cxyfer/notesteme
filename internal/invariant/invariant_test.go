@@ -8,6 +8,9 @@ import (
 )
 
 func TestCheckPassesOnTrue(t *testing.T) {
+	if !Strict() {
+		t.Fatal("測試環境下 Strict() 必須為 true")
+	}
 	Check(context.Background(), true, "ok", "should not panic")
 	CheckErr(context.Background(), nil, "ok")
 }

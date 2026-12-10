@@ -1,7 +1,14 @@
 import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { api, apiPath, request, setUnauthorizedHandler } from "./client";
+import {
+  api,
+  apiPath,
+  request,
+  requestBlob,
+  requestBlobWithHeaders,
+  setUnauthorizedHandler,
+} from "./client";
 import { ApiError } from "./errors";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -117,6 +124,79 @@ describe("request", () => {
     expect(init.body).toBe(fd);
     expect(headers["Content-Type"]).toBeUndefined();
     expect(headers["X-CSRF-Token"]).toBe("tok=1");
+  });
+
+  it("支援 PUT／PATCH／DELETE 捷徑、HEAD 免 CSRF、空回應與壞 JSON、AbortError 重拋", async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { ok: "put" }));
+    await api.put("/api/settings", { body: { a: 1 } as never });
+    expect(lastInit().init.method).toBe("PUT");
+    expect(lastInit().headers["X-CSRF-Token"]).toBe("tok=1");
+
+    fetchMock.mockResolvedValueOnce(json(200, { ok: "patch" }));
+    await api.patch("/api/settings", { body: { b: 2 } as never });
+    expect(lastInit().init.method).toBe("PATCH");
+
+    fetchMock.mockResolvedValueOnce(new Response("", { status: 200 }));
+    await expect(api.delete("/api/items/1")).resolves.toBeUndefined();
+    expect(lastInit().init.method).toBe("DELETE");
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, { status: 200, headers: { "Content-Length": "0" } }),
+    );
+    await expect(request("HEAD", "/api/queue")).resolves.toBeUndefined();
+    expect(lastInit().headers["X-CSRF-Token"]).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(new Response("{not-json", { status: 200, statusText: "OK" }));
+    await expect(api.get("/api/queue")).rejects.toMatchObject({
+      status: 200,
+      code: "bad_response",
+    });
+
+    const abortErr = new DOMException("aborted", "AbortError");
+    fetchMock.mockRejectedValueOnce(abortErr);
+    await expect(api.get("/api/queue")).rejects.toBe(abortErr);
+  });
+});
+
+describe("requestBlob", () => {
+  it("成功回傳 Blob 與標頭；POST 帶 CSRF 與 JSON、GET 不帶 CSRF", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response("png-bytes", { status: 200, headers: { "X-Preview": "1" } }),
+    );
+    const res = await requestBlobWithHeaders("POST", "/api/ass-styles/preview", {
+      body: { font: "Noto" },
+    });
+    expect(res.headers.get("X-Preview")).toBe("1");
+    expect(res.blob.size).toBe(9);
+    expect(lastInit().headers["X-CSRF-Token"]).toBe("tok=1");
+    expect(lastInit().headers["Content-Type"]).toBe("application/json");
+    expect(lastInit().headers["Accept"]).toBe("image/*, application/json");
+
+    fetchMock.mockResolvedValueOnce(new Response("img", { status: 200 }));
+    const blob = await requestBlob("GET", "/api/items/1/frames/1");
+    expect(blob.size).toBe(3);
+    expect(lastInit().headers["X-CSRF-Token"]).toBeUndefined();
+  });
+
+  it("處理 401 unauthorized、網路錯誤與 AbortError", async () => {
+    const onUnauth = vi.fn();
+    setUnauthorizedHandler(onUnauth);
+    fetchMock.mockResolvedValueOnce(json(401, { code: "unauthorized", message: "未登入" }));
+    await expect(requestBlob("GET", "/api/items/1/frames/1")).rejects.toMatchObject({
+      status: 401,
+      code: "unauthorized",
+    });
+    expect(onUnauth).toHaveBeenCalledOnce();
+
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    await expect(requestBlob("GET", "/api/items/1/frames/1")).rejects.toMatchObject({
+      status: 0,
+      code: "network_error",
+    });
+
+    const abortErr = new DOMException("aborted", "AbortError");
+    fetchMock.mockRejectedValueOnce(abortErr);
+    await expect(requestBlob("GET", "/api/items/1/frames/1")).rejects.toBe(abortErr);
   });
 });
 

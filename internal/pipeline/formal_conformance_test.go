@@ -211,7 +211,7 @@ func TestFormalConformance_RerunFencingIdempotentSettleAndPinGC(t *testing.T) {
 		t.Fatalf("Reserve gen2：%v", err)
 	}
 	usd := 0.25
-	usage := cost.Usage{Outcome: "success", ProviderUSD: &usd}
+	usage := cost.Usage{Outcome: cost.OutcomeOK, ProviderUSD: &usd}
 	for range 2 {
 		if err := env.st.Tx(env.ctx, func(r *store.Repo) error {
 			return env.cost.Settle(env.ctx, r, res2, call2, usage)

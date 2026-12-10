@@ -14,6 +14,12 @@ import (
 	"testing"
 )
 
+// Strict 回報目前是否處於嚴格模式（測試執行中或以 -tags=invariant_panic 編譯）。
+// 呼叫端可用它決定是否啟用僅限測試／驗證期的高成本檢查（例如鎖序追蹤），讓正式環境維持零開銷。
+func Strict() bool {
+	return strictBuild || testing.Testing()
+}
+
 // Check 驗證 cond 必須成立；否則在嚴格模式下 panic，正式環境寫入結構化錯誤日誌。
 func Check(ctx context.Context, cond bool, code, msg string, attrs ...any) {
 	if cond {

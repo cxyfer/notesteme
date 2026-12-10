@@ -6,7 +6,7 @@ export type Theme = (typeof THEMES)[number];
 
 const STORAGE_KEY = "notesteme.theme";
 
-function isTheme(v: string | null): v is Theme {
+export function isTheme(v: string | null): v is Theme {
   return v === "system" || v === "light" || v === "dark";
 }
 

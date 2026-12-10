@@ -30,7 +30,7 @@ export function matchLanguage(tag: string): Language | undefined {
   return "zh-Hant";
 }
 
-function isLanguage(v: string | null | undefined): v is Language {
+export function isLanguage(v: string | null | undefined): v is Language {
   return v === "zh-Hant" || v === "zh-Hans" || v === "en";
 }
 

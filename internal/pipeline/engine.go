@@ -14,6 +14,7 @@ import (
 
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/faultpoint"
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/logctx"
 	"github.com/cxyfer/notesteme/internal/netguard"
 	"github.com/cxyfer/notesteme/internal/queue"
@@ -465,6 +466,13 @@ func (p *Pipeline) applyResult(ctx context.Context, t store.Task, run store.Stag
 			}
 		}
 		if res.stage != nil {
+			invariant.Check(
+				ctx,
+				latest[run.Stage].ID == run.ID,
+				"pipeline.apply.stale_fencing",
+				"被取代的舊世代步驟不得寫入產出或覆寫步驟結果",
+				"item_id", it.ID, "stage", run.Stage, "run_id", run.ID, "latest_id", latest[run.Stage].ID,
+			)
 			sr := *res.stage
 			outs := res.allArtifacts()
 			for i, na := range outs {
@@ -630,6 +638,13 @@ func (p *Pipeline) applyResult(ctx context.Context, t store.Task, run store.Stag
 	} else {
 		// 已 commit：被清除版本的記錄不在了，檔案也一併刪除。
 		for _, a := range purged {
+			invariant.Check(
+				ctx,
+				!a.Pinned && a.SupersededBy != "",
+				"pipeline.gc.purge_protected",
+				"磁碟 GC 不得刪除 pinned 或現行產出檔",
+				"artifact_id", a.ID, "pinned", a.Pinned, "superseded_by", a.SupersededBy,
+			)
 			p.discardArtifactFile(ctx, &store.NewArtifact{ID: a.ID, ItemID: a.ItemID, Kind: a.Kind, Path: a.Path})
 		}
 		if res.afterCommit != nil {

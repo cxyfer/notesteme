@@ -805,14 +805,14 @@ func (p *Pipeline) applyBatchResult(ctx context.Context, tx *store.Repo, b store
 			call.ItemTitle = it.Title
 		}
 	}
-	usage := func(outcome string) cost.Usage {
+	usage := func(outcome cost.Outcome) cost.Usage {
 		u := cost.Usage{Outcome: outcome}
 		if v != nil {
 			u.InputTokens, u.OutputTokens, u.ProviderUSD = v.resp.Usage.InputTokens, v.resp.Usage.OutputTokens, v.resp.CostUSD
 		}
 		return u
 	}
-	settle := func(outcome string) error {
+	settle := func(outcome cost.Outcome) error {
 		if p.cost == nil || call.ItemID == "" {
 			return nil
 		}

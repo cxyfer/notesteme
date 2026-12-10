@@ -12,8 +12,8 @@ import (
 // 這個檔案是批次操作的已讀狀態（LIB-R19）與總覽（LIB-R21）的查詢。
 
 // SetItemReadState 設定影音的已讀狀態；回傳是否有改到（影音不存在或在垃圾桶中時為 false）。
-func (r *Repo) SetItemReadState(ctx context.Context, id, state string) (bool, error) {
-	n, err := r.q.SetItemReadState(ctx, sqlcdb.SetItemReadStateParams{ReadState: state, ID: id})
+func (r *Repo) SetItemReadState(ctx context.Context, id string, state ReadState) (bool, error) {
+	n, err := r.q.SetItemReadState(ctx, sqlcdb.SetItemReadStateParams{ReadState: string(state), ID: id})
 	return n > 0, err
 }
 
