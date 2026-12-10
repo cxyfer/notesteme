@@ -99,7 +99,7 @@ func TestFormalConformance_CrashAndRecoverCleansOrphanReservation(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	claimed, err := env.q.ClaimFree(env.ctx, map[string]int{})
+	claimed, err := env.q.ClaimFree(env.ctx, map[queue.ResourceClass]int{})
 	if err != nil || len(claimed) != 1 || claimed[0].ID != tk.ID {
 		t.Fatalf("ClaimFree = %+v, %v", claimed, err)
 	}
@@ -160,7 +160,7 @@ func TestFormalConformance_RerunFencingIdempotentSettleAndPinGC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	claimed1, err := env.q.ClaimFree(env.ctx, map[string]int{})
+	claimed1, err := env.q.ClaimFree(env.ctx, map[queue.ResourceClass]int{})
 	if err != nil || len(claimed1) != 1 {
 		t.Fatalf("Claim gen1：%v (%d)", err, len(claimed1))
 	}
@@ -197,7 +197,7 @@ func TestFormalConformance_RerunFencingIdempotentSettleAndPinGC(t *testing.T) {
 	}
 
 	// invNoDoubleSpendAfterLanded：世代 2 預留後重複結算兩次，只計入一次實付。
-	claimed2, err := env.q.ClaimFree(env.ctx, map[string]int{})
+	claimed2, err := env.q.ClaimFree(env.ctx, map[queue.ResourceClass]int{})
 	if err != nil || len(claimed2) != 1 {
 		t.Fatalf("Claim gen2：%v (%d)", err, len(claimed2))
 	}

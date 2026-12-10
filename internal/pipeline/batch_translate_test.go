@@ -44,7 +44,7 @@ type trnBatchConfig struct {
 	chunk   map[string]any // llm.chunk
 	retries int            // llm.max_validation_retries
 	// priority 是從 translate 重跑時的優先序（預設 subscription）。
-	priority int
+	priority queue.Priority
 	texts    []string
 }
 

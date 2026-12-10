@@ -16,8 +16,8 @@ import (
 const ExecutorAgent = "agent"
 
 // CountAgentHeld 回傳 owner 目前持有、資源類別為 class 的 Agent 任務數。
-func (r *Repo) CountAgentHeld(ctx context.Context, owner, class string) (int, error) {
-	n, err := r.q.CountAgentHeld(ctx, sqlcdb.CountAgentHeldParams{Owner: owner, ResourceClass: class})
+func (r *Repo) CountAgentHeld(ctx context.Context, owner string, class ResourceClass) (int, error) {
+	n, err := r.q.CountAgentHeld(ctx, sqlcdb.CountAgentHeldParams{Owner: owner, ResourceClass: string(class)})
 	return int(n), err
 }
 

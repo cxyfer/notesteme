@@ -262,9 +262,9 @@ func (r *Repo) BlockedRunsByResume(ctx context.Context, token string) ([]StageRu
 	return out, nil
 }
 
-func nonNil(s []string) []string {
+func nonNil[T any](s []T) []T {
 	if s == nil {
-		return []string{}
+		return []T{}
 	}
 	return s
 }

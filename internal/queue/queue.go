@@ -15,15 +15,21 @@ import (
 	"github.com/cxyfer/notesteme/internal/store"
 )
 
+// Priority 是任務的優先順序（PIPE-R9）：手動新增 > 訂閱的新內容 > 回補。數字越大越優先。
+type Priority = store.TaskPriority
+
+// ResourceClass 是任務的資源類別（ADR-0004）。
+type ResourceClass = store.ResourceClass
+
 // 優先順序（PIPE-R9）：手動新增 > 訂閱的新內容 > 回補。數字越大越優先。
 const (
-	PriorityBackfill     = 1
-	PrioritySubscription = 2
-	PriorityManual       = 3
+	PriorityBackfill     Priority = 1
+	PrioritySubscription Priority = 2
+	PriorityManual       Priority = 3
 )
 
 // PriorityByName 把優先級的名稱（manual、subscription、backfill）換成數值。
-func PriorityByName(name string) (int, bool) {
+func PriorityByName(name string) (Priority, bool) {
 	switch name {
 	case "manual":
 		return PriorityManual, true
@@ -35,6 +41,16 @@ func PriorityByName(name string) (int, bool) {
 	return 0, false
 }
 
+// ValidPriority 回報 p 是否為合法的任務優先順序。
+func ValidPriority(p Priority) bool {
+	switch p {
+	case PriorityBackfill, PrioritySubscription, PriorityManual:
+		return true
+	default:
+		return false
+	}
+}
+
 // 內建 worker 執行的任務，executor 為 builtin。
 const ExecutorBuiltin = "builtin"
 
@@ -43,8 +59,8 @@ const ExecutorAgent = "agent"
 
 // 資源類別（ADR-0004）。
 const (
-	ResourceDownload = "download"
-	ResourceLocal    = "local"
+	ResourceDownload ResourceClass = "download"
+	ResourceLocal    ResourceClass = "local"
 )
 
 // 預設值。
@@ -120,12 +136,12 @@ func (q *Queue) Claim(ctx context.Context, max int) ([]store.Task, error) {
 // ClaimFree 依各資源類別的空位領取任務（PIPE-R8、PIPE-R10）。running 是各類別正在執行的任務數：
 // 每個類別最多領取「上限減去執行中的數量」個，暫停的類別（或整個佇列暫停時）不領取。
 // 各類別在同一個交易中領取，類別內仍依優先度加 aging 排序。
-func (q *Queue) ClaimFree(ctx context.Context, running map[string]int) ([]store.Task, error) {
+func (q *Queue) ClaimFree(ctx context.Context, running map[ResourceClass]int) ([]store.Task, error) {
 	free := q.ctl.Free(running)
 	if len(free) == 0 {
 		return nil, nil
 	}
-	classes := make([]string, 0, len(free))
+	classes := make([]ResourceClass, 0, len(free))
 	for class := range free {
 		classes = append(classes, class)
 	}
@@ -136,7 +152,7 @@ func (q *Queue) ClaimFree(ctx context.Context, running map[string]int) ([]store.
 		for _, class := range classes {
 			got, err := r.ClaimTasks(ctx, store.ClaimOptions{
 				Owner: q.owner, Max: free[class], Lease: q.lease, Executor: ExecutorBuiltin,
-				ResourceClasses: []string{class}, AgingInterval: AgingInterval,
+				ResourceClasses: []ResourceClass{class}, AgingInterval: AgingInterval,
 			})
 			if err != nil {
 				return err

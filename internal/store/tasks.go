@@ -17,9 +17,9 @@ func taskFromRow(row sqlcdb.Task) Task {
 		StageRunID:    row.StageRunID,
 		Kind:          row.Kind,
 		Executor:      row.Executor,
-		ResourceClass: row.ResourceClass,
+		ResourceClass: ResourceClass(row.ResourceClass),
 		State:         TaskStatus(row.State),
-		Priority:      int(row.Priority),
+		Priority:      TaskPriority(row.Priority),
 		Payload:       json.RawMessage(row.PayloadJson),
 		LeaseToken:    deref(row.LeaseToken),
 		LeaseOwner:    deref(row.LeaseOwner),
@@ -58,7 +58,7 @@ func (r *Repo) InsertTask(ctx context.Context, n NewTask) (Task, error) {
 		StageRunID:    n.StageRunID,
 		Kind:          n.Kind,
 		Executor:      n.Executor,
-		ResourceClass: n.ResourceClass,
+		ResourceClass: string(n.ResourceClass),
 		Priority:      int64(n.Priority),
 		PayloadJson:   string(payload),
 		ChunkIndex:    chunkIndex(n.ChunkIndex),
@@ -239,10 +239,10 @@ type QueueEntry struct {
 	ExternalID    string
 	Part          int
 	Stage         string
-	ResourceClass string
+	ResourceClass ResourceClass
 	State         TaskStatus // leased 或 pending
 	Attempts      int
-	Priority      int
+	Priority      TaskPriority
 	NotBefore     *time.Time
 	// Executor 是查詢時指定的 executor（builtin 或 agent）。
 	Executor string
@@ -267,8 +267,8 @@ func (r *Repo) QueueTasks(ctx context.Context, executor string, aging time.Durat
 	for _, row := range rows {
 		e := QueueEntry{
 			ID: row.ID, ItemID: row.ItemID, Platform: row.Platform, ExternalID: row.ExternalID, Part: int(row.Part),
-			Stage: row.Kind, ResourceClass: row.ResourceClass, State: TaskStatus(row.State), Attempts: int(row.Attempts),
-			Priority: int(row.Priority), NotBefore: msToTime(row.NotBefore), Executor: executor,
+			Stage: row.Kind, ResourceClass: ResourceClass(row.ResourceClass), State: TaskStatus(row.State), Attempts: int(row.Attempts),
+			Priority: TaskPriority(row.Priority), NotBefore: msToTime(row.NotBefore), Executor: executor,
 		}
 		if row.State == "leased" {
 			if row.LeaseOwner != nil {
@@ -421,7 +421,7 @@ type RetryableTask struct {
 	ExternalID    string
 	Part          int
 	Stage         string
-	ResourceClass string
+	ResourceClass ResourceClass
 	Attempts      int
 	Status        string // failed、blocked 或 skipped（原因 cancelled）
 	BlockReason   string
@@ -441,7 +441,7 @@ func (r *Repo) RetryableTasks(ctx context.Context, max int) ([]RetryableTask, er
 	for _, row := range rows {
 		out = append(out, RetryableTask{
 			ID: row.ID, ItemID: row.ItemID, Platform: row.Platform, ExternalID: row.ExternalID, Part: int(row.Part),
-			Stage: row.Stage, ResourceClass: row.ResourceClass, Attempts: int(row.Attempts), Status: row.Status,
+			Stage: row.Stage, ResourceClass: ResourceClass(row.ResourceClass), Attempts: int(row.Attempts), Status: row.Status,
 			BlockReason: row.BlockReason, ErrorClass: row.ErrorClass, Message: row.ErrorMessage, FinishedAt: msToTime(row.FinishedAt),
 		})
 	}

@@ -153,7 +153,7 @@ type batchRigConfig struct {
 	retries *int           // llm.max_validation_retries（預設 1）
 	api     func(*fakeBatchAPI)
 	// priority 是新增時的優先序（預設 subscription）。
-	priority int
+	priority queue.Priority
 }
 
 // newBatchRig 建立 correct 設定 batch: auto 的影音（4 句、每句一個 chunk），執行到 correct 送出 batch。

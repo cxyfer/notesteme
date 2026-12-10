@@ -145,8 +145,8 @@ func TestIngestPriorityDefaultsToManual(t *testing.T) {
 	ctx := context.Background()
 	for _, tt := range []struct {
 		url      string
-		priority int
-		want     int
+		priority queue.Priority
+		want     queue.Priority
 	}{
 		{"https://www.youtube.com/watch?v=aaaxxxxxxxx", 0, queue.PriorityManual},
 		{"https://www.youtube.com/watch?v=bbbxxxxxxxx", queue.PriorityBackfill, queue.PriorityBackfill},

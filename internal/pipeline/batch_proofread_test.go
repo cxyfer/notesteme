@@ -27,7 +27,7 @@ type prfBatchConfig struct {
 	batch    *prfLLM
 	chunk    map[string]any
 	retries  int
-	priority int
+	priority queue.Priority
 	sources  []string
 	drafts   []string
 	api      func(*fakeBatchAPI)

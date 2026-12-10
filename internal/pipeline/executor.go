@@ -305,7 +305,7 @@ func skippedState(reason string) store.StageState {
 // applyChain 依 chain 處理剛建立或剛前進到的步驟：記錄解析後的 executor 與 impl_version，
 // 略過的寫成 skipped（原因在 block_reason），要執行的替它建立任務。runs 是各步驟要寫入的 stage run。
 // 回傳是否建立了任務（呼叫端要喚醒 worker）。在呼叫端的交易內執行。
-func (p *Pipeline) applyChain(ctx context.Context, r *store.Repo, itemID string, chain []StageResolution, runs map[string]store.StageRun, priority int, transcriptASR bool) (created bool, err error) {
+func (p *Pipeline) applyChain(ctx context.Context, r *store.Repo, itemID string, chain []StageResolution, runs map[string]store.StageRun, priority queue.Priority, transcriptASR bool) (created bool, err error) {
 	for _, res := range chain {
 		run, ok := runs[res.Stage]
 		if !ok {

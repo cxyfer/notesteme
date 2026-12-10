@@ -16,7 +16,7 @@ func TestControlDefaultsFollowADR0004(t *testing.T) {
 	if err := c.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{ResourceDownload: 2, ResourceASR: 3, ResourceLLM: 4}
+	want := map[ResourceClass]int{ResourceDownload: 2, ResourceASR: 3, ResourceLLM: 4}
 	for class, n := range want {
 		if got := c.Limit(class); got != n {
 			t.Errorf("%s 的預設上限 = %d，預期 %d", class, got, n)
@@ -35,33 +35,33 @@ func TestControlValidatesInput(t *testing.T) {
 	st, clk := setup(t)
 	c := New(st, clk, "w").Control()
 
-	if err := c.SetLimits(ctx, map[string]int{"bogus": 2}); !errors.Is(err, ErrUnknownClass) {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{"bogus": 2}); !errors.Is(err, ErrUnknownClass) {
 		t.Errorf("不認識的類別：%v", err)
 	}
 	// local 是內部用的，不開放調整。
-	if err := c.SetLimits(ctx, map[string]int{ResourceLocal: 2}); !errors.Is(err, ErrUnknownClass) {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceLocal: 2}); !errors.Is(err, ErrUnknownClass) {
 		t.Errorf("local 不開放調整：%v", err)
 	}
 	for _, n := range []int{0, -1} {
-		if err := c.SetLimits(ctx, map[string]int{ResourceDownload: n}); !errors.Is(err, ErrInvalidLimit) {
+		if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceDownload: n}); !errors.Is(err, ErrInvalidLimit) {
 			t.Errorf("上限 %d：%v", n, err)
 		}
 	}
 	// 上限的最大值是 MaxLimit：剛好可以，超過就拒絕。
-	if err := c.SetLimits(ctx, map[string]int{ResourceDownload: MaxLimit}); err != nil {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceDownload: MaxLimit}); err != nil {
 		t.Errorf("上限 %d 應該可以：%v", MaxLimit, err)
 	}
-	if err := c.SetLimits(ctx, map[string]int{ResourceDownload: MaxLimit + 1}); !errors.Is(err, ErrInvalidLimit) {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceDownload: MaxLimit + 1}); !errors.Is(err, ErrInvalidLimit) {
 		t.Errorf("上限 %d：%v", MaxLimit+1, err)
 	}
 	if got := c.Limit(ResourceDownload); got != MaxLimit {
 		t.Errorf("超過上限的請求不該改動設定，download = %d", got)
 	}
-	if err := c.SetLimits(ctx, map[string]int{ResourceDownload: 2}); err != nil {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceDownload: 2}); err != nil {
 		t.Fatal(err)
 	}
 	// 有一項不合法就全部不改。
-	if err := c.SetLimits(ctx, map[string]int{ResourceDownload: 5, "bogus": 1}); err == nil {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceDownload: 5, "bogus": 1}); err == nil {
 		t.Fatal("應失敗")
 	}
 	if got := c.Limit(ResourceDownload); got != 2 {
@@ -80,10 +80,10 @@ func TestControlPersistsAcrossRestarts(t *testing.T) {
 	ctx := context.Background()
 	st, clk := setup(t)
 	c := New(st, clk, "w1").Control()
-	if err := c.SetLimits(ctx, map[string]int{ResourceDownload: 5}); err != nil {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceDownload: 5}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SetLimits(ctx, map[string]int{ResourceASR: 1}); err != nil {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceASR: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Pause(ctx, ResourceLLM); err != nil {
@@ -121,7 +121,7 @@ func TestFreeSlotsDependOnLimitRunningAndPause(t *testing.T) {
 	st, clk := setup(t)
 	c := New(st, clk, "w").Control()
 
-	free := c.Free(map[string]int{ResourceDownload: 1, ResourceASR: 3})
+	free := c.Free(map[ResourceClass]int{ResourceDownload: 1, ResourceASR: 3})
 	if free[ResourceDownload] != 1 || free[ResourceASR] != 0 || free[ResourceLLM] != 4 || free[ResourceLocal] != LocalLimit {
 		t.Errorf("空位 = %v", free)
 	}
@@ -149,13 +149,13 @@ func TestFreeSlotsDependOnLimitRunningAndPause(t *testing.T) {
 	if err := c.Pause(ctx, ResourceASR); err != nil {
 		t.Fatal(err)
 	}
-	var paused []string
+	var paused []ResourceClass
 	for _, cs := range c.Status().Classes {
 		if cs.Paused {
 			paused = append(paused, cs.Class)
 		}
 	}
-	if !slices.Equal(paused, []string{ResourceASR, ResourceLLM}) {
+	if !slices.Equal(paused, []ResourceClass{ResourceASR, ResourceLLM}) {
 		t.Errorf("暫停的類別 = %v", paused)
 	}
 }
@@ -170,7 +170,7 @@ func TestSetCapBoundsFreeButNotLimit(t *testing.T) {
 	if free := c.Free(nil); free[ResourceLLM] != 1 {
 		t.Errorf("cap 1 時 llm 的空位 = %d，預期 1", free[ResourceLLM])
 	}
-	if _, ok := c.Free(map[string]int{ResourceLLM: 1})[ResourceLLM]; ok {
+	if _, ok := c.Free(map[ResourceClass]int{ResourceLLM: 1})[ResourceLLM]; ok {
 		t.Error("cap 已滿時 llm 不該有空位")
 	}
 	if got := c.Limit(ResourceLLM); got != 4 {
@@ -190,7 +190,7 @@ func TestSetCapBoundsFreeButNotLimit(t *testing.T) {
 		t.Errorf("cap 不該存進 settings：%s", raw)
 	}
 	// 設定的上限比 cap 小時以設定的上限為準。
-	if err := c.SetLimits(ctx, map[string]int{ResourceLLM: 1}); err != nil {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceLLM: 1}); err != nil {
 		t.Fatal(err)
 	}
 	c.SetCap(ResourceLLM, 3)
@@ -199,7 +199,7 @@ func TestSetCapBoundsFreeButNotLimit(t *testing.T) {
 	}
 	// n < 1 代表解除。
 	c.SetCap(ResourceLLM, 0)
-	if err := c.SetLimits(ctx, map[string]int{ResourceLLM: 4}); err != nil {
+	if err := c.SetLimits(ctx, map[ResourceClass]int{ResourceLLM: 4}); err != nil {
 		t.Fatal(err)
 	}
 	if free := c.Free(nil); free[ResourceLLM] != 4 {
@@ -222,7 +222,7 @@ func TestSetCapMakesLLMTasksRunInTwoRounds(t *testing.T) {
 		t.Fatalf("第一輪領取 %d 個，預期 1：%v", len(first), err)
 	}
 	// 第一個還在執行：第二輪領不到。
-	if got, err := q.ClaimFree(ctx, map[string]int{ResourceLLM: 1}); err != nil || len(got) != 0 {
+	if got, err := q.ClaimFree(ctx, map[ResourceClass]int{ResourceLLM: 1}); err != nil || len(got) != 0 {
 		t.Fatalf("執行中時領取 %d 個，預期 0：%v", len(got), err)
 	}
 	if err := st.Tx(ctx, func(r *store.Repo) error { return r.CompleteTask(ctx, first[0].ID, first[0].LeaseToken) }); err != nil {
@@ -245,7 +245,7 @@ func TestSetCapMakesLLMTasksRunInTwoRounds(t *testing.T) {
 }
 
 // seedClassTask 建立指定資源類別的 pending 任務。
-func seedClassTask(t *testing.T, s *store.Store, ext, class string) {
+func seedClassTask(t *testing.T, s *store.Store, ext string, class ResourceClass) {
 	t.Helper()
 	ctx := context.Background()
 	err := s.Tx(ctx, func(r *store.Repo) error {
@@ -266,5 +266,27 @@ func seedClassTask(t *testing.T, s *store.Store, ext, class string) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPriorityAndResourceClassValidation(t *testing.T) {
+	for _, p := range []Priority{PriorityBackfill, PrioritySubscription, PriorityManual} {
+		if !ValidPriority(p) {
+			t.Errorf("Priority(%d) 應為合法值", p)
+		}
+	}
+	if ValidPriority(0) || ValidPriority(99) {
+		t.Error("未知優先級不應通過 ValidPriority")
+	}
+	for _, c := range append(slices.Clone(Classes), ResourceLocal) {
+		if !ValidResourceClass(c) {
+			t.Errorf("ResourceClass(%q) 應為合法值", c)
+		}
+		if DefaultLimit(c) <= 0 {
+			t.Errorf("ResourceClass(%q) 的預設上限應大於 0", c)
+		}
+	}
+	if ValidResourceClass("bogus") || ValidResourceClass("") {
+		t.Error("未知資源類別不應通過 ValidResourceClass")
 	}
 }

@@ -163,7 +163,7 @@ func TestConcurrentWritesNeverBusy(t *testing.T) {
 				return
 			default:
 			}
-			report("佇列設定", ctl.SetLimits(ctx, map[string]int{ResourceLLM: 1 + i%4}))
+			report("佇列設定", ctl.SetLimits(ctx, map[ResourceClass]int{ResourceLLM: 1 + i%4}))
 			// 只暫停沒有任務的資源類別，不影響 worker 領取 download。
 			report("暫停", ctl.Pause(ctx, ResourceASR))
 			report("繼續", ctl.Resume(ctx, ResourceASR))

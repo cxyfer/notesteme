@@ -371,7 +371,7 @@ func (s *Server) startPipeline(ctx context.Context, env Env, cfg *config.Config,
 	// Agent 領取的上限讀 llm 類別設定的上限（AGT-R2），不受測試的 SerialLLM 影響（那只限制內建 worker）；
 	// 暫停整個佇列或 llm 類別時不發出新任務（PIPE-R10）。
 	ctl := s.queue.Control()
-	s.pipeline.SetAgentLimit(func(class string) int {
+	s.pipeline.SetAgentLimit(func(class queue.ResourceClass) int {
 		if ctl.Paused() || ctl.ClassPaused(class) {
 			return 0
 		}

@@ -25,7 +25,7 @@ type IngestRequest struct {
 	Until string
 	// Priority 是任務的優先順序（queue.PriorityXxx，PIPE-R9）；0 代表手動新增。
 	// API 不開放指定：訂閱與回補來自內部的排程（之後的切片），測試也透過測試專用介面使用。
-	Priority int
+	Priority queue.Priority
 	// SubscriptionID 非空時，影音由這個訂閱建立（SUB-R13）：新建立的影音記下它，
 	// 而且不移除永久刪除留下的 tombstone（訂閱不是「想要這部影音」，SUB-R5 在建立之前就略過有 tombstone 的條目）。
 	SubscriptionID string
@@ -359,20 +359,20 @@ func (p *Pipeline) expandParts(ctx context.Context, t source.Target, want []int)
 
 // insertStageTask 為步驟建立任務。transcriptASR 的意義見 resourceClass；不知道字幕軌時傳 false。
 // run.Executor 是 agent 的 LLM 步驟時，建立的是內建 worker 執行的 plan 任務（AGT-R1、ADR-0004）。
-func insertStageTask(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority int, transcriptASR bool) (store.Task, error) {
+func insertStageTask(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority queue.Priority, transcriptASR bool) (store.Task, error) {
 	return insertStageTaskChunks(ctx, r, itemID, run, priority, transcriptASR, nil)
 }
 
 // insertStageTaskChunks 同 insertStageTask；LLM 步驟走 api 時建立的是協調（plan）任務：local 資源類別，
 // chunk 任務由它建立（見 llm.go）。chunks 是要強制重跑的 chunk（LLM-R8），只用於這種任務。
-func insertStageTaskChunks(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority int, transcriptASR bool, chunks []int) (store.Task, error) {
+func insertStageTaskChunks(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority queue.Priority, transcriptASR bool, chunks []int) (store.Task, error) {
 	return insertStageTaskClass(ctx, r, itemID, run, priority, resourceClass(run.Stage, run.Executor, transcriptASR), chunks)
 }
 
 // insertStageTaskLike 為步驟建立任務，沿用 old（同一個步驟之前的任務）建立時推定的資源類別：
 // transcript 要不要歸為 asr、publish 有沒有 git vault（download）都是建立任務時的推定，重試與恢復時不重新判斷。
 // old 為 nil 時（找不到之前的任務）照 resourceClass 推定。
-func insertStageTaskLike(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority int, old *store.Task) (store.Task, error) {
+func insertStageTaskLike(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority queue.Priority, old *store.Task) (store.Task, error) {
 	var asr bool
 	if old != nil {
 		asr = old.ResourceClass == queue.ResourceASR
@@ -385,7 +385,7 @@ func insertStageTaskLike(ctx context.Context, r *store.Repo, itemID string, run 
 }
 
 // insertStageTaskClass 同 insertStageTaskChunks，資源類別由呼叫端決定（LLM 引擎的 plan 任務一律是 local）。
-func insertStageTaskClass(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority int, class string, chunks []int) (store.Task, error) {
+func insertStageTaskClass(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority queue.Priority, class queue.ResourceClass, chunks []int) (store.Task, error) {
 	var payload []byte
 	var err error
 	if usesLLMEngine(run.Stage, run.Executor) {

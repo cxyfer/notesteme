@@ -96,11 +96,11 @@ func (rt *routes) queueStatus(ctx context.Context) (QueueStatus, error) {
 	}
 	ctl := q.Control().Status()
 	out := QueueStatus{Paused: ctl.Paused, Lanes: make([]QueueClass, 0, len(ctl.Classes)), Tasks: make([]QueueTask, 0, len(entries))}
-	running, pending := map[string]int{}, map[string]int{}
+	running, pending := map[queue.ResourceClass]int{}, map[queue.ResourceClass]int{}
 	for _, e := range entries {
 		task := QueueTask{
 			ID: e.ID, ItemID: e.ItemID, Item: source.Ref(e.Platform, e.ExternalID, e.Part), Stage: e.Stage,
-			ResourceClass: e.ResourceClass, State: string(e.State), Attempts: e.Attempts, NotBefore: e.NotBefore,
+			ResourceClass: string(e.ResourceClass), State: string(e.State), Attempts: e.Attempts, NotBefore: e.NotBefore,
 			Executor: e.Executor,
 		}
 		switch {
@@ -124,13 +124,13 @@ func (rt *routes) queueStatus(ctx context.Context) (QueueStatus, error) {
 	for _, f := range failed {
 		out.Failed = append(out.Failed, QueueFailedTask{
 			ID: f.ID, ItemID: f.ItemID, Item: source.Ref(f.Platform, f.ExternalID, f.Part), Stage: f.Stage,
-			ResourceClass: f.ResourceClass, Status: f.Status, BlockReason: f.BlockReason, ErrorClass: f.ErrorClass,
+			ResourceClass: string(f.ResourceClass), Status: f.Status, BlockReason: f.BlockReason, ErrorClass: f.ErrorClass,
 			Message: f.Message, Attempts: f.Attempts, FinishedAt: f.FinishedAt,
 		})
 	}
 	for _, c := range ctl.Classes {
 		out.Lanes = append(out.Lanes, QueueClass{
-			Class: c.Class, Limit: c.Limit, Running: running[c.Class], Waiting: pending[c.Class], Paused: c.Paused,
+			Class: string(c.Class), Limit: c.Limit, Running: running[c.Class], Waiting: pending[c.Class], Paused: c.Paused,
 		})
 	}
 	return out, nil
@@ -167,7 +167,11 @@ func (rt *routes) patchQueueLimits(ctx context.Context, in *limitsInput) (*queue
 	if rt.d.Queue == nil {
 		return nil, errQueueUnavailable()
 	}
-	if err := rt.d.Queue.Control().SetLimits(ctx, in.Body); err != nil {
+	limits := make(map[queue.ResourceClass]int, len(in.Body))
+	for k, v := range in.Body {
+		limits[queue.ResourceClass(k)] = v
+	}
+	if err := rt.d.Queue.Control().SetLimits(ctx, limits); err != nil {
 		return nil, rt.mapQueueErr(ctx, err)
 	}
 	return rt.queueResponse(ctx)
@@ -182,11 +186,11 @@ type classInput struct {
 }
 
 // class 回傳要作用的資源類別；空字串代表整個佇列。
-func (in *classInput) class() string {
+func (in *classInput) class() queue.ResourceClass {
 	if in.Body == nil {
 		return ""
 	}
-	return in.Body.Class
+	return queue.ResourceClass(in.Body.Class)
 }
 
 func (rt *routes) pauseQueue(ctx context.Context, in *classInput) (*queueOutput, error) {

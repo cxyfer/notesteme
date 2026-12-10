@@ -19,7 +19,7 @@ func TestIsASR(t *testing.T) {
 	}
 }
 
-func (r *rig) transcriptClass(item store.Item) string {
+func (r *rig) transcriptClass(item store.Item) queue.ResourceClass {
 	r.t.Helper()
 	runs, err := r.st.Read().StageRunsByItem(context.Background(), item.ID)
 	if err != nil {
@@ -40,7 +40,7 @@ func TestTranscriptResourceClassIsDecidedAfterMetadata(t *testing.T) {
 		name     string
 		fallback []any // nil 表示用預設的 [supadata, groq]
 		tracks   []youtube.Track
-		want     string
+		want     queue.ResourceClass
 	}{
 		{"ASR 優先而且沒有平台字幕", []any{"groq"}, nil, queue.ResourceASR},
 		{"OpenAI Whisper 優先而且沒有平台字幕", []any{"whisper-1"}, nil, queue.ResourceASR},
@@ -69,7 +69,7 @@ func TestTranscriptResourceClassIsDecidedAfterMetadata(t *testing.T) {
 	}
 }
 
-func (r *rig) metadataClass(item store.Item) string {
+func (r *rig) metadataClass(item store.Item) queue.ResourceClass {
 	r.t.Helper()
 	tk, err := r.st.Read().TaskByStageRun(context.Background(), r.stage(item, StageMetadata).ID)
 	if err != nil {
@@ -106,7 +106,7 @@ func TestInsertStageTaskLikeKeepsTheEstimatedClass(t *testing.T) {
 		name string
 		run  store.StageRun
 		old  *store.Task
-		want string
+		want queue.ResourceClass
 	}{
 		{"publish 沿用 download", publish, &store.Task{ResourceClass: queue.ResourceDownload}, queue.ResourceDownload},
 		{"publish 原本是 local", publish, &store.Task{ResourceClass: queue.ResourceLocal}, queue.ResourceLocal},

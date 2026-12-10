@@ -352,7 +352,7 @@ func (c *check) sortOld(cands []candidate) {
 
 // create 以 ingest 建立影音並套用訂閱的處理方案（快照在新增當下凍結）。已在媒體庫或垃圾桶中的照實記錄；
 // 新增失敗時記為 deferred（ingest_failed），下一次檢查再試，不影響其他條目。
-func (c *check) create(ctx context.Context, cand candidate, priority int) error {
+func (c *check) create(ctx context.Context, cand candidate, priority queue.Priority) error {
 	if c.dry {
 		c.decide(cand, store.EntryCreated, "", "")
 		return nil

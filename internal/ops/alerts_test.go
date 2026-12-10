@@ -168,7 +168,7 @@ func seedRun(t *testing.T, s *store.Store, ext, title, stage, class string) (sto
 		if sr, err = r.InsertStageRun(ctx, store.NewStageRun{ItemID: it.ID, Stage: stage, Status: store.StatusPending, ConfigSnapshotID: snap}); err != nil {
 			return err
 		}
-		_, err = r.InsertTask(ctx, store.NewTask{StageRunID: sr.ID, Kind: stage, Executor: "builtin", ResourceClass: class, Priority: 1})
+		_, err = r.InsertTask(ctx, store.NewTask{StageRunID: sr.ID, Kind: stage, Executor: "builtin", ResourceClass: store.ResourceClass(class), Priority: 1})
 		return err
 	})
 	if err != nil {
@@ -209,7 +209,7 @@ func TestStuckTaskAlert(t *testing.T) {
 	}
 
 	// 暫停 llm 類別：segment 那一則解除。
-	r.a.ClassPaused = func(c string) bool { return c == "llm" }
+	r.a.ClassPaused = func(c store.ResourceClass) bool { return c == "llm" }
 	r.check(t)
 	if r.out.count() != 3 || !r.out.last().Alert.Resolved || r.out.last().Alert.Key != it.ID {
 		t.Fatalf("暫停的類別不算卡住：%+v", r.out.last().Alert)

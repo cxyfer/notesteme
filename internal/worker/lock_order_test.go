@@ -4,10 +4,12 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/cxyfer/notesteme/internal/queue"
 )
 
 func TestLockOrderGuardAllowsValidHierarchy(t *testing.T) {
-	w := &Worker{running: map[string]int{}, active: map[string]*activeTask{}}
+	w := &Worker{running: map[queue.ResourceClass]int{}, active: map[string]*activeTask{}}
 
 	// 合法順序：periodicMu -> roundMu -> mu（對應 runPeriodic 內呼叫 Cancel）
 	w.lockPeriodic()
@@ -70,7 +72,7 @@ func TestLockOrderGuardCatchesViolations(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			w := &Worker{running: map[string]int{}, active: map[string]*activeTask{}}
+			w := &Worker{running: map[queue.ResourceClass]int{}, active: map[string]*activeTask{}}
 			var recovered any
 			func() {
 				defer func() { recovered = recover() }()
@@ -89,7 +91,7 @@ func TestLockOrderGuardCatchesViolations(t *testing.T) {
 
 func TestPeriodicCancelFollowsLockOrder(t *testing.T) {
 	// 確認在 runPeriodic 執行中（持 periodicMu）重入呼叫 Cancel（取 roundMu -> mu）不會違反鎖序。
-	w := &Worker{running: map[string]int{}, active: map[string]*activeTask{}}
+	w := &Worker{running: map[queue.ResourceClass]int{}, active: map[string]*activeTask{}}
 	w.lockPeriodic()
 	defer w.unlockPeriodic()
 	if err := w.Cancel(context.Background(), []string{"nonexistent"}); err != nil {

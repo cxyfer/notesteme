@@ -20,6 +20,12 @@ const (
 // TaskStatus 是任務狀態（ADR-0004）。
 type TaskStatus string
 
+// TaskPriority 是任務優先序（PIPE-R9，數字越大越優先）。
+type TaskPriority int
+
+// ResourceClass 是佇列任務的資源類別（ADR-0004）。
+type ResourceClass string
+
 const (
 	TaskPending TaskStatus = "pending"
 	TaskLeased  TaskStatus = "leased"
@@ -203,9 +209,9 @@ type Task struct {
 	StageRunID    string
 	Kind          string
 	Executor      string
-	ResourceClass string
+	ResourceClass ResourceClass
 	State         TaskStatus
-	Priority      int
+	Priority      TaskPriority
 	Payload       json.RawMessage
 	ChunkIndex    *int
 	LeaseToken    string
@@ -229,8 +235,8 @@ type NewTask struct {
 	StageRunID    string
 	Kind          string
 	Executor      string
-	ResourceClass string
-	Priority      int
+	ResourceClass ResourceClass
+	Priority      TaskPriority
 	Payload       json.RawMessage // 空代表 {}
 	// ChunkIndex 是 LLM 步驟的 chunk 編號（從 1 起算）；nil 代表不是 chunk 任務（ADR-0004）。
 	ChunkIndex  *int
@@ -249,7 +255,7 @@ type ClaimOptions struct {
 	// Executor 限定執行者（builtin、api、agent）。
 	Executor string
 	// ResourceClasses 限定資源類別；空代表全部。
-	ResourceClasses []string
+	ResourceClasses []ResourceClass
 	// Kinds 限定任務種類（步驟名稱，AGT 的 claim_tasks）；空代表全部。
 	Kinds []string
 	// AgingInterval 是等待多久優先度提高一級（PIPE-R9）。
