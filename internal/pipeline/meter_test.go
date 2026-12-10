@@ -65,8 +65,8 @@ func newCostRig(t *testing.T, fake *costLLM, o cost.Options, budget map[string]a
 	t.Cleanup(func() { _ = st.Close() })
 	svc := cost.New(clk, nil, o)
 	err = st.Tx(ctx, func(r *store.Repo) error {
-		for unit, usd := range map[string]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
-			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit, "usd_per_unit": usd}); err != nil {
+		for unit, usd := range map[cost.Unit]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
+			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit), "usd_per_unit": usd}); err != nil {
 				return err
 			}
 		}
@@ -196,7 +196,7 @@ func TestMeterBlocksUnpricedModel(t *testing.T) {
 	fake := &costLLM{}
 	c := newCostRig(t, fake, cost.Options{}, map[string]any{"per_item_usd": 10.0})
 	if err := c.st.Tx(context.Background(), func(r *store.Repo) error {
-		return c.svc.DeletePrice(context.Background(), r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": cost.UnitOutputMTok})
+		return c.svc.DeletePrice(context.Background(), r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(cost.UnitOutputMTok)})
 	}); err != nil {
 		t.Fatal(err)
 	}

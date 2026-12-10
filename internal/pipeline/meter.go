@@ -150,7 +150,7 @@ func (p *Pipeline) withSourceMeter(ctx context.Context, t store.Task, run store.
 }
 
 // unitMeterFor 回傳 ctx 中這個付費來源的計量；ctx 沒有計量（直接呼叫 runTranscript 的測試）時是 nil。
-func unitMeterFor(ctx context.Context, provider, model, unit string, customBase bool) *unitMeter {
+func unitMeterFor(ctx context.Context, provider, model string, unit cost.Unit, customBase bool) *unitMeter {
 	sm, _ := ctx.Value(sourceMeterKey{}).(*sourceMeter)
 	if sm == nil {
 		return nil

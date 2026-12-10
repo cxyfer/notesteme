@@ -147,8 +147,8 @@ func TestBetterEstimate(t *testing.T) {
 	}
 	// 刪掉單價：無法估算，回 nil。
 	err = c.st.Tx(ctx, func(r *store.Repo) error {
-		for _, unit := range []string{cost.UnitInputMTok, cost.UnitOutputMTok} {
-			if err := c.svc.DeletePrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit}); err != nil {
+		for _, unit := range []cost.Unit{cost.UnitInputMTok, cost.UnitOutputMTok} {
+			if err := c.svc.DeletePrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit)}); err != nil {
 				return err
 			}
 		}

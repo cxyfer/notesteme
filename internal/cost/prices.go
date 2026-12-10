@@ -8,20 +8,45 @@ package cost
 // PricesAsOf 是內建計價表最後一次對照 provider 公開價格的日期（YYYY-MM-DD）。
 const PricesAsOf = "2026-12-04"
 
+// Unit 是計價與成本帳本的單位分類（COST-R1、COST-R12）。
+type Unit string
+
+// Valid 回報 u 是否為合法的計價或帳本單位。
+func (u Unit) Valid() bool {
+	switch u {
+	case UnitTokens, UnitCredit, UnitAudioHour, UnitInputMTok, UnitOutputMTok:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidPriceUnit 回報 u 是否為單價表合法的計價單位（不含帳本彙總用的 tokens）。
+func (u Unit) ValidPriceUnit() bool {
+	switch u {
+	case UnitInputMTok, UnitOutputMTok, UnitAudioHour, UnitCredit:
+		return true
+	case UnitTokens:
+		return false
+	default:
+		return false
+	}
+}
+
 // UnitAudioHour 是以音訊長度（小時）計價的單位。
-const UnitAudioHour = "audio_hour"
+const UnitAudioHour Unit = "audio_hour"
 
 // UnitInputMTok、UnitOutputMTok 是以每百萬輸入、輸出 token 計價的單位（LLM）。
 const (
-	UnitInputMTok  = "input_mtok"
-	UnitOutputMTok = "output_mtok"
+	UnitInputMTok  Unit = "input_mtok"
+	UnitOutputMTok Unit = "output_mtok"
 )
 
 // Price 是一個 provider 的某個 model 在某種單位下的單價。
 type Price struct {
 	Provider   string
 	Model      string
-	Unit       string
+	Unit       Unit
 	USDPerUnit float64
 }
 
@@ -34,7 +59,7 @@ var builtin = []Price{
 }
 
 // Lookup 查詢內建單價；表中沒有（未知的 model 或單位）時 ok 為 false。
-func Lookup(provider, model, unit string) (Price, bool) {
+func Lookup(provider, model string, unit Unit) (Price, bool) {
 	for _, p := range builtin {
 		if p.Provider == provider && p.Model == model && p.Unit == unit {
 			return p, true

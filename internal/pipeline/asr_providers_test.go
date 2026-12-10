@@ -63,7 +63,7 @@ func TestOpenAICompatibleASRWiringCacheEstimateAndShadowing(t *testing.T) {
 
 	// 3. 設定 price_override 後，Estimate 與 EstimateRerun 使用該單價。
 	if err := r.st.Write().UpsertPriceOverride(ctx, store.PriceOverride{
-		Provider: "speaches", Model: "faster-whisper-small", UnitType: cost.UnitAudioHour, USDPerUnit: 0.12,
+		Provider: "speaches", Model: "faster-whisper-small", UnitType: string(cost.UnitAudioHour), USDPerUnit: 0.12,
 		CheckedAt: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC),
 	}); err != nil {
 		t.Fatal(err)

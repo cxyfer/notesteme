@@ -49,9 +49,9 @@ func newConformanceEnv(t *testing.T) *conformanceEnv {
 		if err != nil {
 			return err
 		}
-		for _, unit := range []string{cost.UnitInputMTok, cost.UnitOutputMTok} {
+		for _, unit := range []cost.Unit{cost.UnitInputMTok, cost.UnitOutputMTok} {
 			if err := r.UpsertPriceOverride(ctx, store.PriceOverride{
-				Provider: "anthropic", Model: "formal-model", UnitType: unit, USDPerUnit: 5.0, CheckedAt: clk.Now(),
+				Provider: "anthropic", Model: "formal-model", UnitType: string(unit), USDPerUnit: 5.0, CheckedAt: clk.Now(),
 			}); err != nil {
 				return err
 			}

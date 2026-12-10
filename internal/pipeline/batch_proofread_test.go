@@ -52,8 +52,8 @@ func newPrfBatchRig(t *testing.T, c prfBatchConfig) *prfBatchRig {
 	t.Cleanup(func() { _ = st.Close() })
 	svc := cost.New(clk, nil, cost.Options{})
 	err = st.Tx(ctx, func(r *store.Repo) error {
-		for unit, usd := range map[string]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
-			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit, "usd_per_unit": usd}); err != nil {
+		for unit, usd := range map[cost.Unit]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
+			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit), "usd_per_unit": usd}); err != nil {
 				return err
 			}
 		}

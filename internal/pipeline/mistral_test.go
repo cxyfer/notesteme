@@ -209,7 +209,7 @@ func TestMistralParamsAndEstimateAndMetering(t *testing.T) {
 	r.yt.info.Tracks = nil
 
 	if err := r.st.Write().UpsertPriceOverride(ctx, store.PriceOverride{
-		Provider: "voxtral", Model: "voxtral-mini-transcribe-3", UnitType: cost.UnitAudioHour, USDPerUnit: 0.20,
+		Provider: "voxtral", Model: "voxtral-mini-transcribe-3", UnitType: string(cost.UnitAudioHour), USDPerUnit: 0.20,
 		CheckedAt: time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC),
 	}); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestMistralParamsAndEstimateAndMetering(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("cost rows = %+v, err=%v", rows, err)
 	}
-	if rows[0].Provider != "voxtral" || rows[0].Model != "voxtral-mini-transcribe-3" || rows[0].UnitType != cost.UnitAudioHour || rows[0].State != "actual" {
+	if rows[0].Provider != "voxtral" || rows[0].Model != "voxtral-mini-transcribe-3" || cost.Unit(rows[0].UnitType) != cost.UnitAudioHour || rows[0].State != "actual" {
 		t.Errorf("cost row = %+v", rows[0])
 	}
 
@@ -282,8 +282,8 @@ func TestMistralShadowingBuiltinsEstimateAndRerun(t *testing.T) {
 	r.yt.info.Tracks = nil
 
 	for _, ov := range []store.PriceOverride{
-		{Provider: "groq", Model: "voxtral-mini-transcribe-3", UnitType: cost.UnitAudioHour, USDPerUnit: 0.40},
-		{Provider: "supadata", Model: "voxtral-mini-transcribe-3", UnitType: cost.UnitAudioHour, USDPerUnit: 0.60},
+		{Provider: "groq", Model: "voxtral-mini-transcribe-3", UnitType: string(cost.UnitAudioHour), USDPerUnit: 0.40},
+		{Provider: "supadata", Model: "voxtral-mini-transcribe-3", UnitType: string(cost.UnitAudioHour), USDPerUnit: 0.60},
 	} {
 		ov.CheckedAt = time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
 		if err := r.st.Write().UpsertPriceOverride(ctx, ov); err != nil {

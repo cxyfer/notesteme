@@ -203,8 +203,8 @@ func TestEstimateRerunUnpriced(t *testing.T) {
 	ctx := context.Background()
 	c := newCostRig(t, &costLLM{}, cost.Options{}, nil)
 	err := c.st.Tx(ctx, func(r *store.Repo) error {
-		for _, unit := range []string{cost.UnitInputMTok, cost.UnitOutputMTok} {
-			if err := c.svc.DeletePrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit}); err != nil {
+		for _, unit := range []cost.Unit{cost.UnitInputMTok, cost.UnitOutputMTok} {
+			if err := c.svc.DeletePrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit)}); err != nil {
 				return err
 			}
 		}
