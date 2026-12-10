@@ -22,7 +22,6 @@ import (
 	"github.com/cxyfer/notesteme/internal/apierr"
 	"github.com/cxyfer/notesteme/internal/auth"
 	"github.com/cxyfer/notesteme/internal/config"
-	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 )
@@ -224,7 +223,7 @@ func (rt *routes) upload(w http.ResponseWriter, r *http.Request, limit int64) {
 			writeError(w, r, parseFailure(pe))
 			return
 		}
-		if errors.Is(err, media.ErrNotMedia) {
+		if errors.Is(err, pipeline.ErrNotMedia) {
 			writeError(w, r, newError(http.StatusUnprocessableEntity, CodeUnsupportedMedia, "這個檔案沒有音訊或影片，無法新增。"))
 			return
 		}

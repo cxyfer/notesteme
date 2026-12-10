@@ -11,7 +11,6 @@ import (
 	"github.com/cxyfer/notesteme/internal/assstyle"
 	"github.com/cxyfer/notesteme/internal/auth"
 	"github.com/cxyfer/notesteme/internal/pipeline"
-	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 )
 
@@ -377,7 +376,7 @@ func (rt *routes) previewAssStyle(ctx context.Context, in *previewInput) (*huma.
 // mapPreviewErr 對應預覽的錯誤：item 欄位指定的影音不存在或範例文字超限是輸入錯誤 422；
 // ffmpeg 失敗已由 pipeline 包成 *UpstreamError（502），其餘交給 mapErr。
 func (rt *routes) mapPreviewErr(ctx context.Context, err error) error {
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, pipeline.ErrNotFound) {
 		return invalidInput("item：找不到這部影音。")
 	}
 	if errors.Is(err, pipeline.ErrInvalidSampleText) {

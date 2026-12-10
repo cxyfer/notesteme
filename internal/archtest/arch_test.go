@@ -194,31 +194,20 @@ func TestAPILowLevelRatchet(t *testing.T) {
 		modulePrefix + "internal/pathguard":   true,
 		modulePrefix + "internal/netguard":    true,
 	}
-	// 既有基線（單向棘輪：只減不增）
+	// 既有基線（單向棘輪：只減不增；internal/media 與 internal/netguard 已全數清除）
 	baseline := map[string]bool{
-		"agent.go -> internal/store":            true,
-		"api.go -> internal/pathguard":          true,
-		"api.go -> internal/queue":              true,
-		"api.go -> internal/store":              true,
-		"ass_styles.go -> internal/store":       true,
-		"batch.go -> internal/store":            true,
-		"channels.go -> internal/store":         true,
-		"costs.go -> internal/store":            true,
-		"digests.go -> internal/store":          true,
-		"glossaries.go -> internal/store":       true,
-		"importfile.go -> internal/pathguard":   true,
-		"items.go -> internal/store":            true,
-		"media.go -> internal/pathguard":        true,
-		"media_attach.go -> internal/media":     true,
-		"media_attach.go -> internal/pathguard": true,
-		"queue.go -> internal/queue":            true,
-		"resolve.go -> internal/netguard":       true,
-		"search.go -> internal/store":           true,
-		"subscriptions.go -> internal/store":    true,
-		"term_review.go -> internal/store":      true,
-		"tools.go -> internal/tools/ytdlp":      true,
-		"upload.go -> internal/media":           true,
-		"views.go -> internal/store":            true,
+		"api.go -> internal/pathguard":        true,
+		"api.go -> internal/queue":            true,
+		"api.go -> internal/store":            true,
+		"batch.go -> internal/store":          true,
+		"costs.go -> internal/store":          true,
+		"glossaries.go -> internal/store":     true,
+		"importfile.go -> internal/pathguard": true,
+		"items.go -> internal/store":          true,
+		"queue.go -> internal/queue":          true,
+		"search.go -> internal/store":         true,
+		"tools.go -> internal/tools/ytdlp":    true,
+		"views.go -> internal/store":          true,
 	}
 
 	apiDir := filepath.Join(repoRoot(t), "internal", "api")
@@ -284,5 +273,34 @@ func TestProfilePackagePurity(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("找不到 internal/profile 套件")
+	}
+}
+
+// TestPipelineSubdomainHierarchy 確保自 internal/pipeline 抽離的外圍子領域套件保持單向依賴，
+// 不可反向匯入 internal/pipeline、上層傳輸層或 Hub 套件。
+func TestPipelineSubdomainHierarchy(t *testing.T) {
+	subdomains := map[string]bool{
+		"internal/bundleops":  true,
+		"internal/estimate":   true,
+		"internal/playground": true,
+		"internal/profile":    true,
+	}
+	forbidden := []string{
+		modulePrefix + "internal/pipeline",
+		modulePrefix + "internal/api",
+		modulePrefix + "internal/app",
+		modulePrefix + "internal/cli",
+		modulePrefix + "internal/mcptools",
+	}
+	for _, p := range loadPackages(t) {
+		src := relPath(p.ImportPath)
+		if !subdomains[src] {
+			continue
+		}
+		for _, imp := range p.Imports {
+			if slices.Contains(forbidden, imp) || strings.HasPrefix(imp, modulePrefix+"internal/hub") {
+				t.Errorf("違反管線子領域分層：%s 不可反向匯入 %s", src, relPath(imp))
+			}
+		}
 	}
 }

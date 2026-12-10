@@ -9,7 +9,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/cxyfer/notesteme/internal/auth"
-	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subscription"
 )
 
@@ -98,7 +97,7 @@ func (h *subscriptionsAPI) mapErr(ctx context.Context, err error) error {
 		e := newError(http.StatusConflict, CodeDuplicateSubscription, dup.Error())
 		e.SubscriptionID = dup.SubscriptionID
 		return e
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, subscription.ErrNotFound):
 		return newError(http.StatusNotFound, CodeNotFound, "找不到這個訂閱。")
 	}
 	return h.rt.mapErr(ctx, err)

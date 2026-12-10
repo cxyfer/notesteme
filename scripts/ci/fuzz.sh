@@ -14,7 +14,7 @@ TOTAL="${FUZZ_TOTAL_SECONDS:-600}"
 # Tier 1：直接接觸不可信外部輸入（字幕、LLM、RSS、媒體、bundle、驗證／防護）的套件。
 is_tier1() {
   case "$1" in
-    ./internal/bundle|./internal/oidc|./internal/idtoken|./internal/notes|./internal/llm|\
+    ./internal/bundle|./internal/bundleops|./internal/oidc|./internal/idtoken|./internal/notes|./internal/llm|\
     ./internal/subtitle|./internal/pipeline|./internal/subscription|./internal/podcast|\
     ./internal/media|./internal/frames|./internal/auth|./internal/netguard|./internal/pathguard)
       return 0 ;;

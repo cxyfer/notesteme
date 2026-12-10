@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/source/groq"
 	"github.com/cxyfer/notesteme/internal/source/supadata"
 	"github.com/cxyfer/notesteme/internal/source/youtube"
@@ -81,7 +82,7 @@ func TestEstimateIgnoresUnreasonableDuration(t *testing.T) {
 func TestEstimateCapsPlaylist(t *testing.T) {
 	r, _, _ := estimateRig(t)
 	var entries []youtube.PlaylistEntry
-	for i := range maxEstimateItems + 1 {
+	for i := range estimate.MaxItems + 1 {
 		entries = append(entries, youtube.PlaylistEntry{ID: fmt.Sprintf("v%010d", i), Title: fmt.Sprint(i)})
 	}
 	r.yt.playlist = entries
@@ -89,7 +90,7 @@ func TestEstimateCapsPlaylist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(est.Items) != maxEstimateItems || r.yt.probes != maxEstimateItems || !hasTopNote(est, fmt.Sprintf("只估算前 %d 部", maxEstimateItems)) {
+	if len(est.Items) != estimate.MaxItems || r.yt.probes != estimate.MaxItems || !hasTopNote(est, fmt.Sprintf("只估算前 %d 部", estimate.MaxItems)) {
 		t.Errorf("items = %d、probes = %d、notes = %v", len(est.Items), r.yt.probes, est.Notes)
 	}
 	r.noWrites()
@@ -97,9 +98,9 @@ func TestEstimateCapsPlaylist(t *testing.T) {
 
 // 估價的總時間用完時，還沒輪到的影音不再 Probe，標為未知；全部都失敗時頂層 notes 也說明。
 func TestEstimateBudgetExhausted(t *testing.T) {
-	old := estimateBudget
-	estimateBudget = 0
-	t.Cleanup(func() { estimateBudget = old })
+	old := estimate.Budget
+	estimate.Budget = 0
+	t.Cleanup(func() { estimate.Budget = old })
 	r, _, _ := estimateRig(t)
 	r.yt.playlist = threeVideos()
 	est, err := r.estimate(IngestRequest{URL: playlistURL})
@@ -149,7 +150,7 @@ func TestEstimateSkipsSupadataWithoutStoredKey(t *testing.T) {
 		t.Fatalf("est = %+v, %v", est, err)
 	}
 	it := est.Items[0]
-	if srcOf(it) != "groq" || !near(it.ASRUSD, roundUSD(600.0/3600*0.04)) || !hasNote(it, "已略過 supadata：沒有設定 API key。") {
+	if srcOf(it) != "groq" || !near(it.ASRUSD, estimate.RoundUSD(600.0/3600*0.04)) || !hasNote(it, "已略過 supadata：沒有設定 API key。") {
 		t.Errorf("item = %+v", it)
 	}
 }

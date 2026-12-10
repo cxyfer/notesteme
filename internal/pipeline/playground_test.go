@@ -247,12 +247,17 @@ func TestPlaygroundRateLimited(t *testing.T) {
 func TestPlaygroundConcurrencyCap(t *testing.T) {
 	fake := &chunkLLM{behave: map[int]string{}}
 	r, it := newLLMRig(t, fake)
+	releases := make([]func(), 0, maxPlaygrounds)
 	for range maxPlaygrounds {
-		playgroundSlots <- struct{}{}
+		rel, err := playgroundSlots.Acquire()
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, rel)
 	}
 	_, err := r.p.Playground(context.Background(), playgroundReq(it))
-	for range maxPlaygrounds {
-		<-playgroundSlots
+	for _, rel := range releases {
+		rel()
 	}
 	var ce *errclass.Error
 	if !errors.As(err, &ce) || ce.Class != errclass.ClassWait {
@@ -261,8 +266,19 @@ func TestPlaygroundConcurrencyCap(t *testing.T) {
 	if _, err := r.p.Playground(context.Background(), playgroundReq(it)); err != nil {
 		t.Fatalf("名額歸還之後：%v", err)
 	}
-	if len(playgroundSlots) != 0 {
-		t.Errorf("試跑結束後名額沒有歸還：%d", len(playgroundSlots))
+	// 確認試跑結束後全部名額皆已歸還（可再度完整取得 maxPlaygrounds 個名額）。
+	recheck := make([]func(), 0, maxPlaygrounds)
+	defer func() {
+		for _, rel := range recheck {
+			rel()
+		}
+	}()
+	for range maxPlaygrounds {
+		rel, err := playgroundSlots.Acquire()
+		if err != nil {
+			t.Fatalf("試跑結束後名額沒有完全歸還：%v", err)
+		}
+		recheck = append(recheck, rel)
 	}
 }
 

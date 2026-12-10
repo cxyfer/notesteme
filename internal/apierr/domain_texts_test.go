@@ -24,6 +24,7 @@ var domainTextTargets = map[string]string{
 	"pipeline:UpstreamError":       "Msg",
 	"pipeline:PolicyError":         "Msg",
 	"pipeline:BundleConflictError": "Message",
+	"bundleops:ConflictError":      "Message",
 	"prompts:InvalidError":         "Msg",
 	"assstyle:InvalidError":        "Msg",
 	"subscription:URLError":        "Message",
