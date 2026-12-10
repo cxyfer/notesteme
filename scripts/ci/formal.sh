@@ -3,13 +3,19 @@
 set -euo pipefail
 
 QUINT_VERSION="${QUINT_VERSION:-0.35.0}"
+QUINT_BACKEND="${QUINT_BACKEND:-typescript}"
+QUINT_TEST_SAMPLES="${QUINT_TEST_SAMPLES:-200}"
 QUINT_SAMPLES="${QUINT_SAMPLES:-2000}"
 QUINT_STEPS="${QUINT_STEPS:-25}"
 
-echo "=== [1/4] Quint 協定模型型別檢查、單元軌跡與不變量模擬（formal/pipeline_protocol.qnt）"
+echo "=== [1/4] Quint 協定模型型別檢查、單元軌跡與不變量模擬（formal/pipeline_protocol.qnt, backend=${QUINT_BACKEND}）"
 npx --yes "@informalsystems/quint@${QUINT_VERSION}" typecheck formal/pipeline_protocol.qnt
-npx --yes "@informalsystems/quint@${QUINT_VERSION}" test formal/pipeline_protocol.qnt
+npx --yes "@informalsystems/quint@${QUINT_VERSION}" test \
+  --backend="${QUINT_BACKEND}" \
+  --max-samples="${QUINT_TEST_SAMPLES}" \
+  formal/pipeline_protocol.qnt
 npx --yes "@informalsystems/quint@${QUINT_VERSION}" run \
+  --backend="${QUINT_BACKEND}" \
   --invariant=invAll \
   --max-samples="${QUINT_SAMPLES}" \
   --max-steps="${QUINT_STEPS}" \
