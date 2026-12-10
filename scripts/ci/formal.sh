@@ -32,6 +32,7 @@ fi
 echo "=== [4/4] Go 模型軌跡一致測試與 -tags=invariant_panic 契約測試"
 go test -count=1 -tags=invariant_panic ./internal/invariant
 go test -count=1 -tags=invariant_panic -run 'TestFormalConformance' ./internal/pipeline
+go test -count=1 -tags=invariant_panic -run 'TestLockOrder|TestPeriodicCancel' ./internal/worker
 go test -count=1 -tags=invariant_panic -run 'TestModel|TestStageState' ./internal/store ./internal/queue ./internal/cost
 
 echo "OK  formal verification（Quint + Z3 + Go conformance/invariants 全數通過）"
