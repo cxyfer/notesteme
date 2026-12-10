@@ -238,6 +238,8 @@ func (m *unitMeter) supadataMeter(credits float64) supadata.Meter {
 	}
 	return supadata.Meter{
 		Before: func(ctx context.Context) error { return m.before(ctx, credits) },
-		After:  func(ctx context.Context, b supadata.Billing) { m.after(ctx, cost.Outcome(b.Outcome), b.Credits, b.Reported) },
+		After: func(ctx context.Context, b supadata.Billing) {
+			m.after(ctx, cost.Outcome(b.Outcome), b.Credits, b.Reported)
+		},
 	}
 }
