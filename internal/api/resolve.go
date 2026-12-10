@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cxyfer/notesteme/internal/auth"
-	"github.com/cxyfer/notesteme/internal/netguard"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 )
 
@@ -81,13 +80,15 @@ func policyError(err error) *Error {
 	if !errors.As(err, &pe) {
 		return nil
 	}
-	code := CodeBlockedAddress
-	switch {
-	case errors.Is(pe.Err, netguard.ErrTooManyRedirects):
+	var code string
+	switch pe.Kind() {
+	case pipeline.PolicyBlockedAddress:
+		code = CodeBlockedAddress
+	case pipeline.PolicyTooManyRedirects:
 		code = CodeTooManyRedirects
-	case errors.Is(pe.Err, netguard.ErrTooLarge):
+	case pipeline.PolicyResponseTooLarge:
 		code = CodeResponseTooLarge
-	case errors.Is(pe.Err, netguard.ErrUnsupportedScheme):
+	case pipeline.PolicyUnsupportedScheme:
 		code = CodeUnsupportedScheme
 	}
 	return newError(http.StatusUnprocessableEntity, code, pe.Msg)

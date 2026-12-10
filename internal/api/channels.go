@@ -9,7 +9,6 @@ import (
 
 	"github.com/cxyfer/notesteme/internal/auth"
 	"github.com/cxyfer/notesteme/internal/pipeline"
-	"github.com/cxyfer/notesteme/internal/store"
 )
 
 // 這個檔案是頻道層的覆寫（PRF-R8，D14，M2 S1/S2 設計第 6.3 節）：讀取用 read，修改用 admin。
@@ -120,7 +119,7 @@ func (h *channelsAPI) patch(ctx context.Context, in *patchChannelOverridesInput)
 
 // mapChannelErr 同 mapErr，只是頻道（UUID）找不到時的訊息是頻道，不是影音。
 func (h *channelsAPI) mapChannelErr(ctx context.Context, err error) error {
-	if errors.Is(err, store.ErrNotFound) {
+	if errors.Is(err, pipeline.ErrNotFound) {
 		return newError(http.StatusNotFound, CodeNotFound, "找不到這個頻道。")
 	}
 	return h.rt.mapErr(ctx, err)
