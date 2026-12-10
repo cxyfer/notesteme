@@ -10,13 +10,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/cxyfer/notesteme/internal/bundle"
+	"github.com/cxyfer/notesteme/internal/bundleops"
 	"github.com/cxyfer/notesteme/internal/frames"
 	"github.com/cxyfer/notesteme/internal/notes"
 	"github.com/cxyfer/notesteme/internal/source"
@@ -26,43 +25,26 @@ import (
 )
 
 // 這個檔案是 bundle 的匯入（BND-R3～R9）：bundle 是不可信的輸入。
-// 結構、大小、manifest 與雜湊由 internal/bundle 驗證（BND-R4～R7），內容再以產品自己的解碼器解析並重新編碼，
-// 檔案先寫到 <data>/tmp/import-<uuid>/，全部準備好才搬進 artifacts 並在一個交易中寫入 DB；任何一步失敗都不留下東西。
+// 結構、大小、manifest 與雜湊由 internal/bundle 驗證，衝突規則與 provenance 改寫委派給 internal/bundleops，
+// 內容再以產品自己的解碼器解析並重新編碼，全部準備好才搬進 artifacts 並在一個交易中寫入 DB；任何一步失敗都不留下東西。
 
 // ExecutorImport 是匯入的產出在 stage_runs 的 executor（BND-R8）。
-const ExecutorImport = "import"
+const ExecutorImport = bundleops.ExecutorImport
 
 // BND-R9 的錯誤代碼。
 const (
-	CodeBundleItemExists  = "bundle_item_exists"
-	CodeBundleItemInTrash = "bundle_item_in_trash"
+	CodeBundleItemExists  = bundleops.CodeBundleItemExists
+	CodeBundleItemInTrash = bundleops.CodeBundleItemInTrash
 )
 
 // BundleConflictError 是影音已經存在或在垃圾桶中（BND-R9，409）。
-type BundleConflictError struct {
-	Code    string
-	Message string
-	// ItemID 是已存在的影音（只有 bundle_item_exists 才有；垃圾桶中的影音不回傳 ID）。
-	ItemID string
-}
-
-func (e *BundleConflictError) Error() string { return e.Message }
+type BundleConflictError = bundleops.ConflictError
 
 // BundleImportRequest 是匯入的請求。
-type BundleImportRequest struct {
-	Data   []byte
-	Limits bundle.Limits
-	// AddVersions 是 on_existing=add_versions：影音已經存在時把產出加成新版本（BND-R9）。
-	AddVersions bool
-}
+type BundleImportRequest = bundleops.ImportRequest
 
 // BundleImportResult 是匯入的結果（BND-R3：{item: {id, ref, title}, imported, skipped}）。
-type BundleImportResult struct {
-	Item     store.Item
-	Ref      string
-	Imported int
-	Skipped  int
-}
+type BundleImportResult = bundleops.ImportResult
 
 // bundleImportSlot 讓匯入一次只做一個：bundle 與解壓後的內容都在記憶體中（最多 max_upload_bytes + max_total_bytes）。
 var bundleImportSlot = make(chan struct{}, 1)
@@ -84,50 +66,6 @@ type preparedArtifact struct {
 	skip       bool
 }
 
-// stageForArtifact 是產出對應的步驟（BND-R8）；edited 沒有對應的步驟。
-func stageForArtifact(kind, variant string) string {
-	switch kind {
-	case "transcript":
-		switch subtitle.Variant(variant) {
-		case subtitle.VariantSource:
-			return StageTranscript
-		case subtitle.VariantNormalized:
-			return StageNormalize
-		case subtitle.VariantSegmented:
-			return StageSegment
-		case subtitle.VariantCorrected:
-			return StageCorrect
-		case subtitle.VariantTranslated:
-			return StageTranslate
-		case subtitle.VariantProofread:
-			return StageProofread
-		case subtitle.VariantEdited:
-			return ""
-		}
-		return ""
-	case KindNote:
-		return StageNote
-	case KindChapters:
-		return StageChapters
-	case KindSponsorSegments:
-		return StageSponsorBlock
-	case KindFrames:
-		return StageFrames
-	}
-	return ""
-}
-
-func bundleInvalid(entry, format string, args ...any) *bundle.Error {
-	s := bundle.ShowEntry(entry)
-	return &bundle.Error{Code: bundle.CodeInvalid, Entry: s, Message: fmt.Sprintf(format, append([]any{s}, args...)...)}
-}
-
-func errContent(path, what string) *bundle.Error {
-	return bundleInvalid(path, "bundle 中的檔案「%s」不是有效的%s，已拒絕匯入。", what)
-}
-
-var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 // ImportBundle 匯入 bundle（BND-R3～R9）。錯誤：*bundle.Error（422）、*BundleConflictError（409）、ctx 取消。
 func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (BundleImportResult, error) {
 	select {
@@ -141,13 +79,8 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 		return BundleImportResult{}, err
 	}
 	m := b.Manifest
-	if isFilePlatform(m.Item.Platform) && !sha256Pattern.MatchString(m.Item.ExternalID) {
-		return BundleImportResult{}, &bundle.Error{Code: bundle.CodeInvalid, Entry: bundle.ManifestName, Path: "item.external_id",
-			Message: "manifest.json 不符合格式：item.external_id：本機影音必須是內容的 sha256。"}
-	}
-	if m.Item.Platform == source.PlatformBilibili && m.Item.Part < 1 {
-		return BundleImportResult{}, &bundle.Error{Code: bundle.CodeInvalid, Entry: bundle.ManifestName, Path: "item.part",
-			Message: "manifest.json 不符合格式：item.part：Bilibili 影片必須有分P。"}
+	if err := bundleops.ValidateManifestItem(m.Item); err != nil {
+		return BundleImportResult{}, err
 	}
 	// 先以產品的解碼器解析產出，拒絕沒有被引用的檔案與超過擷取畫面尺寸的圖片，再做圖片的結構檢查；
 	// 完整解碼只在 placeArtifacts 產生縮圖時（BND 待決問題 N25）。
@@ -166,7 +99,7 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 	if err != nil {
 		return BundleImportResult{}, err
 	}
-	if err := bundleConflict(existing, found, req.AddVersions); err != nil {
+	if err := bundleops.Conflict(existing, found, req.AddVersions); err != nil {
 		return BundleImportResult{}, err
 	}
 	itemID := store.NewID()
@@ -213,12 +146,12 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 		if err != nil {
 			return err
 		}
-		if err := bundleConflict(cur, ok, req.AddVersions); err != nil {
+		if err := bundleops.Conflict(cur, ok, req.AddVersions); err != nil {
 			return err
 		}
 		if ok != found || (ok && cur.ID != itemID) {
 			// 檢查之後有人新增了同一部影音：依現在的狀態回報，請使用者重新匯入。
-			return existsConflict(cur)
+			return bundleops.ExistsConflict(cur)
 		}
 		if err := p.validateComposedIn(ctx, r, plan.eff); err != nil {
 			return err
@@ -244,7 +177,7 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 				res.Skipped++
 				continue
 			}
-			prov, err := importProvenance(a.src.Provenance, m.CreatedBy, bundleSHA, now)
+			prov, err := bundleops.ImportProvenance(a.src.Provenance, m.CreatedBy, bundleSHA, now)
 			if err != nil {
 				return err
 			}
@@ -263,7 +196,7 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 				return err
 			}
 			res.Imported++
-			if st := stageForArtifact(a.kind, a.variant); st != "" {
+			if st := bundleops.StageForArtifact(a.kind, a.variant); st != "" {
 				stageArt[st] = ins.ID
 			}
 		}
@@ -301,37 +234,6 @@ func (p *Pipeline) ImportBundle(ctx context.Context, req BundleImportRequest) (B
 	return res, nil
 }
 
-func existsMessage(ref string) string {
-	return fmt.Sprintf("這部影音已在媒體庫中（%s）。要把 bundle 的產出加成新版本，請加上 on_existing=add_versions。", ref)
-}
-
-// existsConflict 是 bundle_item_exists：帶已存在的影音 ID，client 可以連到它。
-// it 在垃圾桶中時改回 bundle_item_in_trash（不帶 ID）；ID 是空的（競態下讀不到）時省略。
-func existsConflict(it store.Item) *BundleConflictError {
-	if it.DeletedAt != nil {
-		return trashConflict()
-	}
-	return &BundleConflictError{Code: CodeBundleItemExists, Message: existsMessage(source.Ref(it.Platform, it.ExternalID, it.Part)), ItemID: it.ID}
-}
-
-func trashConflict() *BundleConflictError {
-	return &BundleConflictError{Code: CodeBundleItemInTrash, Message: "這部影音在垃圾桶中。請先還原或永久刪除後再匯入。"}
-}
-
-// bundleConflict 依 BND-R9 判斷能不能匯入到既有的影音。
-func bundleConflict(it store.Item, found, addVersions bool) error {
-	if !found {
-		return nil
-	}
-	if it.DeletedAt != nil {
-		return trashConflict()
-	}
-	if !addVersions {
-		return existsConflict(it)
-	}
-	return nil
-}
-
 // bundleTarget 找 bundle 對應的既有影音（含垃圾桶中的）：以 (platform, external_id, part) 比對；
 // 本機影音的 external_id 是內容的 sha256，改以 content_sha256 比對（BND-R2、R9）。
 func (p *Pipeline) bundleTarget(ctx context.Context, r *store.Repo, mi bundle.Item) (store.Item, bool, error) {
@@ -361,8 +263,8 @@ func (p *Pipeline) createBundleItem(ctx context.Context, r *store.Repo, id strin
 	}
 	if isFilePlatform(mi.Platform) {
 		// 本機影音與純字幕檔：key 是檔名（撞名時加 -2、-3），內容的 sha256 記在 content_sha256；沒有媒體檔（BND N8）。
-		name := baseName(mi.SourceName)
-		if !validLocalName(name) {
+		name := bundleops.BaseName(mi.SourceName)
+		if !bundleops.ValidLocalName(name) {
 			name = mi.ExternalID
 		}
 		key, err := uniqueKeyForPlatform(ctx, r, mi.Platform, name, "")
@@ -382,7 +284,7 @@ func (p *Pipeline) createBundleItem(ctx context.Context, r *store.Repo, id strin
 		return store.Item{}, err
 	}
 	if !created {
-		return store.Item{}, existsConflict(it)
+		return store.Item{}, bundleops.ExistsConflict(it)
 	}
 	meta := store.ItemMeta{Title: mi.Title, Availability: mi.Availability, OriginalLang: mi.OriginalLang}
 	if mi.OriginalLang != "" {
@@ -392,7 +294,7 @@ func (p *Pipeline) createBundleItem(ctx context.Context, r *store.Repo, id strin
 		d := int(*mi.DurationS)
 		meta.DurationS = &d
 	}
-	if t, ok := parseBundleDate(mi.PublishedAt); ok {
+	if t, ok := bundleops.ParseDate(mi.PublishedAt); ok {
 		meta.PublishedAt = &t
 	}
 	if mi.Channel.ExternalID != "" && !isFilePlatform(mi.Platform) {
@@ -406,79 +308,6 @@ func (p *Pipeline) createBundleItem(ctx context.Context, r *store.Repo, id strin
 		return store.Item{}, err
 	}
 	return r.ItemByID(ctx, it.ID)
-}
-
-// validLocalName 檢查 source_name 能不能當成本機影音的 key（不含路徑分隔字元與控制字元）。
-func validLocalName(s string) bool {
-	if s == "" || s == "." || s == ".." || len(s) > 255 || !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' {
-			return false
-		}
-	}
-	return true
-}
-
-func parseBundleDate(s string) (time.Time, bool) {
-	if s == "" {
-		return time.Time{}, false
-	}
-	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t.UTC(), true
-		}
-	}
-	return time.Time{}, false
-}
-
-// importProvenance 保留原本的來源紀錄，加上 imported_from 與 verified: false；executor 是 agent 時加上 model_verified: false（BND-R8）。
-// bundle 自帶的同名欄位一律被覆寫。
-func importProvenance(raw json.RawMessage, by bundle.CreatedBy, bundleSHA string, now time.Time) (json.RawMessage, error) {
-	obj := map[string]json.RawMessage{}
-	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
-		obj = map[string]json.RawMessage{}
-	}
-	set := func(k string, v any) error {
-		b, err := json.Marshal(v)
-		obj[k] = b
-		return err
-	}
-	if err := set("imported_from", map[string]string{"instance_id": by.InstanceID, "app_version": by.AppVersion,
-		"bundle_sha256": bundleSHA, "imported_at": now.Format(time.RFC3339)}); err != nil {
-		return nil, err
-	}
-	if err := set("verified", false); err != nil {
-		return nil, err
-	}
-	var executor string
-	if e, ok := obj["executor"]; ok {
-		_ = json.Unmarshal(e, &executor)
-	}
-	// bundle 自稱 executor: hub 不可信：分享時 hub 來源可以略過「需要登入」的檢查並帶上 hub_origin（HSHR-R4、R6），
-	// 所以改成 import，原本的值與 hub_origin 改名保留（BND 待決問題 N27）。
-	if executor == SourceHub {
-		executor = ExecutorImport
-		if err := set("executor", ExecutorImport); err != nil {
-			return nil, err
-		}
-		if err := set("imported_executor", SourceHub); err != nil {
-			return nil, err
-		}
-		if o, ok := obj["hub_origin"]; ok {
-			obj["imported_hub_origin"] = o
-			delete(obj, "hub_origin")
-		}
-	}
-	if executor == ExecutorAgent {
-		if err := set("model_verified", false); err != nil {
-			return nil, err
-		}
-	} else {
-		delete(obj, "model_verified")
-	}
-	return json.Marshal(obj)
 }
 
 func artifactRel(itemID, artID string) string {
@@ -521,7 +350,7 @@ func prepareArtifacts(b *bundle.Bundle) ([]preparedArtifact, error) {
 		}
 		key := pa.kind + "\x00" + pa.variant + "\x00" + strings.ToLower(pa.lang)
 		if other, dup := groups[key]; dup {
-			return nil, bundleInvalid(a.Path, "bundle 中的檔案「%s」與「%s」是同一種產出（種類、變體與語言都相同），已拒絕匯入。", bundle.ShowEntry(other))
+			return nil, bundleops.Invalid(a.Path, "bundle 中的檔案「%s」與「%s」是同一種產出（種類、變體與語言都相同），已拒絕匯入。", bundle.ShowEntry(other))
 		}
 		groups[key] = a.Path
 		pa.sha = sha256Hex(pa.data)
@@ -529,7 +358,7 @@ func prepareArtifacts(b *bundle.Bundle) ([]preparedArtifact, error) {
 	}
 	for _, p := range b.Paths() {
 		if !used[p] {
-			return nil, bundleInvalid(p, "bundle 中的檔案「%s」沒有被任何產出引用，已拒絕匯入。")
+			return nil, bundleops.Invalid(p, "bundle 中的檔案「%s」沒有被任何產出引用，已拒絕匯入。")
 		}
 	}
 	return out, nil
@@ -538,14 +367,14 @@ func prepareArtifacts(b *bundle.Bundle) ([]preparedArtifact, error) {
 func (pa *preparedArtifact) prepareTranscript(data []byte) error {
 	tr, err := subtitle.DecodeCuesJSON(bytes.NewReader(data))
 	if err != nil {
-		return errContent(pa.src.Path, " notesteme-cues+json 字幕")
+		return bundleops.ErrContent(pa.src.Path, " notesteme-cues+json 字幕")
 	}
 	if !subtitle.Variant(pa.src.Variant).Valid() {
-		return errContent(pa.src.Path, " notesteme-cues+json 字幕")
+		return bundleops.ErrContent(pa.src.Path, " notesteme-cues+json 字幕")
 	}
 	for i := range tr.Cues {
 		if !utf8.ValidString(tr.Cues[i].Text) {
-			return errContent(pa.src.Path, " notesteme-cues+json 字幕")
+			return bundleops.ErrContent(pa.src.Path, " notesteme-cues+json 字幕")
 		}
 		if tr.Cues[i].Timing == "" {
 			tr.Cues[i].Timing = subtitle.TimingSource
@@ -562,7 +391,7 @@ func (pa *preparedArtifact) prepareTranscript(data []byte) error {
 
 func (pa *preparedArtifact) prepareNote(data []byte) error {
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return errContent(pa.src.Path, " UTF-8 筆記")
+		return bundleops.ErrContent(pa.src.Path, " UTF-8 筆記")
 	}
 	md := string(data)
 	front, _ := notes.ParseFrontmatter(md)
@@ -585,7 +414,7 @@ func (pa *preparedArtifact) prepareJSON(data []byte, newDoc func() any, check fu
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(doc); err != nil || dec.More() || !check(doc) {
-		return errContent(pa.src.Path, what)
+		return bundleops.ErrContent(pa.src.Path, what)
 	}
 	body, err := json.Marshal(doc)
 	if err != nil {
@@ -595,16 +424,13 @@ func (pa *preparedArtifact) prepareJSON(data []byte, newDoc func() any, check fu
 	return nil
 }
 
-// maxTimeMS 是匯入的時間上限（一週），避免不合理的時間值。
-const maxTimeMS = 7 * 24 * 3600 * 1000
-
 func validChapters(v any) bool {
 	c := v.(*Chapters)
 	if c.Chapters == nil {
 		c.Chapters = []Chapter{}
 	}
 	for _, ch := range c.Chapters {
-		if ch.StartMS < 0 || ch.EndMS < ch.StartMS || ch.EndMS > maxTimeMS || ch.Cue < 0 ||
+		if ch.StartMS < 0 || ch.EndMS < ch.StartMS || ch.EndMS > bundleops.MaxTimeMS || ch.Cue < 0 ||
 			!utf8.ValidString(ch.Title) || utf8.RuneCountInString(ch.Title) > 500 {
 			return false
 		}
@@ -618,7 +444,7 @@ func validSponsor(v any) bool {
 		d.Segments = []sponsorblock.Segment{}
 	}
 	for _, s := range d.Segments {
-		if s.StartMS < 0 || s.EndMS < s.StartMS || s.EndMS > maxTimeMS || len(s.Category) > 64 || len(s.UUID) > 128 ||
+		if s.StartMS < 0 || s.EndMS < s.StartMS || s.EndMS > bundleops.MaxTimeMS || len(s.Category) > 64 || len(s.UUID) > 128 ||
 			!utf8.ValidString(s.Category) || !utf8.ValidString(s.UUID) {
 			return false
 		}
@@ -634,7 +460,7 @@ func (pa *preparedArtifact) prepareFrames(b *bundle.Bundle, used map[string]bool
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&man); err != nil || dec.More() {
-		return errContent(pa.src.Path, " frames JSON")
+		return bundleops.ErrContent(pa.src.Path, " frames JSON")
 	}
 	seenN := map[int]bool{}
 	imgs := map[int][]byte{}
@@ -644,22 +470,22 @@ func (pa *preparedArtifact) prepareFrames(b *bundle.Bundle, used map[string]bool
 		if !c.Selected {
 			continue
 		}
-		if c.N < 1 || c.N > maxBundleFrame || seenN[c.N] || c.AtMS < 0 || c.AtMS > maxTimeMS ||
+		if c.N < 1 || c.N > bundleops.MaxBundleFrame || seenN[c.N] || c.AtMS < 0 || c.AtMS > bundleops.MaxTimeMS ||
 			!utf8.ValidString(c.Caption) || !utf8.ValidString(c.Chapter) || len(c.Caption) > 4096 || len(c.Chapter) > 2048 {
-			return errContent(pa.src.Path, " frames JSON")
+			return bundleops.ErrContent(pa.src.Path, " frames JSON")
 		}
-		img := bundle.ArtifactsDir + bundleFrameName(strings.ToLower(pa.src.ID), c.N)
+		img := bundle.ArtifactsDir + bundleops.FrameName(strings.ToLower(pa.src.ID), c.N)
 		jpg, ok := b.File(img)
 		if !ok {
-			img = bundle.ArtifactsDir + bundleFrameName(pa.src.ID, c.N)
+			img = bundle.ArtifactsDir + bundleops.FrameName(pa.src.ID, c.N)
 			jpg, ok = b.File(img)
 		}
 		if !ok {
-			return bundleInvalid(pa.src.Path, "bundle 中的檔案「%s」選中的畫面 %d 沒有圖片，已拒絕匯入。", c.N)
+			return bundleops.Invalid(pa.src.Path, "bundle 中的檔案「%s」選中的畫面 %d 沒有圖片，已拒絕匯入。", c.N)
 		}
 		// 擷取畫面的解碼上限（frames.MaxDecodePixels）比 bundle 的單張上限小：在這裡先擋，否則縮圖時才失敗。
 		if px, ok := bundle.JPEGPixels(jpg); !ok || px > frames.MaxDecodePixels {
-			return errContent(img, " JPEG 圖片")
+			return bundleops.ErrContent(img, " JPEG 圖片")
 		}
 		used[img] = true
 		seenN[c.N] = true
@@ -694,7 +520,7 @@ func (p *Pipeline) placeArtifacts(ctx context.Context, tmp, itemID string, arts 
 			continue
 		}
 		f := filepath.Join(tmp, fmt.Sprintf("%04d.json", i))
-		if err := writeFileSync(f, a.data); err != nil {
+		if err := bundleops.WriteFileSync(f, a.data); err != nil {
 			return nil, err
 		}
 		moves = append(moves, move{f, filepath.Join(p.dataDir, filepath.FromSlash(artifactRel(itemID, a.id)))})
@@ -708,7 +534,7 @@ func (p *Pipeline) placeArtifacts(ctx context.Context, tmp, itemID string, arts 
 					return nil, err
 				}
 				full := filepath.Join(dir, frameFile(n))
-				if err := writeFileSync(full, jpg); err != nil {
+				if err := bundleops.WriteFileSync(full, jpg); err != nil {
 					return nil, err
 				}
 				if err := writeThumb(full, filepath.Join(dir, frameThumb(n))); err != nil {
@@ -716,7 +542,7 @@ func (p *Pipeline) placeArtifacts(ctx context.Context, tmp, itemID string, arts 
 					if errors.As(err, &fe) {
 						return nil, err
 					}
-					return nil, errContent(a.framePaths[n], " JPEG 圖片")
+					return nil, bundleops.ErrContent(a.framePaths[n], " JPEG 圖片")
 				}
 			}
 			moves = append(moves, move{dir, framesDir(p.dataDir, itemID, a.id)})
@@ -733,20 +559,4 @@ func (p *Pipeline) placeArtifacts(ctx context.Context, tmp, itemID string, arts 
 		placed = append(placed, mv.to)
 	}
 	return placed, nil
-}
-
-func writeFileSync(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
 }

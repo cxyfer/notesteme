@@ -16,6 +16,7 @@ SPECS=(
   "./internal/pathguard"
   "./internal/cost"
   "./internal/bundle"
+  "./internal/bundleops"
   "./internal/notes"
   "./internal/vault"
   "./internal/hub/hubauth:70"
