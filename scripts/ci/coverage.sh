@@ -18,6 +18,7 @@ SPECS=(
   "./internal/bundle"
   "./internal/bundleops"
   "./internal/estimate"
+  "./internal/playground"
   "./internal/notes"
   "./internal/vault"
   "./internal/hub/hubauth:70"

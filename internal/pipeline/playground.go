@@ -8,11 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/langtag"
 	"github.com/cxyfer/notesteme/internal/llm"
-	"github.com/cxyfer/notesteme/internal/output"
+	"github.com/cxyfer/notesteme/internal/playground"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
@@ -28,66 +27,30 @@ import (
 
 const (
 	// MaxPlaygroundCues 是一次試跑的字幕句數上限：避免一次花太多錢（超過回 422）。
-	MaxPlaygroundCues = 200
+	MaxPlaygroundCues = playground.MaxCues
 	// playgroundTimeout 是一次試跑（含所有 chunk 與驗證重試）的時間上限。
-	playgroundTimeout = 3 * time.Minute
+	playgroundTimeout = playground.Timeout
 	// maxPlaygrounds 是同時進行的試跑數上限；超過時請稍後再試（429）。
-	maxPlaygrounds = 2
+	maxPlaygrounds = playground.MaxConcurrent
 )
 
 // playgroundSlots 讓同時進行的試跑不超過 maxPlaygrounds（跨請求共用）。
-var playgroundSlots = make(chan struct{}, maxPlaygrounds)
+var playgroundSlots = playground.NewSlots(maxPlaygrounds)
 
-// PlaygroundRequest 是一次試跑的請求。
-type PlaygroundRequest struct {
-	// Prompt 是 prompt 引用（"<id>"、"<id>@default"、"<id>@<N>"）；它的類型決定要跑哪個步驟。
-	Prompt string
-	// Item 是影音 ID 或短代號（例如 yt:abc123xxxxx）。
-	Item string
-	// FromMS、ToMS 是字幕範圍（毫秒）：開始時間在 [FromMS, ToMS) 的句子。
-	FromMS, ToMS int64
-	Provider     string
-	Model        string
-	// TargetLang 是選填的目標語言（BCP-47，只用於 translate 與 proofread；未指定時由 prompt 或設定推斷）。
-	TargetLang string
-}
-
-// PlaygroundCue 是試跑輸出的一句。
-type PlaygroundCue struct {
-	Index   int    `json:"index"`
-	StartMS int64  `json:"start_ms"`
-	EndMS   int64  `json:"end_ms"`
-	Text    string `json:"text"`
-	// Original 是輸入的同一句（correct、translate、proofread 才有；segment 省略）。
-	Original string `json:"original,omitempty"`
-	// Reflection 是模型在反思潤飾中記下的理由（僅在啟用 reflect 時出現）。
-	Reflection string `json:"reflection,omitempty"`
-}
-
-// PlaygroundResult 是試跑的結果。
-type PlaygroundResult struct {
-	// Stage 是跑的步驟（由 prompt 的類型決定）。
-	Stage string
-	// Prompt 是實際解析到的版本。
-	Prompt ResolvedPrompt
-	// Input 是範圍內送出的句數。
-	Inputs int
-	Output []PlaygroundCue
-	// Passed 為 false 代表至少一個 chunk 驗證重試用盡（Output 中那段是步驟的退回內容），Errors 列出原因。
-	Passed bool
-	Errors []string
-	Usage  llm.Usage
-	// EstimateUSD 是花費；內建計價表沒有這個 model 的價格時為 nil。
-	EstimateUSD *float64
-}
+// PlaygroundRequest、PlaygroundCue 與 PlaygroundResult 沿用 internal/playground 的型別定義。
+type (
+	PlaygroundRequest = playground.Request
+	PlaygroundCue     = playground.Cue
+	PlaygroundResult  = playground.Result
+)
 
 // stageOfPrompt 依 prompt 的類型找出要跑的步驟；只有 segment、correct、translate、proofread 可以試跑，其餘回 422。
 func stageOfPrompt(kind string) (string, error) {
-	switch kind {
-	case StageSegment, StageCorrect, StageTranslate, StageProofread:
-		return kind, nil
+	st, fe := playground.StageOfPrompt(kind)
+	if fe != nil {
+		return "", invalidFields([]validate.FieldError{*fe})
 	}
-	return "", invalidFields([]validate.FieldError{{Path: "prompt", Message: fmt.Sprintf("類型 %s 的提示詞不能試跑（只有 segment、correct、translate、proofread）。", kind)}})
+	return st, nil
 }
 
 // itemByIDOrRef 用影音 ID 或短代號（yt:…、bili:…/p…、pod:…、local:…）找影音；垃圾桶中回 *InTrashError。
@@ -135,26 +98,7 @@ func (p *Pipeline) playgroundEffective(ctx context.Context, itemID string) (Effe
 // *InTrashError、store.ErrNotFound、ErrPromptNotFound 等（404）、
 // *errclass.Error（缺 API key 是 needs_action、限流是 wait、provider 失敗是 retryable 等，API 層對應狀態碼）。
 func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (PlaygroundResult, error) {
-	var fields []validate.FieldError
-	if req.Provider == "" {
-		fields = append(fields, validate.FieldError{Path: "provider", Message: "provider 是必要的。"})
-	}
-	if req.Model == "" {
-		fields = append(fields, validate.FieldError{Path: "model", Message: "model 是必要的。"})
-	}
-	if req.Prompt == "" {
-		fields = append(fields, validate.FieldError{Path: "prompt", Message: "prompt 是必要的。"})
-	}
-	if req.Item == "" {
-		fields = append(fields, validate.FieldError{Path: "item", Message: "item 是必要的。"})
-	}
-	if req.ToMS <= req.FromMS {
-		fields = append(fields, validate.FieldError{Path: "to", Message: "to 必須在 from 之後。"})
-	}
-	targetLangInput := strings.TrimSpace(req.TargetLang)
-	if targetLangInput != "" && (len(targetLangInput) > maxNoteTitleLang || !output.ValidLang(targetLangInput)) {
-		fields = append(fields, validate.FieldError{Path: "target_lang", Message: "不是正確的語言標記（BCP-47，例如 en、zh-Hant-TW）。"})
-	}
+	targetLangInput, fields := playground.ValidateRequest(req)
 	if len(fields) > 0 {
 		return PlaygroundResult{}, invalidFields(fields)
 	}
@@ -210,19 +154,9 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 	if err != nil {
 		return PlaygroundResult{}, err
 	}
-	var picked []subtitle.Cue
-	var pickedIndices []int
-	for idx, c := range tr.Cues {
-		if c.StartMS >= req.FromMS && c.StartMS < req.ToMS {
-			picked = append(picked, c)
-			pickedIndices = append(pickedIndices, idx)
-		}
-	}
-	switch {
-	case len(picked) == 0:
-		return PlaygroundResult{}, invalidFields([]validate.FieldError{{Path: "from", Message: "這個範圍內沒有字幕。"}})
-	case len(picked) > MaxPlaygroundCues:
-		return PlaygroundResult{}, invalidFields([]validate.FieldError{{Path: "to", Message: fmt.Sprintf("範圍內有 %d 句，試跑最多 %d 句，請縮小範圍。", len(picked), MaxPlaygroundCues)}})
+	picked, pickedIndices, pickErr := playground.PickCues(tr.Cues, req.FromMS, req.ToMS)
+	if pickErr != nil {
+		return PlaygroundResult{}, invalidFields([]validate.FieldError{*pickErr})
 	}
 
 	srcLang := tr.Lang
@@ -278,15 +212,11 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 	}
 
 	// 同時進行的試跑有上限；等不到名額就請 client 稍後再試。
-	select {
-	case playgroundSlots <- struct{}{}:
-		defer func() { <-playgroundSlots }()
-	default:
-		return PlaygroundResult{}, &errclass.Error{
-			Class: errclass.ClassWait, Source: "playground", Detail: "同時進行的試跑太多", RetryAfter: 2 * time.Second,
-			Message: "同時進行的試跑太多，請稍後再試。",
-		}
+	releaseSlot, err := playgroundSlots.Acquire()
+	if err != nil {
+		return PlaygroundResult{}, err
 	}
+	defer releaseSlot()
 	runCtx, cancel := context.WithTimeout(ctx, playgroundTimeout)
 	defer cancel()
 
@@ -304,17 +234,7 @@ func (p *Pipeline) Playground(ctx context.Context, req PlaygroundRequest) (Playg
 		return PlaygroundResult{}, err
 	}
 
-	// 花費：以 provider 回報的 token 用量為準；沒有用量時用 L2 的估算（輸入）與輸入為上界（輸出）。
-	in, outTok := res.Usage.InputTokens, res.Usage.OutputTokens
-	if in == 0 && outTok == 0 {
-		in, outTok = estIn, estIn
-	}
-	if usd, ok := cost.EstimateLLM(req.Provider, req.Model, in, outTok); ok {
-		res.EstimateUSD = &usd
-	}
-	if res.Output == nil {
-		res.Output = []PlaygroundCue{}
-	}
+	playground.ApplyCost(&res, req.Provider, req.Model, estIn)
 	return res, nil
 }
 
@@ -337,34 +257,14 @@ type playgroundContext struct {
 	terms         []string
 }
 
-type playgroundReflectCue struct {
-	I          int    `json:"i"`
-	Reflection string `json:"reflection"`
-}
-
 func decodePlaygroundReflections(raw json.RawMessage) map[int]string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var o struct {
-		Cues []playgroundReflectCue `json:"cues"`
-	}
-	if err := json.Unmarshal(raw, &o); err != nil {
-		return nil
-	}
-	out := make(map[int]string, len(o.Cues))
-	for _, c := range o.Cues {
-		if c.Reflection != "" {
-			out[c.I] = c.Reflection
-		}
-	}
-	return out
+	return playground.DecodeReflections(raw)
 }
 
 func playgroundRenderFixed(spec *llm.Spec, body string, vars llm.TemplateVars, meta llm.Metadata) (llm.Fixed, error) {
-	fixed, err := llm.BuildFixed(spec, body, vars, meta)
-	if err != nil {
-		return llm.Fixed{}, invalidFields([]validate.FieldError{{Path: "prompt", Message: fmt.Sprintf("prompt 無法渲染：%s", err.Error())}})
+	fixed, fe := playground.RenderFixed(spec, body, vars, meta)
+	if fe != nil {
+		return llm.Fixed{}, invalidFields([]validate.FieldError{*fe})
 	}
 	return fixed, nil
 }
@@ -397,12 +297,7 @@ func (p *Pipeline) runPlaygroundChunk(ctx context.Context, client llm.Client, pr
 }
 
 func appendPlaygroundFallbackError(res *PlaygroundResult, chunkIdx int, fb *llm.ValidationError) {
-	res.Passed = false
-	msg := fmt.Sprintf("第 %d 段驗證失敗：%s", chunkIdx, fb.Reason)
-	if fb.Message != "" {
-		msg = fmt.Sprintf("第 %d 段驗證失敗（%s）：%s", chunkIdx, fb.Reason, compactOneLine(fb.Message))
-	}
-	res.Errors = append(res.Errors, msg)
+	playground.AppendFallbackError(res, chunkIdx, fb)
 }
 
 func (p *Pipeline) preparePlaygroundCorrect(pc playgroundContext) (func(context.Context, llm.Client, *meter, *int, *PlaygroundResult) error, error) {
@@ -537,22 +432,14 @@ func (p *Pipeline) preparePlaygroundSegment(pc playgroundContext) (func(context.
 
 // resolvePlaygroundTargetLang 依序從請求的 target_lang、localize-* 提示詞名稱、設定快照的第一個非原文目標決定目標語言。
 func resolvePlaygroundTargetLang(targetLangIn, promptID, srcLang string, eff Effective) (string, error) {
-	if targetLangIn != "" {
-		return langtag.Parse(targetLangIn).String(), nil
-	}
-	if suffix, ok := strings.CutPrefix(promptID, "localize-"); ok && output.ValidLang(suffix) {
-		return langtag.Parse(suffix).String(), nil
-	}
-	lang, err := eff.Language()
+	got, fe, err := playground.ResolveTargetLang(targetLangIn, promptID, srcLang, eff)
 	if err != nil {
 		return "", err
 	}
-	for _, tp := range PlanTargets(srcLang, lang) {
-		if tp.Kind != TargetSame {
-			return tp.Lang, nil
-		}
+	if fe != nil {
+		return "", invalidFields([]validate.FieldError{*fe})
 	}
-	return "", invalidFields([]validate.FieldError{{Path: "target_lang", Message: "無法決定目標語言，請指定 target_lang。"}})
+	return got, nil
 }
 
 func (p *Pipeline) preparePlaygroundTranslate(ctx context.Context, r *store.Repo, pc playgroundContext) (func(context.Context, llm.Client, *meter, *int, *PlaygroundResult) error, error) {
@@ -855,4 +742,4 @@ func (p *Pipeline) preparePlaygroundProofread(ctx context.Context, r *store.Repo
 }
 
 // compactOneLine 把訊息壓成單行，給錯誤清單用。
-func compactOneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+func compactOneLine(s string) string { return playground.CompactOneLine(s) }

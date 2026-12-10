@@ -275,3 +275,32 @@ func TestProfilePackagePurity(t *testing.T) {
 		t.Fatal("找不到 internal/profile 套件")
 	}
 }
+
+// TestPipelineSubdomainHierarchy 確保自 internal/pipeline 抽離的外圍子領域套件保持單向依賴，
+// 不可反向匯入 internal/pipeline、上層傳輸層或 Hub 套件。
+func TestPipelineSubdomainHierarchy(t *testing.T) {
+	subdomains := map[string]bool{
+		"internal/bundleops":  true,
+		"internal/estimate":   true,
+		"internal/playground": true,
+		"internal/profile":    true,
+	}
+	forbidden := []string{
+		modulePrefix + "internal/pipeline",
+		modulePrefix + "internal/api",
+		modulePrefix + "internal/app",
+		modulePrefix + "internal/cli",
+		modulePrefix + "internal/mcptools",
+	}
+	for _, p := range loadPackages(t) {
+		src := relPath(p.ImportPath)
+		if !subdomains[src] {
+			continue
+		}
+		for _, imp := range p.Imports {
+			if slices.Contains(forbidden, imp) || strings.HasPrefix(imp, modulePrefix+"internal/hub") {
+				t.Errorf("違反管線子領域分層：%s 不可反向匯入 %s", src, relPath(imp))
+			}
+		}
+	}
+}
