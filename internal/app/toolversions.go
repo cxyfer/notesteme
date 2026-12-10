@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/toolexec"
 )
 
@@ -61,7 +62,7 @@ func (s *Server) toolVersionCache(env Env) *toolVersions {
 		if runner == nil {
 			runner = toolexec.New(env.Vars)
 		}
-		now := time.Now
+		now := (clock.Real{}).Now
 		if env.Clock != nil {
 			now = env.Clock.Now
 		}

@@ -83,7 +83,7 @@ func Restore(ctx context.Context, env Env, file string) (*RestoreResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 
 	contents, err := backup.Extract(in, work, backup.Limits{})
 	if err != nil {
@@ -231,7 +231,7 @@ func checkRestorable(ctx context.Context, c *backup.Contents, migrations fs.FS) 
 	}
 	dbVersion, err := store.VerifyFile(ctx, c.DBPath)
 	if err != nil {
-		return fmt.Errorf("%w：%s", backup.ErrBadArchive, err)
+		return fmt.Errorf("%w：%w", backup.ErrBadArchive, err)
 	}
 	if dbVersion > latest {
 		return tooNewError(dbVersion, latest)
@@ -257,7 +257,7 @@ func savePreRestore(ctx context.Context, dbPath, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(raw)
+	defer func() { _ = os.RemoveAll(raw) }()
 	suffixes := []string{"-wal", "-shm", ""}
 	for _, suffix := range suffixes {
 		if cerr := copyIfExists(dbPath+suffix, filepath.Join(raw, store.DBFileName+suffix)); cerr != nil {

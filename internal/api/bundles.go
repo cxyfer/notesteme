@@ -196,7 +196,7 @@ func readBundlePart(r *http.Request, maxUpload int64) ([]byte, error) {
 	}
 	for i := 0; i < maxBundleParts; i++ {
 		part, err := mr.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return nil, errNoBundlePart
 		}
 		if err != nil {

@@ -158,6 +158,9 @@ func (c *Client) Fetch(ctx context.Context, videoURL, mode string, opts ...Optio
 	if base == "" {
 		base = DefaultBaseURL
 	}
+	if !ValidMode(mode) {
+		mode = ModeAuto
+	}
 	q := url.Values{"url": {videoURL}, "mode": {mode}}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()

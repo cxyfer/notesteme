@@ -201,7 +201,7 @@ func (rt *routes) upload(w http.ResponseWriter, r *http.Request, limit int64) {
 		writeError(w, r, asError(nil))
 		return
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	up, apiErr := rt.readUpload(ctx, mr, dir, limit)
 	// 本體讀完（或失敗）：清除期限，之後的 ffprobe 與入庫可能很久，不能讓連線的背景讀取逾時而取消 request。
@@ -435,7 +435,7 @@ func (rt *routes) uploadAttachMedia(w http.ResponseWriter, r *http.Request, rawI
 		writeError(w, r, asError(nil))
 		return
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	req, apiErr := rt.readAttachMediaUpload(ctx, mr, dir, id, limit)
 	_ = rc.SetReadDeadline(time.Time{})

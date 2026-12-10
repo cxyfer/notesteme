@@ -195,13 +195,6 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 	return out, nil
 }
 
-// uniqueLocalKey 回傳沒有被使用的鍵：name 可用就用它，否則在副檔名前加 -2、-3……
-// 上傳的鍵與 inbox 檔案共用命名空間（inbox 頂層的 talk.mp4 鍵也是 talk.mp4），
-// 所以 inbox 非空時，inbox 頂層已存在的同名項目（不論型別，用 Lstat）也算被使用。
-func uniqueLocalKey(ctx context.Context, r *store.Repo, name, inbox string) (string, error) {
-	return uniqueKeyForPlatform(ctx, r, source.PlatformLocal, name, inbox)
-}
-
 func uniqueKeyForPlatform(ctx context.Context, r *store.Repo, platform, name, inbox string) (string, error) {
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)

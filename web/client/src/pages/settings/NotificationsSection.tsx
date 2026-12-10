@@ -322,7 +322,9 @@ function NotifierDialog({ current, onClose }: { current?: Notifier; onClose: () 
         const patchCfg: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(config)) {
           const before = k in typed ? undefined : (cfg[k] ?? null);
-          if (k in typed || String(before ?? "") !== String(v ?? "")) patchCfg[k] = v;
+          if (k in typed || JSON.stringify(before ?? "") !== JSON.stringify(v ?? "")) {
+            patchCfg[k] = v;
+          }
         }
         const sameEvents =
           events.length === (current.events ?? []).length &&

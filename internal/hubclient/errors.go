@@ -109,6 +109,8 @@ func (e *Error) Code() string {
 		return CodeIntegrity
 	case KindContentInvalid:
 		return CodeContentInvalid
+	case KindUnavailable:
+		return CodeUnavailable
 	}
 	return CodeUnavailable
 }
@@ -120,6 +122,8 @@ func (e *Error) HTTPStatus() int {
 		return http.StatusNotFound
 	case KindInvalid, KindContentInvalid:
 		return http.StatusUnprocessableEntity
+	case KindUnavailable, KindUnauthorized, KindForbidden, KindRateLimited, KindIntegrity:
+		return http.StatusBadGateway
 	}
 	return http.StatusBadGateway
 }
@@ -147,6 +151,8 @@ func (e *Error) Error() string {
 		return "Hub 回傳的內容與版本的 sha256 不符，已拒絕使用。"
 	case KindContentInvalid:
 		return "Hub 回傳的字幕格式不正確：" + e.Detail + "。"
+	case KindUnavailable:
+		return "無法連線到 Hub（" + e.Reason + "）。請稍後再試。"
 	}
 	return "無法連線到 Hub（" + e.Reason + "）。請稍後再試。"
 }
@@ -160,6 +166,8 @@ func (e *Error) PrecheckReason() string {
 		return "內容驗證失敗"
 	case KindRateLimited, KindNotFound, KindInvalid:
 		return fmt.Sprintf("HTTP %d", e.Status)
+	case KindUnavailable:
+		return e.Reason
 	}
 	return e.Reason
 }

@@ -372,7 +372,7 @@ func TestSettleOutcomesAndDoubleSettle(t *testing.T) {
 	cases := []struct {
 		u      Usage
 		usd    float64
-		source string
+		source PriceSource
 	}{
 		{Usage{Outcome: OutcomeInvalid, InputTokens: 10000, OutputTokens: 2000}, 0.04, SourceOverride},
 		{Usage{Outcome: OutcomeHTTPError}, 0, SourceOverride},
@@ -396,7 +396,7 @@ func TestSettleOutcomesAndDoubleSettle(t *testing.T) {
 		r.settle(res, c, Usage{Outcome: OutcomeOK, InputTokens: 1e6, OutputTokens: 1e6})
 		got := r.row(res.ID)
 		var up struct {
-			Source string `json:"source"`
+			Source PriceSource `json:"source"`
 		}
 		_ = json.Unmarshal([]byte(got.UnitPriceJSON), &up)
 		if got.State != store.CostActual || math.Abs(got.USD-cs.usd) > 1e-12 || up.Source != cs.source || got.Outcome != cs.u.Outcome {

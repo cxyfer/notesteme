@@ -76,6 +76,8 @@ func composite(t Table) (*converter, error) {
 		steps = [2][]string{{"HKVariantsRevPhrases.txt", "HKVariantsRev.txt"}, {"TWVariantsPhrases.txt", "TWVariants.txt"}}
 	case TW2HK:
 		steps = [2][]string{{"TWVariantsRevPhrases.txt", "TWVariantsRev.txt"}, {"HKVariantsPhrases.txt", "HKVariants.txt"}}
+	default:
+		return nil, fmt.Errorf("zhconv: %s 不是複合轉換表", t)
 	}
 	norm, err := loadDict("CJK_Compatibility_Ideographs.txt")
 	if err != nil {

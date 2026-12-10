@@ -95,13 +95,8 @@ func (s *Scenario) llmChunksAre(stage, ref string, table *godog.Table) error {
 // geminiProvider 是由 fakegemini 回應的 LLM provider（steps.md 4.13 的 M3 語意補充）：步驟名稱固定是 note。
 const geminiProvider = "gemini"
 
-// llmNoteGate：note 的一般流程（NOTE，M3-S4）還沒有實作時，anthropic、openai 的 note 回答是 pending（GEM G9）。
-func llmNoteGate(provider, stage string) error {
-	if provider != geminiProvider && stage == pipeline.StageNote && !pipeline.StageAvailable(pipeline.StageNote) {
-		return fmt.Errorf("note 的一般流程還沒有實作（M3-S4）：%w", godog.ErrPending)
-	}
-	return nil
-}
+// llmNoteGate 保留為無操作（note 一般流程已完整實作）。
+func llmNoteGate(_, _ string) error { return nil }
 
 // geminiStage 檢查 gemini 的步驟名稱：只有 note（GEM-R4）。
 func geminiStage(stage string) error {

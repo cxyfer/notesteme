@@ -325,9 +325,7 @@ func (p *Pipeline) classify(t store.Task, err error) result {
 	}
 	switch class {
 	case errclass.ClassPermanent:
-		st := store.StageState{
-			Status: store.StatusFailed, ErrorClass: string(class), Message: "這個步驟無法完成，重試也不會成功。",
-		}
+		st := store.StageFailed(string(class), "這個步驟無法完成，重試也不會成功。", nil, "")
 		// 錯誤自己帶了給使用者看的訊息時採用（例如本機影音「找不到這個檔案。」）；帶了動作時一併採用（GEM-R5 的「改用一般流程」）。
 		var ce *errclass.Error
 		if errors.As(err, &ce) && ce.Message != "" {
@@ -339,9 +337,7 @@ func (p *Pipeline) classify(t store.Task, err error) result {
 		if class == errclass.ClassBudgetBlocked {
 			reason = "budget_blocked"
 		}
-		st := store.StageState{
-			Status: store.StatusBlocked, BlockReason: reason, ErrorClass: string(class), Message: "這個步驟需要你處理才能繼續。",
-		}
+		st := store.StageBlocked(reason, "", string(class), "這個步驟需要你處理才能繼續。", nil, "")
 		// 錯誤自己帶了給使用者看的訊息與修正動作時採用（SRC-R9：403 → 更新 yt-dlp、上傳 cookie）。
 		var ce *errclass.Error
 		if errors.As(err, &ce) && ce.Message != "" {
@@ -366,9 +362,8 @@ func (p *Pipeline) classify(t store.Task, err error) result {
 			}
 		}
 		at := p.clock.Now().Add(d)
-		return result{task: taskRequeue, notBefore: &at, countAttempt: false, state: store.StageState{
-			Status: store.StatusWaiting, ErrorClass: string(class), Message: msg, NotBefore: &at,
-		}}
+		return result{task: taskRequeue, notBefore: &at, countAttempt: false, state: store.StageWaiting(string(class), msg, &at)}
+	case errclass.ClassRetryable:
 	}
 	// retryable：指數退避，次數用盡後失敗（PIPE-R3）。來源指定了 Retry-After 時依它（LLM-R6）。
 	if d, ok := queue.RetryDelay(t.Attempts, t.MaxAttempts); ok {

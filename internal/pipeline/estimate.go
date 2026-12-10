@@ -720,6 +720,7 @@ func probeFailure(err error) error {
 			return &UpstreamError{Msg: ce.Message, Err: err}
 		}
 		return &UpstreamError{Msg: "無法執行 yt-dlp，請確認已安裝（可執行 notesteme doctor）。", Err: err}
+	case errclass.ClassRetryable, errclass.ClassWait, errclass.ClassBudgetBlocked:
 	}
 	return &UpstreamError{Msg: "yt-dlp 讀取影音資訊失敗，請稍後再試。", Err: err}
 }

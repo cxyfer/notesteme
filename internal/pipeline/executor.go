@@ -122,7 +122,7 @@ func resolveExecutor(eff Effective, stage string, sc StageContext) (StageResolut
 			}
 		case cfg.Executor == ExecutorAPI && (cfg.Provider == "" || cfg.Model == ""):
 			res.Skip, res.Reason = true, SkipNotConfigured
-		case stage == StageSegment && sc.ManualCaptions && eff.segmentOnManual() != OnManualRun:
+		case stage == StageSegment && sc.ManualCaptions && eff.SegmentOnManual() != OnManualRun:
 			res.Skip, res.Reason = true, SkipManualCaptions
 		}
 		return res, nil
@@ -251,7 +251,7 @@ func planChainFor(eff Effective, from, until string, sc StageContext, has func(s
 		if err != nil {
 			return nil, err
 		}
-		if gatedStage(stage) && !res.Skip && !stageImplemented(stage, res.Executor) && !geminiNoteRes(eff, stage, res.Executor) {
+		if !res.Skip && stage == StageFrames && res.Executor == ExecutorAgent {
 			res.Skip, res.Reason = true, SkipNotImplemented
 		}
 		chain = append(chain, res)
@@ -295,26 +295,11 @@ func stageImplemented(stage, executor string) bool {
 	return false
 }
 
-// StageAvailable 回報步驟是否有任何 executor 已經實作（給驗收 harness 判斷 M3 的步驟該不該 pending，
-// 比照 source.Implemented；steps.md 4.13 的語意補充）。不認識的步驟回傳 false。
-func StageAvailable(stage string) bool {
-	if !ValidStage(stage) {
-		return false
-	}
-	if stage == StageSponsorBlock {
-		return stageImplemented(stage, ExecutorLocal)
-	}
-	if ex := StageExecutors(stage); ex != nil {
-		return slices.ContainsFunc(ex, func(e string) bool { return e != ExecutorOff && stageImplemented(stage, e) })
-	}
-	return stageImplemented(stage, ExecutorLocal)
-}
-
 // skippedState 是前進時略過的步驟的狀態：原因寫在 block_reason，沒有 message 與 actions。
 // 不帶 message 是因為 pickAttentionStage 找第一個「不是 done 而且有 message」的步驟，
 // skipped 一帶 message 就會蓋掉 done 步驟上的提醒（SRC-R15）。
 func skippedState(reason string) store.StageState {
-	return store.StageState{Status: store.StatusSkipped, BlockReason: reason}
+	return store.StageSkipped(reason)
 }
 
 // applyChain 依 chain 處理剛建立或剛前進到的步驟：記錄解析後的 executor 與 impl_version，

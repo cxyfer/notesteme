@@ -194,6 +194,7 @@ func (c *Client) record(ctx context.Context, failed bool, use cookieUse) {
 		c.Calls.CookieOK(ctx, platformYouTube)
 	case cookieFailed:
 		c.Calls.CookieFailed(ctx, platformYouTube, false)
+	case cookieNotUsed:
 	}
 }
 

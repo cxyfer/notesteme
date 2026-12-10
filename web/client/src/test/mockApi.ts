@@ -48,7 +48,9 @@ export function mockApi(routes: Record<string, MockHandler>) {
   });
   const log: { method: string; url: URL; init: RequestInit }[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-    const url = new URL(String(input), "http://localhost");
+    const rawUrl =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(rawUrl, "http://localhost");
     const method = (init.method ?? "GET").toUpperCase();
     log.push({ method, url, init });
     for (const r of table) {

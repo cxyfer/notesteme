@@ -447,6 +447,7 @@ func gitError(def vault.Def, err error) error {
 		return &errclass.Error{Class: errclass.ClassNeedsAction, Source: "publish", Detail: ge.Error(),
 			Message: fmt.Sprintf("無法登入 vault 的遠端（認證失敗）。請更新 vault %s 的憑證。", def.ID),
 			Actions: []string{actionUpdateVaultCred, actionRepublishVault}}
+	case vault.KindOther:
 	}
 	return &errclass.Error{Class: errclass.ClassPermanent, Source: "publish", Detail: ge.Error(),
 		Message: fmt.Sprintf("vault %s 的 git %s 失敗。", def.ID, ge.Op)}

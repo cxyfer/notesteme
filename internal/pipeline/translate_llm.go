@@ -1089,9 +1089,6 @@ func collectTranslateUnits(opts llm.TranslateOptions, srcTexts []string, units [
 	}
 }
 
-// fallbackText 是退回時這句的文字：translate 保留原文；localize 保留 OpenCC 轉換後的文字（字形已是目標）。
-func (j *trnJob) fallbackText(k int) string { return j.srcTexts[k] }
-
 // trnRecord 是譯文來源紀錄的 fallbacks[]、warnings[] 的一項。
 type trnRecord struct {
 	Cue    int      `json:"cue"`

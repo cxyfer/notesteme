@@ -61,15 +61,6 @@ func newAgentNoProviderRig(t *testing.T, agent map[string]any) (*rig, store.Item
 	return r, it
 }
 
-// kindPrompts 是 PromptResolver 的替身：prompt 的類型取自引用的前綴（translate-default 是 translate）。
-type kindPrompts struct{}
-
-func (kindPrompts) ResolvePrompt(_ context.Context, ref string) (ResolvedPrompt, error) {
-	id, _ := splitPromptRef(ref)
-	kind, _, _ := strings.Cut(id, "-")
-	return ResolvedPrompt{ID: id, Kind: kind, Version: 1, SHA256: "sha-" + id, Body: "照做。"}, nil
-}
-
 func claim(t *testing.T, r *rig, agent string, max int) []AgentTask {
 	t.Helper()
 	got, err := r.p.ClaimAgentTasks(context.Background(), agent, []string{StageCorrect}, max)

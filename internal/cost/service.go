@@ -11,6 +11,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/events"
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/notify"
 	"github.com/cxyfer/notesteme/internal/store"
 )
@@ -46,12 +47,14 @@ const (
 	OutcomeDiscarded    = "discarded"
 )
 
-// 計價的來源（unit_price_json.source，COST-R2）。
+// PriceSource 是計價的來源（unit_price_json.source，COST-R2）。
+type PriceSource string
+
 const (
-	SourceProvider = "provider"
-	SourceOverride = "override"
-	SourceBuiltin  = "builtin"
-	SourceUnknown  = "unknown"
+	SourceProvider PriceSource = "provider"
+	SourceOverride PriceSource = "override"
+	SourceBuiltin  PriceSource = "builtin"
+	SourceUnknown  PriceSource = "unknown"
 )
 
 // staleAfterDays 是計價表多久沒確認就提醒（COST-R13：超過 90 天，第 91 天起）。
@@ -156,6 +159,7 @@ func (s *Service) Month(ctx context.Context, r *store.Repo, b Budget, now time.T
 	if err != nil {
 		return MonthTotals{}, err
 	}
+	invariant.Check(ctx, a >= 0 && res >= 0, "cost.month.negative_totals", "月成本總額不可為負", "actual", a, "reserved", res)
 	return MonthTotals{Month: label, Actual: Micro(a), Reserved: Micro(res)}, nil
 }
 
@@ -205,7 +209,7 @@ func (s *Service) View(ctx context.Context, r *store.Repo) (BudgetView, error) {
 // Quote 是查到的單價與來源。
 type Quote struct {
 	USDPerUnit float64
-	Source     string
+	Source     PriceSource
 	CheckedAt  time.Time
 }
 
@@ -330,6 +334,7 @@ func (s *Service) Reserve(ctx context.Context, r *store.Repo, c Call) (Reservati
 	if err != nil {
 		return Reservation{}, err
 	}
+	invariant.Check(ctx, est >= 0, "cost.reserve.negative_estimate", "預留估算不可為負", "estimate", est)
 	b, err := s.Budget(ctx, r)
 	if err != nil {
 		return Reservation{}, err
@@ -491,20 +496,20 @@ type Usage struct {
 
 // unitRate 是以單一單價計價的呼叫的 unit_price_json（COST-R1）：來源、確認日期與當時的單價。
 type unitRate struct {
-	Source     string   `json:"source"`
-	CheckedAt  string   `json:"checked_at,omitempty"`
-	USDPerUnit *float64 `json:"usd_per_unit,omitempty"`
+	Source     PriceSource `json:"source"`
+	CheckedAt  string      `json:"checked_at,omitempty"`
+	USDPerUnit *float64    `json:"usd_per_unit,omitempty"`
 }
 
 // unitPrice 是 unit_price_json（COST-R1）。
 type unitPrice struct {
-	Source       string   `json:"source"`
-	CheckedAt    string   `json:"checked_at,omitempty"`
-	InputMTok    *float64 `json:"input_mtok,omitempty"`
-	OutputMTok   *float64 `json:"output_mtok,omitempty"`
-	InputTokens  int      `json:"input_tokens"`
-	OutputTokens int      `json:"output_tokens"`
-	Batch        bool     `json:"batch"`
+	Source       PriceSource `json:"source"`
+	CheckedAt    string      `json:"checked_at,omitempty"`
+	InputMTok    *float64    `json:"input_mtok,omitempty"`
+	OutputMTok   *float64    `json:"output_mtok,omitempty"`
+	InputTokens  int         `json:"input_tokens"`
+	OutputTokens int         `json:"output_tokens"`
+	Batch        bool        `json:"batch"`
 	// BatchDiscount 只在 batch 時記錄（BATCH-R6）。
 	BatchDiscount *float64 `json:"batch_discount,omitempty"`
 }

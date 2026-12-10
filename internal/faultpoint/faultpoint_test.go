@@ -13,10 +13,6 @@ import (
 // goTool 回傳 go 指令的路徑；找不到時跳過測試。
 func goTool(t *testing.T) string {
 	t.Helper()
-	gobin := filepath.Join(runtime.GOROOT(), "bin", "go")
-	if _, err := os.Stat(gobin); err == nil {
-		return gobin
-	}
 	gobin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skip("找不到 go 指令")

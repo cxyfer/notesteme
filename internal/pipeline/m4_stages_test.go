@@ -23,14 +23,14 @@ func TestSummaryStageOrder(t *testing.T) {
 	if i := slices.Index(Stages, StageSummary); i != summaryStagePosition || Stages[i-1] != StageNormalize || Stages[i+1] != StageSegment {
 		t.Fatalf("summary 要在 normalize 之後、segment 之前（ADR-0021 第 3 點）：%v", Stages)
 	}
-	if slices.Contains(plannedStages, StageSummary) || !ValidStage(StageSummary) {
-		t.Error("summary 已經是 Stages 的成員，不再是 plannedStages")
+	if !ValidStage(StageSummary) {
+		t.Error("summary 應該是合法步驟")
 	}
-	if IsLLMStage(StageSummary) || !IsM4Stage(StageSummary) || IsM4Stage(StageSegment) {
-		t.Error("summary 是 M4 的步驟，不是 M2 的 LLM 步驟")
+	if IsLLMStage(StageSummary) {
+		t.Error("summary 不是 M2 的 LLM 步驟")
 	}
-	if !StageAvailable(StageSummary) || !stageImplemented(StageSummary, ExecutorAPI) || !stageImplemented(StageSummary, ExecutorAgent) {
-		t.Error("M4-S6 起 summary 的 api 與 agent 已實作")
+	if !stageImplemented(StageSummary, ExecutorAPI) || !stageImplemented(StageSummary, ExecutorAgent) {
+		t.Error("summary 的 api 與 agent 已實作")
 	}
 	if c := resourceClass(StageSummary, ExecutorAPI, false); c != queue.ResourceLLM {
 		t.Errorf("summary（api）的資源類別 = %s，預期 llm", c)

@@ -15,7 +15,6 @@ import (
 func TestSchedulerRunsInWorkerRounds(t *testing.T) {
 	env := testEnv(t)
 	env.Test.ManualWorker = true
-	clk := env.Clock.(*clock.Fake)
 	// M4 OPS 起 serve 預設會排定 backup.daily 與 alerts；這裡關掉，只看排程器本身。
 	noOps := []byte("backup: { daily: { enabled: false } }\nalerts: { enabled: false }\nupdates: { yt_dlp: { enabled: false } }\n")
 	if err := os.WriteFile(env.Vars["NOTESTEME_CONFIG"], noOps, 0o600); err != nil {
@@ -39,7 +38,7 @@ func TestSchedulerRunsInWorkerRounds(t *testing.T) {
 	// 另一個 server：在第一輪之前登記一個測試用的 kind。
 	env = testEnv(t)
 	env.Test.ManualWorker = true
-	clk = env.Clock.(*clock.Fake)
+	clk := env.Clock.(*clock.Fake)
 	if err := os.WriteFile(env.Vars["NOTESTEME_CONFIG"], noOps, 0o600); err != nil {
 		t.Fatal(err)
 	}

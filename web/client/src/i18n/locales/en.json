@@ -32,7 +32,6 @@
     "logout": "Sign out"
   },
   "pages": {
-    "notImplemented": "This page is still being built and will arrive in a later version.",
     "library": {
       "title": "Library"
     },
@@ -1088,8 +1087,7 @@
       "up": "Move up",
       "down": "Move down",
       "remove": "Remove",
-      "fieldErrors": "Some fields are invalid. Nothing was saved:",
-      "plannedFor": "Available from {{milestone}}."
+      "fieldErrors": "Some fields are invalid. Nothing was saved:"
     },
     "services": {
       "keysTitle": "API keys",

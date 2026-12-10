@@ -106,7 +106,7 @@ func serve(ctx context.Context, env Env) int {
 		fmt.Fprintln(env.Stderr, "啟動 Hub 失敗：", err)
 		return ExitError
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	listen := env.Listen
 	if listen == nil {
 		listen = net.Listen
@@ -134,7 +134,7 @@ func migrate(ctx context.Context, env Env) int {
 		fmt.Fprintln(env.Stderr, "migration 失敗：", err)
 		return ExitError
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	v, err := s.Store().SchemaVersion(ctx)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "讀取 schema 版本失敗：", err)

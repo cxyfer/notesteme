@@ -87,6 +87,9 @@ jobs:
       - name: eslint
         run: npm run lint
 
+      - name: knip (dead code)
+        run: npm run check:deadcode
+
       - name: prettier
         run: npm run format:check
 
@@ -137,6 +140,9 @@ jobs:
 
       - name: eslint
         run: npm run lint
+
+      - name: knip (dead code)
+        run: npm run check:deadcode
 
       - name: prettier
         run: npm run format:check

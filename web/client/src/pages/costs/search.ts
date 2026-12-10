@@ -13,11 +13,14 @@ export interface CostsSearch {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+function isGroupBy(v: unknown): v is GroupBy {
+  return typeof v === "string" && GROUP_BY.some((x) => x === v);
+}
+
 export function validateCostsSearch(raw: Record<string, unknown>): CostsSearch {
   const out: CostsSearch = {};
   const g = raw.group_by;
-  if (typeof g === "string" && g !== "day" && (GROUP_BY as readonly string[]).includes(g))
-    out.group_by = g as GroupBy;
+  if (isGroupBy(g) && g !== "day") out.group_by = g;
   if (typeof raw.from === "string" && DATE.test(raw.from)) out.from = raw.from;
   if (typeof raw.to === "string" && DATE.test(raw.to)) out.to = raw.to;
   return out;

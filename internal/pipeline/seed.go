@@ -63,6 +63,7 @@ func (p *Pipeline) SeedTranscript(ctx context.Context, req SeedRequest) error {
 		stage = StageTranslate
 	case subtitle.VariantProofread:
 		stage = StageProofread
+	case subtitle.VariantEdited:
 	}
 	prov, err := p.provenance(map[string]any{"stage": stage, "impl_version": p.implVersion(stage), "seeded": true}, nil)
 	if err != nil {

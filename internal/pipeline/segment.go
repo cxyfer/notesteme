@@ -11,7 +11,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/cxyfer/notesteme/internal/auth"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/media"
@@ -23,91 +22,8 @@ import (
 
 // segment 步驟（SEG）：LLM 只決定斷點（llm.SegmentSpec），時間一律由這裡依來源計算（ADR-0003）。
 
-// timing.split_timing、timing.split_timing_audio 與 stages.segment.on_manual 的值。
-const (
-	SplitForbid     = "forbid"
-	SplitWhenNeeded = "when_needed"
-	SplitFree       = "free"
-
-	SplitAudioAuto  = "auto"
-	SplitAudioNever = "never"
-
-	OnManualSkip = "skip"
-	OnManualRun  = "run"
-)
-
 // maxForcedPieces 是 SEG-R10 強制切分時一句最多切成幾段。
 const maxForcedPieces = 20
-
-// TimingSettings 是 timing 區段（SEG-R7、R9）；沒有設定時是 when_needed 與 auto。
-type TimingSettings struct {
-	SplitTiming      string `json:"split_timing"`
-	SplitTimingAudio string `json:"split_timing_audio"`
-}
-
-// Timing 取出 timing 區段，沒有設定的欄位用預設值。
-func (e Effective) Timing() (TimingSettings, error) {
-	t := TimingSettings{SplitTiming: SplitWhenNeeded, SplitTimingAudio: SplitAudioAuto}
-	m, _ := e["timing"].(map[string]any)
-	if v, ok := m["split_timing"].(string); ok && v != "" {
-		t.SplitTiming = v
-	}
-	if v, ok := m["split_timing_audio"].(string); ok && v != "" {
-		t.SplitTimingAudio = v
-	}
-	if !slices.Contains([]string{SplitForbid, SplitWhenNeeded, SplitFree}, t.SplitTiming) {
-		return t, invalidf("timing.split_timing 不支援 %q。", t.SplitTiming)
-	}
-	if !slices.Contains([]string{SplitAudioAuto, SplitAudioNever}, t.SplitTimingAudio) {
-		return t, invalidf("timing.split_timing_audio 不支援 %q。", t.SplitTimingAudio)
-	}
-	return t, nil
-}
-
-// SubtitleRules 取出 subtitle_rules.<script>，沒有設定的欄位用 plan 第 8.5 節的預設值（subtitle.DefaultRules）。
-func (e Effective) SubtitleRules(s subtitle.Script) (subtitle.Rules, error) {
-	r := subtitle.DefaultRules(s)
-	all, _ := e["subtitle_rules"].(map[string]any)
-	m, _ := all[string(s)].(map[string]any)
-	ints := map[string]*int{"max_chars_per_line": &r.MaxCharsPerLine, "max_lines": &r.MaxLines}
-	for k, dst := range ints {
-		switch v := m[k].(type) {
-		case nil:
-		case float64:
-			if v < 1 || v != math.Trunc(v) || v > 10000 {
-				return r, invalidf("subtitle_rules.%s.%s 必須是大於 0 的整數。", s, k)
-			}
-			*dst = int(v)
-		case int:
-			*dst = v
-		default:
-			return r, invalidf("subtitle_rules.%s.%s 必須是大於 0 的整數。", s, k)
-		}
-	}
-	durs := map[string]*int64{"min_duration": &r.MinDurationMS, "max_duration": &r.MaxDurationMS}
-	for k, dst := range durs {
-		v, ok := m[k].(string)
-		if !ok {
-			continue
-		}
-		d, err := auth.ParseTokenDuration(v)
-		if err != nil {
-			return r, invalidf("subtitle_rules.%s.%s 必須是有效期間字串，例如 7s。", s, k)
-		}
-		*dst = d.Milliseconds()
-	}
-	return r, nil
-}
-
-// segmentOnManual 是 stages.segment.on_manual（SEG-R1）：預設 skip。
-func (e Effective) segmentOnManual() string {
-	all, _ := e.stages()
-	entry, _ := all[StageSegment].(map[string]any)
-	if v, _ := entry["on_manual"].(string); v == OnManualRun {
-		return OnManualRun
-	}
-	return OnManualSkip
-}
 
 // segmentParams 是 segment 進 params_sha256 的設定：時間策略與兩種文字系統的字幕規則。
 func segmentParams(eff Effective) (any, error) {
@@ -247,7 +163,7 @@ func mergeSegmentMarksFrom(cues []llm.Cue, chunks []llm.Chunk, outputs []json.Ra
 		if outputs[k] != nil {
 			var verr *llm.ValidationError
 			if marks, verr = llm.SegmentMarks(in, outputs[k]); verr != nil {
-				return nil, fmt.Errorf("chunk %d 的輸出無法對回：%v", c.Index, verr)
+				return nil, fmt.Errorf("chunk %d 的輸出無法對回：%w", c.Index, verr)
 			}
 		}
 		for j, m := range marks {

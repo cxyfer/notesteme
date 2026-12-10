@@ -170,7 +170,7 @@ func (s *session) printJSON(v any) error {
 
 // printRaw 原樣輸出 API 的回應（補上結尾換行）。
 func (s *session) printRaw(raw []byte) {
-	s.stdout.Write(raw)
+	_, _ = s.stdout.Write(raw)
 	if len(raw) == 0 || raw[len(raw)-1] != '\n' {
 		fmt.Fprintln(s.stdout)
 	}

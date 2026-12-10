@@ -281,9 +281,13 @@ func (w *walker) value(n *yaml.Node, path string, depth int) (any, bool) {
 		return out, ok
 	case yaml.ScalarNode:
 		return w.scalar(n, path)
+	case yaml.DocumentNode:
+		w.fail(path, "不支援的 YAML 節點。")
+		return nil, false
+	default:
+		w.fail(path, "不支援的 YAML 節點。")
+		return nil, false
 	}
-	w.fail(path, "不支援的 YAML 節點。")
-	return nil, false
 }
 
 func (w *walker) mapping(n *yaml.Node, path string, depth int) (any, bool) {

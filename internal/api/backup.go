@@ -45,7 +45,7 @@ func (rt *routes) createBackup(ctx context.Context, _ *struct{}) (*huma.StreamRe
 		return nil, asError(err)
 	}
 	return &huma.StreamResponse{Body: func(hc huma.Context) {
-		defer b.Close()
+		defer func() { _ = b.Close() }()
 		hc.SetHeader("Content-Type", "application/gzip")
 		hc.SetHeader("Content-Disposition", `attachment; filename="`+b.Name()+`"`)
 		hc.SetHeader("Cache-Control", "no-store")

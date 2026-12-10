@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/store/sqlcdb"
 )
 
@@ -20,7 +21,7 @@ func (r *Repo) EnsureSnapshotLayers(ctx context.Context, sha256, configJSON, lay
 	if err == nil {
 		return id, nil
 	}
-	if err != sql.ErrNoRows {
+	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
 	id = NewID()
@@ -160,6 +161,14 @@ func (r *Repo) ExecutedRunsByItem(ctx context.Context, itemID string) ([]Execute
 
 // SetStageState 寫入步驟的狀態與說明。進入 running 時記錄開始時間，進入 done／failed／skipped 時記錄結束時間。
 func (r *Repo) SetStageState(ctx context.Context, id string, st StageState) error {
+	if err := checkStageStatus(st.Status); err != nil {
+		return err
+	}
+	normalized := st
+	if normalized.Status != StatusBlocked {
+		normalized.ResumeOn = ""
+	}
+	invariant.CheckErr(ctx, normalized.Validate(), "store.stage_state.invalid", "stage_run_id", id, "status", st.Status)
 	return r.inTx(ctx, func(tx *Repo) error { return tx.setStageState(ctx, id, st) })
 }
 

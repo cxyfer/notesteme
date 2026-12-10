@@ -682,10 +682,6 @@ func isConfiguredASRIn(src *SourcesSnapshot, id string) bool {
 	return src.mistral[id] != nil || src.openAICompat[id] != nil || src.commandASR[id] != nil
 }
 
-func (p *Pipeline) isConfiguredASR(id string) bool {
-	return isConfiguredASRIn(p.currentSources(), id)
-}
-
 // asrSpec 描述一個註冊進 pipeline 的語音轉錄來源：ID、顯示名稱、計價 provider、預設位址與 client。
 type asrSpec struct {
 	id             string
@@ -1285,7 +1281,7 @@ func (p *Pipeline) fetchCues(ctx context.Context, ad platformAdapter, it store.I
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	return ad.fetchCues(ctx, it, *t, dir)
 }
 

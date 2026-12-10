@@ -32,7 +32,6 @@
     "logout": "退出登录"
   },
   "pages": {
-    "notImplemented": "这个页面还在制作中，之后的版本会加入。",
     "library": {
       "title": "媒体库"
     },
@@ -1039,8 +1038,7 @@
       "up": "上移",
       "down": "下移",
       "remove": "移除",
-      "fieldErrors": "有字段不正确，没有保存任何更改：",
-      "plannedFor": "{{milestone}} 起提供。"
+      "fieldErrors": "有字段不正确，没有保存任何更改："
     },
     "services": {
       "keysTitle": "API key",

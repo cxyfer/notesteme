@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/llm"
@@ -198,7 +199,7 @@ func (c *Catalog) Models(ctx context.Context, id, kind string) (ModelsResult, er
 	}
 	now := c.Now
 	if now == nil {
-		now = time.Now
+		now = (clock.Real{}).Now
 	}
 
 	snap := genSnap
@@ -335,6 +336,7 @@ func (c *Catalog) fetchModelsPages(ctx context.Context, id string, timeout time.
 				q.Set("after_id", cursor)
 			case formatGemini:
 				q.Set("pageToken", cursor)
+			case formatOpenAI, formatMistral:
 			}
 			pageReq.URL.RawQuery = q.Encode()
 		}
@@ -436,10 +438,6 @@ func requestAPIKey(req *http.Request) string {
 	default:
 		return req.Header.Get("Authorization")
 	}
-}
-
-func requestKeyHash(req *http.Request) [32]byte {
-	return sha256.Sum256([]byte(requestAPIKey(req)))
 }
 
 // checkCredentialEcho 檢查上游回傳的模型 ID、顯示名稱與分頁游標是否回顯 API key。

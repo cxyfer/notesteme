@@ -1,7 +1,6 @@
 // 共用元件的入口：頁面一律從這裡匯入。新增元件前先確認至少兩個頁面會用到，並補上 axe 測試。
 export {
   AssStylePreview,
-  PREVIEW_DEBOUNCE_MS,
   type AssStylePreviewProps,
   type PreviewOptionsState,
 } from "./AssStylePreview";

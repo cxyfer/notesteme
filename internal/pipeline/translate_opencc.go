@@ -82,6 +82,7 @@ func (p *Pipeline) runTranslateOpenCC(ctx context.Context, it store.Item, eff Ef
 				Class: errclass.ClassPermanent, Source: "pipeline", Detail: "opencc 不支援 " + what,
 				Message: "opencc 只能轉換中文字形（" + what + "）。",
 			}
+		case TargetConvert, TargetPlatform:
 		}
 		jobs = append(jobs, openccJob{lang: t.Lang, table: table})
 	}

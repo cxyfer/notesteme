@@ -218,7 +218,7 @@ func readShareForm(r *http.Request, maxUpload int64) (rawShareForm, *apierr.Erro
 	}
 	for i := 0; ; i++ {
 		part, err := mr.NextPart()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
