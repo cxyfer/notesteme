@@ -77,7 +77,7 @@ func TestSettleBatchWithoutReservation(t *testing.T) {
 	discarded := 0
 	for _, row := range rows {
 		attempts[row.Attempt] = true
-		if row.Outcome == OutcomeDiscarded {
+		if Outcome(row.Outcome) == OutcomeDiscarded {
 			discarded++
 			if row.USD != 0.02 || row.State != store.CostActual {
 				t.Errorf("discarded = %+v", row.CostRow)

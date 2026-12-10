@@ -17,12 +17,14 @@ const (
 	StatusFailed        = "failed"
 )
 
-// 任務狀態（ADR-0004）。
+// TaskStatus 是任務狀態（ADR-0004）。
+type TaskStatus string
+
 const (
-	TaskPending = "pending"
-	TaskLeased  = "leased"
-	TaskDone    = "done"
-	TaskFailed  = "failed"
+	TaskPending TaskStatus = "pending"
+	TaskLeased  TaskStatus = "leased"
+	TaskDone    TaskStatus = "done"
+	TaskFailed  TaskStatus = "failed"
 )
 
 // Item 是一部影音。
@@ -55,24 +57,28 @@ type Item struct {
 	// ContentSHA256 是本機檔案內容的 sha256（小寫十六進位）；還沒雜湊時為空。
 	ContentSHA256 string
 	// Origin 是新增的來源：OriginManual、OriginUpload 或 OriginInbox。
-	Origin string
+	Origin ItemOrigin
 	// SubscriptionID 是建立這部影音的訂閱（SUB-R13）；手動新增或訂閱已刪除時是空字串。
 	SubscriptionID string
 	// ReadState 是 ReadUnread（新增時的預設）或 ReadRead（LIB-R19）。
-	ReadState string
+	ReadState ReadState
 }
 
-// 影音的已讀狀態（items.read_state，LIB-R19）。
+// ReadState 是影音的已讀狀態（items.read_state，LIB-R19）。
+type ReadState string
+
 const (
-	ReadUnread = "unread"
-	ReadRead   = "read"
+	ReadUnread ReadState = "unread"
+	ReadRead   ReadState = "read"
 )
 
-// 影音新增的來源（items.origin）。
+// ItemOrigin 是影音新增的來源（items.origin）。
+type ItemOrigin string
+
 const (
-	OriginManual = "manual"
-	OriginUpload = "upload"
-	OriginInbox  = "inbox"
+	OriginManual ItemOrigin = "manual"
+	OriginUpload ItemOrigin = "upload"
+	OriginInbox  ItemOrigin = "inbox"
 )
 
 // NewItem 是新增影音所需的欄位。
@@ -91,7 +97,7 @@ type NewItem struct {
 	// SourcePath、ContentSHA256 只用於本機影音；Origin 空白時視為 OriginManual。
 	SourcePath    string
 	ContentSHA256 string
-	Origin        string
+	Origin        ItemOrigin
 }
 
 // ItemMeta 是 metadata 步驟取得的欄位。空字串與 nil 代表平台沒有提供，不覆蓋原有的值。
@@ -198,7 +204,7 @@ type Task struct {
 	Kind          string
 	Executor      string
 	ResourceClass string
-	State         string
+	State         TaskStatus
 	Priority      int
 	Payload       json.RawMessage
 	ChunkIndex    *int

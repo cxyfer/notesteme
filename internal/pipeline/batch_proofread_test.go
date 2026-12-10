@@ -198,7 +198,7 @@ func TestBatchProofreadSubmitAndComplete(t *testing.T) {
 		t.Fatalf("帳本筆數 = %d reserved=%v", len(rows), b.reserved())
 	}
 	for _, r := range rows {
-		if r.Stage != StageProofread || r.State != store.CostActual || r.Outcome != cost.OutcomeOK || r.USD != 0.005 ||
+		if r.Stage != StageProofread || r.State != store.CostActual || cost.Outcome(r.Outcome) != cost.OutcomeOK || r.USD != 0.005 ||
 			!strings.Contains(r.UnitPriceJSON, `"batch":true`) || !strings.Contains(r.UnitPriceJSON, `"batch_discount":0.5`) {
 			t.Errorf("半價結算紀錄不符 = %+v", r)
 		}

@@ -100,7 +100,7 @@ func ValidStatus(s string) bool { return slices.Contains(itemStatuses, s) }
 
 // Validate 檢查條件；不合法時回傳 *InvalidError。
 func (q ItemQuery) Validate() error {
-	if q.ReadState != "" && q.ReadState != store.ReadRead && q.ReadState != store.ReadUnread {
+	if q.ReadState != "" && store.ReadState(q.ReadState) != store.ReadRead && store.ReadState(q.ReadState) != store.ReadUnread {
 		return invalidf("read_state 必須是 read 或 unread。")
 	}
 	switch q.GroupBy {
@@ -142,7 +142,7 @@ func (q ItemQuery) filter() store.ItemFilter {
 	return store.ItemFilter{
 		Platform: q.Platform, Channel: q.Channel, ErrorClass: q.ErrorClass, Lang: q.Lang, Timing: q.Timing, Q: q.Q, Blocked: q.Blocked,
 		Status: q.Status, PublishedFrom: q.PublishedFrom, PublishedTo: q.PublishedTo,
-		DurationMin: q.DurationMin, DurationMax: q.DurationMax, ReadState: q.ReadState,
+		DurationMin: q.DurationMin, DurationMax: q.DurationMax, ReadState: store.ReadState(q.ReadState),
 	}
 }
 

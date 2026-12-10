@@ -103,7 +103,7 @@ func TestGroqTranscriptionIsRecordedByTheAudioHour(t *testing.T) {
 	}
 	row := rows[0]
 	if row.Stage != StageTranscript || row.Provider != "groq" || row.Model != groq.DefaultModel || row.UnitType != cost.UnitAudioHour ||
-		row.State != store.CostActual || row.Outcome != cost.OutcomeOK || row.Attempt != 1 || math.Abs(row.Units-0.5) > 1e-9 ||
+		row.State != store.CostActual || cost.Outcome(row.Outcome) != cost.OutcomeOK || row.Attempt != 1 || math.Abs(row.Units-0.5) > 1e-9 ||
 		math.Abs(row.USD-0.02) > 1e-9 || row.TaskID == "" || row.StageRunID == "" {
 		t.Errorf("row = %+v", row)
 	}
@@ -211,7 +211,7 @@ func TestGroqFailuresAndEmptyResults(t *testing.T) {
 	it := c.ingest(watch, groqOnly(), StageTranscript)
 	c.run()
 	rows := c.costRows(it)
-	if len(rows) != 1 || rows[0].Outcome != cost.OutcomeHTTPError || rows[0].USD != 0 || rows[0].State != store.CostActual {
+	if len(rows) != 1 || cost.Outcome(rows[0].Outcome) != cost.OutcomeHTTPError || rows[0].USD != 0 || rows[0].State != store.CostActual {
 		t.Fatalf("rows = %+v", rows)
 	}
 
@@ -221,7 +221,7 @@ func TestGroqFailuresAndEmptyResults(t *testing.T) {
 	it2 := c2.ingest(watch, groqOnly(), StageTranscript)
 	c2.run()
 	rows = c2.costRows(it2)
-	if len(rows) != 1 || rows[0].Outcome != cost.OutcomeOK || math.Abs(rows[0].USD-0.04) > 1e-9 {
+	if len(rows) != 1 || cost.Outcome(rows[0].Outcome) != cost.OutcomeOK || math.Abs(rows[0].USD-0.04) > 1e-9 {
 		t.Fatalf("rows = %+v", rows)
 	}
 }
@@ -242,7 +242,7 @@ func TestSupadataIsRecordedByTheCredit(t *testing.T) {
 	}
 	row := rows[0]
 	if row.Provider != supadata.ID || row.Model != supadata.PriceModel || row.UnitType != cost.UnitCredit || row.Units != 3 ||
-		row.State != store.CostUnknown || row.USD != 0 || row.Outcome != cost.OutcomeOK {
+		row.State != store.CostUnknown || row.USD != 0 || cost.Outcome(row.Outcome) != cost.OutcomeOK {
 		t.Errorf("row = %+v", row)
 	}
 	if src, p := priceSource(t, row); src != cost.SourceUnknown || p != nil {

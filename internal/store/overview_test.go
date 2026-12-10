@@ -103,7 +103,7 @@ func TestItemReadState(t *testing.T) {
 	if ok, _ := w.SetItemReadState(ctx, b.ID, ReadRead); ok {
 		t.Error("垃圾桶中的影音不能改")
 	}
-	for state, want := range map[string]int{ReadRead: 1, ReadUnread: 0, "": 1} {
+	for state, want := range map[ReadState]int{ReadRead: 1, ReadUnread: 0, "": 1} {
 		n, err := st.Read().CountItems(ctx, ItemFilter{ReadState: state})
 		if err != nil || n != want {
 			t.Errorf("read_state=%q：%d %v", state, n, err)

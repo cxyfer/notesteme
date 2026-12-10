@@ -20,7 +20,7 @@ const (
 )
 
 // TaskWaiting 是等待 batch 結果的任務狀態（BATCH-R3）：不會被領取，也不屬於租約回收的範圍（BATCH-R10）。
-const TaskWaiting = "waiting"
+const TaskWaiting TaskStatus = "waiting"
 
 // BatchPollKind 是 batch 輪詢的排程工作（ADR-0021 第 1 點），key 是 batches.id。
 const BatchPollKind = "batch.poll"

@@ -93,7 +93,7 @@ func batchTarget(raw string, it store.Item, err error) BatchTarget {
 
 // SetReadState 設定影音的已讀狀態（LIB-R19）：state 是 store.ReadRead 或 store.ReadUnread。
 // 影音不存在時回傳 store.ErrNotFound，在垃圾桶中時回傳 *InTrashError。
-func (p *Pipeline) SetReadState(ctx context.Context, itemID, state string) error {
+func (p *Pipeline) SetReadState(ctx context.Context, itemID string, state store.ReadState) error {
 	if state != store.ReadRead && state != store.ReadUnread {
 		return invalidf("read_state 必須是 read 或 unread。")
 	}

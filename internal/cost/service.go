@@ -38,14 +38,26 @@ const (
 	UnitCredit = "credit"
 )
 
-// outcome（COST-R1）。
+// Outcome 是一次外部計費呼叫的結果分類（COST-R1）。
+type Outcome string
+
 const (
-	OutcomeOK           = "ok"
-	OutcomeInvalid      = "invalid_output"
-	OutcomeHTTPError    = "http_error"
-	OutcomeNetworkError = "network_error"
-	OutcomeDiscarded    = "discarded"
+	OutcomeOK           Outcome = "ok"
+	OutcomeInvalid      Outcome = "invalid_output"
+	OutcomeHTTPError    Outcome = "http_error"
+	OutcomeNetworkError Outcome = "network_error"
+	OutcomeDiscarded    Outcome = "discarded"
 )
+
+// Valid 回報 o 是否為合法的呼叫結果分類。
+func (o Outcome) Valid() bool {
+	switch o {
+	case OutcomeOK, OutcomeInvalid, OutcomeHTTPError, OutcomeNetworkError, OutcomeDiscarded:
+		return true
+	default:
+		return false
+	}
+}
 
 // PriceSource 是計價的來源（unit_price_json.source，COST-R2）。
 type PriceSource string
@@ -482,7 +494,7 @@ func IsBudgetBlocked(err error) bool {
 
 // Usage 是一次呼叫的實際結果。
 type Usage struct {
-	Outcome      string
+	Outcome      Outcome
 	InputTokens  int
 	OutputTokens int
 	// ProviderUSD 是 provider 在回應中回報的金額（OpenAI 相容的 usage.cost，COST-R2 的 (1)）；nil 代表沒有回報。
@@ -553,8 +565,9 @@ func (s *Service) settlement(ctx context.Context, r *store.Repo, c Call, u Usage
 			up.CheckedAt = out.CheckedAt.UTC().Format(time.DateOnly)
 		}
 	}
+	invariant.Check(ctx, u.Outcome == "" || u.Outcome.Valid(), "cost.settle.invalid_outcome", "未知的呼叫結果分類", "outcome", u.Outcome)
 	set := store.CostSettlement{
-		State: store.CostActual, Units: float64(up.InputTokens + up.OutputTokens), UnitType: UnitTokens, Outcome: u.Outcome,
+		State: store.CostActual, Units: float64(up.InputTokens + up.OutputTokens), UnitType: UnitTokens, Outcome: string(u.Outcome),
 	}
 	reported, hasReported := Micro(0), false
 	if u.ProviderUSD != nil {
@@ -601,7 +614,8 @@ func (s *Service) unitSettlement(ctx context.Context, r *store.Repo, c Call, u U
 	if failed && !u.UnitsReported {
 		units = 0
 	}
-	set := store.CostSettlement{State: store.CostActual, Units: units, UnitType: c.unit(), Outcome: u.Outcome}
+	invariant.Check(ctx, u.Outcome == "" || u.Outcome.Valid(), "cost.settle.invalid_outcome", "未知的呼叫結果分類", "outcome", u.Outcome)
+	set := store.CostSettlement{State: store.CostActual, Units: units, UnitType: c.unit(), Outcome: string(u.Outcome)}
 	up := unitRate{Source: SourceUnknown}
 	if priced {
 		p := q.USDPerUnit
@@ -685,7 +699,7 @@ func (s *Service) RecordAgent(ctx context.Context, r *store.Repo, c Call, inputT
 	_, err = r.InsertCostRow(ctx, store.CostRow{
 		ItemID: c.ItemID, ItemTitle: c.ItemTitle, StageRunID: c.StageRunID, TaskID: c.TaskID, Stage: c.Stage,
 		Provider: c.Provider, Model: c.Model, Units: float64(max(inputTokens, 0) + max(outputTokens, 0)), UnitType: UnitTokens,
-		State: store.CostUnknown, Attempt: attempt, Outcome: OutcomeOK, UnitPriceJSON: string(raw), At: s.clock.Now(),
+		State: store.CostUnknown, Attempt: attempt, Outcome: string(OutcomeOK), UnitPriceJSON: string(raw), At: s.clock.Now(),
 	})
 	return err
 }

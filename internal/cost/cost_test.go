@@ -399,7 +399,7 @@ func TestSettleOutcomesAndDoubleSettle(t *testing.T) {
 			Source PriceSource `json:"source"`
 		}
 		_ = json.Unmarshal([]byte(got.UnitPriceJSON), &up)
-		if got.State != store.CostActual || math.Abs(got.USD-cs.usd) > 1e-12 || up.Source != cs.source || got.Outcome != cs.u.Outcome {
+		if got.State != store.CostActual || math.Abs(got.USD-cs.usd) > 1e-12 || up.Source != cs.source || Outcome(got.Outcome) != cs.u.Outcome {
 			t.Errorf("case %d：state=%s usd=%v source=%s outcome=%s", i, got.State, got.USD, up.Source, got.Outcome)
 		}
 	}

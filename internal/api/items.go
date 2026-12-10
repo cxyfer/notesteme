@@ -250,10 +250,10 @@ func toItem(it store.Item) Item {
 		Part: it.Part, URL: it.URL, Title: it.Title, ChannelID: it.ChannelID, DurationS: it.DurationS,
 		PublishedAt: it.PublishedAt, OriginalLang: it.OriginalLang, LangSource: it.LangSource, LangMixed: it.LangMixed,
 		Availability: it.Availability, Until: it.UntilStage, CreatedAt: it.CreatedAt,
-		Overrides: map[string]any{}, ReadState: it.ReadState,
+		Overrides: map[string]any{}, ReadState: string(it.ReadState),
 	}
 	if out.ReadState == "" {
-		out.ReadState = store.ReadUnread
+		out.ReadState = string(store.ReadUnread)
 	}
 	_ = json.Unmarshal(it.Overrides, &out.Overrides)
 	if it.SubscriptionID != "" {

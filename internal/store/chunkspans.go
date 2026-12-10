@@ -23,7 +23,7 @@ ORDER BY created_at DESC, rowid DESC LIMIT 1`, itemID, stage).Scan(&id)
 }
 
 // ChunkTaskStates 回傳 stage run 每個 chunk 最近一個任務的狀態（chunk 編號 → tasks.state）；沒有任務的 chunk 不在其中。
-func (r *Repo) ChunkTaskStates(ctx context.Context, stageRunID string) (map[int]string, error) {
+func (r *Repo) ChunkTaskStates(ctx context.Context, stageRunID string) (map[int]TaskStatus, error) {
 	rows, err := r.s.r.QueryContext(ctx, `SELECT chunk_index, state FROM tasks
 WHERE stage_run_id = ? AND chunk_index IS NOT NULL
 ORDER BY created_at, rowid`, stageRunID)
@@ -31,14 +31,14 @@ ORDER BY created_at, rowid`, stageRunID)
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[int]string{}
+	out := map[int]TaskStatus{}
 	for rows.Next() {
 		var chunk int
 		var state string
 		if err := rows.Scan(&chunk, &state); err != nil {
 			return nil, err
 		}
-		out[chunk] = state // 依建立順序，後面的任務蓋過前面的
+		out[chunk] = TaskStatus(state) // 依建立順序，後面的任務蓋過前面的
 	}
 	return out, rows.Err()
 }

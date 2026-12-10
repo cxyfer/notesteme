@@ -96,8 +96,8 @@ func (r *Repo) SwitchAgentTasksToBuiltin(ctx context.Context, stageRunID string)
 }
 
 // CountRunTasks 回傳 stage run 中 executor、state 相符的任務數。
-func (r *Repo) CountRunTasks(ctx context.Context, stageRunID, executor, state string) (int, error) {
-	n, err := r.q.CountRunTasks(ctx, sqlcdb.CountRunTasksParams{StageRunID: stageRunID, Executor: executor, State: state})
+func (r *Repo) CountRunTasks(ctx context.Context, stageRunID, executor string, state TaskStatus) (int, error) {
+	n, err := r.q.CountRunTasks(ctx, sqlcdb.CountRunTasksParams{StageRunID: stageRunID, Executor: executor, State: string(state)})
 	return int(n), err
 }
 
