@@ -7,7 +7,7 @@ export interface DiffTextProps {
   /** 螢幕閱讀器用的標籤，例如「刪除：」「新增：」 */
   labels: { del: string; ins: string };
   /** 內容的語言（字幕自己的 lang，docs/ui/README.md §7） */
-  lang?: string;
+  lang?: string | undefined;
 }
 
 export function DiffText({ parts, labels, lang }: DiffTextProps) {

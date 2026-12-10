@@ -14,7 +14,7 @@ import type { components } from "../../api/schema";
 import { Button, Dialog, ErrorCallout, SelectField, TextField, useToast } from "../../components";
 import { formatDateTime } from "../../i18n";
 import "../../styles/ui5.css";
-import { Loading, Panel, SaveError } from "./shared";
+import { Loading, Panel, SaveError } from "../../lib/settingsShared";
 
 type Digest = components["schemas"]["DigestInfo"];
 type Preview = components["schemas"]["DigestPreview"];
@@ -246,7 +246,7 @@ function DigestDialog({
   targets,
   onClose,
 }: {
-  current?: Digest;
+  current?: Digest | undefined;
   targets: string[];
   onClose: () => void;
 }) {

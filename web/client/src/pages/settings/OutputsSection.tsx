@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { useHooks, useVaults } from "../../api/outputCatalog";
 import { ErrorCallout, Spinner } from "../../components";
-import { Panel } from "./shared";
+import { Panel } from "../../lib/settingsShared";
 
 export function OutputsSection() {
   const { t } = useTranslation();

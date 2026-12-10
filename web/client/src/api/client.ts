@@ -42,9 +42,9 @@ export function setUnauthorizedHandler(fn: Unauthorized | undefined) {
 export interface RequestOptions {
   body?: unknown;
   /** 陣列會展開成重複的參數（例如 status=a&status=b） */
-  query?: Record<string, string | number | boolean | readonly string[] | undefined>;
-  signal?: AbortSignal;
-  headers?: Record<string, string>;
+  query?: Record<string, string | number | boolean | readonly string[] | undefined> | undefined;
+  signal?: AbortSignal | undefined;
+  headers?: Record<string, string> | undefined;
 }
 
 /** 把 `/api/items/{id}` 的路徑參數代入（逐段 encodeURIComponent）。 */
@@ -96,9 +96,9 @@ export async function request<T>(
     res = await fetch(url, {
       method: m,
       headers,
-      body,
       credentials: "same-origin",
-      signal: opts.signal,
+      ...(body !== undefined ? { body } : {}),
+      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
@@ -176,9 +176,9 @@ export async function requestBlobWithHeaders(
     res = await fetch(path, {
       method: m,
       headers,
-      body,
       credentials: "same-origin",
-      signal: opts.signal,
+      ...(body !== undefined ? { body } : {}),
+      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;

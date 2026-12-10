@@ -11,37 +11,8 @@ import { describe, expect, it } from "vitest";
 const srcRoot = path.dirname(fileURLToPath(import.meta.url));
 const pagesRoot = path.join(srcRoot, "pages");
 
-// 既有跨頁私有匯入基線（單向棘輪：禁止新增；清理後須同步刪減對應項目）。
-const CROSS_PAGE_BASELINE = new Set<string>([
-  "pages/hub/HubSection.tsx -> pages/settings/shared",
-  "pages/hub/HubShareDialog.tsx -> pages/settings/shared",
-  "pages/item/ItemPage.tsx -> pages/hub/HubOrigin",
-  "pages/item/ItemPage.tsx -> pages/hub/HubShares",
-  "pages/item/ItemPage.tsx -> pages/library/stageView",
-  "pages/item/RerunDialog.tsx -> pages/library/filters",
-  "pages/item/StagePanel.tsx -> pages/library/filters",
-  "pages/item/StagePanel.tsx -> pages/library/stageView",
-  "pages/item/actions.ts -> pages/SettingsPage",
-  "pages/item/chunks.ts -> pages/library/stageView",
-  "pages/item/data.ts -> pages/library/stageView",
-  "pages/noteTemplates/NoteTemplateEditorPage.tsx -> pages/prompts/PromptCodeEditor",
-  "pages/noteTemplates/NoteTemplateEditorPage.tsx -> pages/prompts/promptModel",
-  "pages/noteTemplates/templateVars.ts -> pages/prompts/promptModel",
-  "pages/overview/OverviewPage.tsx -> pages/costs/money",
-  "pages/overview/OverviewPage.tsx -> pages/item/actions",
-  "pages/overview/OverviewPage.tsx -> pages/library/LibraryRow",
-  "pages/overview/OverviewPage.tsx -> pages/library/stageView",
-  "pages/profiles/ProfileEditorPage.tsx -> pages/NotFoundPage",
-  "pages/profiles/ProfileEditorPage.tsx -> pages/styles/styleModel",
-  "pages/prompts/PromptEditorPage.tsx -> pages/NotFoundPage",
-  "pages/prompts/PromptsPage.tsx -> pages/profiles/profileModel",
-  "pages/queue/FailedTasks.tsx -> pages/library/LibraryRow",
-  "pages/queue/QueuePage.tsx -> pages/library/LibraryRow",
-  "pages/queue/QueuePage.tsx -> pages/library/filters",
-  "pages/settings/BudgetSection.tsx -> pages/costs/money",
-  "pages/settings/SystemSection.tsx -> pages/overview/overviewQuery",
-  "pages/styles/StyleEditorPage.tsx -> pages/NotFoundPage",
-]);
+// 既有跨頁私有匯入基線（已全面清零，任何新增跨頁私有匯入皆立即阻擋）。
+const CROSS_PAGE_BASELINE = new Set<string>([]);
 
 function walkSourceFiles(dir: string): string[] {
   const out: string[] = [];

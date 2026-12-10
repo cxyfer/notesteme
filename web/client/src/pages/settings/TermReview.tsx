@@ -16,7 +16,7 @@ import type { components } from "../../api/schema";
 import { Button, ErrorCallout, LoadMore, SelectField, TextField, useToast } from "../../components";
 import { formatDateTime } from "../../i18n";
 import "../../styles/ui5.css";
-import { Loading } from "./shared";
+import { Loading } from "../../lib/settingsShared";
 
 type Review = components["schemas"]["TermCandidateReview"];
 type Decision = components["schemas"]["TermDecisionBody"];
@@ -77,7 +77,7 @@ export function TermReview() {
 interface RowState {
   scope: Scope;
   /** 改寫後接受：輸入框的內容；沒有打開時是 undefined */
-  rewrite?: string;
+  rewrite?: string | undefined;
 }
 
 function ReviewList({ filter }: { filter: Filter }) {
@@ -298,7 +298,7 @@ function Row({
 }: {
   r: Review;
   state: RowState;
-  error?: string;
+  error?: string | undefined;
   busy: boolean;
   selected: boolean;
   onSelect: (on: boolean) => void;

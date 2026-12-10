@@ -19,8 +19,8 @@ import { NotificationsSection } from "./settings/NotificationsSection";
 import { OutputsSection } from "./settings/OutputsSection";
 import { ServicesSection } from "./settings/ServicesSection";
 import { SystemSection } from "./settings/SystemSection";
-import { Loading } from "./settings/shared";
-import { SETTINGS_SECTIONS, type SettingsSection } from "./settings/sections";
+import { Loading } from "../lib/settingsShared";
+import { SETTINGS_SECTIONS, type SettingsSection } from "../lib/settingsSections";
 
 export { SETTINGS_SECTIONS, type SettingsSection };
 

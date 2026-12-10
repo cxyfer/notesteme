@@ -10,7 +10,7 @@ import { queryKeys } from "../../api/queryKeys";
 import { Button, EmptyState, ErrorCallout, Spinner } from "../../components";
 import { formatDateTime, hasTime } from "../../i18n";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { promptUsers } from "../profiles/profileModel";
+import { promptUsers } from "../../lib/promptUsers";
 import { NewPromptDialog } from "./NewPromptDialog";
 import { groupOf, PROMPT_GROUPS, type PromptSummary } from "./promptModel";
 

@@ -96,12 +96,14 @@ export function ImportStyleDialog({
   const imp = useMutation({
     mutationFn: async () => {
       const content = await file!.text();
+      const trimmedPrimary = primary.trim();
+      const trimmedTranslation = translation.trim();
       return api.post("/api/ass-styles/import", {
         body: {
           content,
           name,
-          primary_style: primary.trim() || undefined,
-          translation_style: translation.trim() || undefined,
+          ...(trimmedPrimary ? { primary_style: trimmedPrimary } : {}),
+          ...(trimmedTranslation ? { translation_style: trimmedTranslation } : {}),
         },
       });
     },

@@ -78,7 +78,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   });
 
   const commands = useMemo<Command[]>(() => {
-    const go = (to: string, search?: Record<string, string>) => () => void navigate({ to, search });
+    const go = (to: string, search?: Record<string, string>) => () =>
+      void navigate(search !== undefined ? { to, search } : { to });
     const run = (fn: () => Promise<unknown>) => () => {
       void fn().catch((err: unknown) => toast.show({ title: describeError(t, err) }));
     };

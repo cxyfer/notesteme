@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mapActions } from "./actions";
+import { mapActions } from "../../lib/stageActions";
 import { availableModes, defaultMode, stageConfig, targetLangs } from "./data";
 import { bilibiliEmbedUrl, bilibiliIds, parseYouTubeMessage, youtubeEmbedUrl } from "./Player";
 import { parseChunks } from "./RerunDialog";

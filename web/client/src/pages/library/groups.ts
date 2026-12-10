@@ -3,7 +3,7 @@
 import type { TFunction } from "i18next";
 
 import { formatDate } from "../../i18n";
-import type { ApiItem } from "./stageView";
+import type { ApiItem } from "../../lib/stageView";
 
 export const GROUPINGS = ["channel", "published", "status", "none"] as const;
 export type Grouping = (typeof GROUPINGS)[number];

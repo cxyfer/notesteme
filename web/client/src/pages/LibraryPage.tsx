@@ -57,7 +57,7 @@ import {
   type GroupCount,
 } from "./library/groups";
 import { LibraryRow } from "./library/LibraryRow";
-import type { ApiItem } from "./library/stageView";
+import type { ApiItem } from "../lib/stageView";
 import type { BulkBarProps } from "./library/BulkBar";
 
 // 批次操作列只有選取時才需要：lazy 載入，不進初始 bundle（UI-7）
@@ -119,7 +119,7 @@ export function LibraryPage() {
     (patch: SearchPatch, opts: { replace?: boolean } = {}) => {
       void navigate({
         search: (prev: LibrarySearch) => validateLibrarySearch({ ...prev, ...patch }),
-        replace: opts.replace,
+        ...(opts.replace !== undefined ? { replace: opts.replace } : {}),
       });
     },
     [navigate],

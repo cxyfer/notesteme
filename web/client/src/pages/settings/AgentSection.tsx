@@ -13,7 +13,13 @@ import { api, apiPath } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
 import { Button, Dialog, ErrorCallout, TextField, useToast } from "../../components";
 import { formatDateTime } from "../../i18n";
-import { Loading, Panel, SaveError, TableScroll, useSettingsSection } from "./shared";
+import {
+  Loading,
+  Panel,
+  SaveError,
+  TableScroll,
+  useSettingsSection,
+} from "../../lib/settingsShared";
 
 const SCOPES = ["read", "agent", "ingest", "admin"] as const;
 // AUTH-R22：7 天、30 天、90 天（預設）、1 年、不設到期；值是 expires_in（空字串代表省略）
@@ -230,7 +236,7 @@ function ShownToken({
   title,
   onClose,
 }: {
-  shown?: { name: string; token: string };
+  shown?: { name: string; token: string } | undefined;
   title: string;
   onClose: () => void;
 }) {

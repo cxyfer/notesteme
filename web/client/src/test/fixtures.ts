@@ -19,8 +19,8 @@ type Item = components["schemas"]["ListedItem"];
 type Detail = components["schemas"]["ItemDetail"];
 type Stage = components["schemas"]["Stage"];
 
-export function item(n: number, over: Partial<Item> = {}): Item {
-  return {
+export function item(n: number, over: { [K in keyof Item]?: Item[K] | undefined } = {}): Item {
+  const base: Item = {
     id: `item-${n}`,
     ref: `yt:vid${String(n).padStart(8, "0")}`,
     platform: "youtube",
@@ -35,8 +35,16 @@ export function item(n: number, over: Partial<Item> = {}): Item {
     channel_id: "UCchan",
     subscription_id: null,
     read_state: "unread",
-    ...over,
   };
+  const rec = base as Record<string, unknown>;
+  for (const [k, v] of Object.entries(over)) {
+    if (v === undefined) {
+      if (k !== "id") delete rec[k];
+    } else {
+      rec[k] = v;
+    }
+  }
+  return base;
 }
 
 export function stage(name: string, status: string, over: Partial<Stage> = {}): Stage {

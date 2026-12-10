@@ -6,8 +6,8 @@ import { expectNoA11yViolations } from "../../test/axe";
 import { defaultRoutes, detail, hubSettings, item, stage } from "../../test/fixtures";
 import { apiError, json, mockApi } from "../../test/mockApi";
 import { renderRoute, signIn } from "../../test/render";
-import { hubLink, parseVersionRef } from "./hub";
-import { truncateName } from "./HubOrigin";
+import { hubLink, parseVersionRef } from "../../lib/hub/hub";
+import { truncateName } from "../../lib/hub/HubOrigin";
 
 describe("hub 小工具", () => {
   it("版本 ID 或 Hub 版本頁網址", () => {

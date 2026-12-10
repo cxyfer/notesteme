@@ -13,7 +13,7 @@ import type { components } from "../../api/schema";
 import { queryKeys } from "../../api/queryKeys";
 import { Button, Dialog, ErrorCallout, SelectField, TextField, useToast } from "../../components";
 import { formatDateTime } from "../../i18n";
-import { Loading, Panel, SaveError, TableScroll } from "./shared";
+import { Loading, Panel, SaveError, TableScroll } from "../../lib/settingsShared";
 
 type Notifier = components["schemas"]["Info"];
 
@@ -260,7 +260,13 @@ function NotifierRow({ n, onEdit }: { n: Notifier; onEdit: () => void }) {
   );
 }
 
-function NotifierDialog({ current, onClose }: { current?: Notifier; onClose: () => void }) {
+function NotifierDialog({
+  current,
+  onClose,
+}: {
+  current?: Notifier | undefined;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();

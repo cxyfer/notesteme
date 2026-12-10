@@ -16,13 +16,13 @@ import {
 export interface AssStyleApproxPreviewProps {
   styleName: string;
   styleData: Style;
-  patch?: StylePatch;
+  patch?: StylePatch | undefined;
   background: PreviewBackground;
-  lang?: string;
-  sourceLang?: string;
+  lang?: string | undefined;
+  sourceLang?: string | undefined;
   sampleMode: PreviewSampleMode;
-  sampleTranslation?: string;
-  samplePrimary?: string;
+  sampleTranslation?: string | undefined;
+  samplePrimary?: string | undefined;
 }
 
 type SampleLangKey = "zh-Hant" | "zh-Hans" | "ja" | "ko" | "en";

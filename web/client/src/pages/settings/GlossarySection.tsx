@@ -14,7 +14,7 @@ import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, ErrorCallout, TextField, useToast } from "../../components";
 import { formatDateTime } from "../../i18n";
-import { Loading, Panel, SaveError } from "./shared";
+import { Loading, Panel, SaveError } from "../../lib/settingsShared";
 
 type Glossary = components["schemas"]["Glossary"];
 type Candidate = components["schemas"]["TermCandidate"];

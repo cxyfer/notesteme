@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import type { components } from "../../api/schema";
 import { formatDateTime, formatElapsed } from "../../i18n";
-import { Panel } from "./shared";
+import { Panel } from "../../lib/settingsShared";
 
 type Alert = components["schemas"]["AlertView"];
 type Backup = components["schemas"]["BackupView"];

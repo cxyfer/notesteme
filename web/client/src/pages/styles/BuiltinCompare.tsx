@@ -35,7 +35,7 @@ export function BuiltinCompare({
   onPreview,
 }: {
   styles: readonly string[];
-  onPreview?: (name: string, initialState?: Partial<PreviewOptionsState>) => void;
+  onPreview?: ((name: string, initialState?: Partial<PreviewOptionsState>) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const [item, setItem] = useState("");
@@ -93,7 +93,7 @@ function CompareGrid({
   item: string;
   background: PreviewBackground;
   styles: readonly string[];
-  onPreview?: (name: string, initialState?: Partial<PreviewOptionsState>) => void;
+  onPreview?: ((name: string, initialState?: Partial<PreviewOptionsState>) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const [visible, setVisible] = useState<ReadonlySet<string>>(() =>
@@ -133,7 +133,7 @@ function CompareGrid({
     previewAssStyle(
       {
         style: next,
-        item: item || undefined,
+        ...(item ? { item } : {}),
         background,
       },
       ctrl.signal,
@@ -203,7 +203,7 @@ function ThumbCell({
   result: Thumb | undefined;
   waiting: boolean;
   onVisible: (name: string) => void;
-  onPreview?: (name: string, initialState?: Partial<PreviewOptionsState>) => void;
+  onPreview?: ((name: string, initialState?: Partial<PreviewOptionsState>) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLLIElement>(null);

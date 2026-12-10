@@ -25,8 +25,13 @@ export interface BatchParams {
 
 /** 只留這個動作用得到的參數（delete_outputs 只在實際執行時送） */
 export function paramsFor(action: BatchAction, p: BatchParams, dry: boolean): BatchParams {
-  if (action === "rerun") return { from: p.from };
-  if (action === "change_profile") return { from: p.from, profile: p.profile };
+  if (action === "rerun") return p.from !== undefined ? { from: p.from } : {};
+  if (action === "change_profile") {
+    return {
+      ...(p.from !== undefined ? { from: p.from } : {}),
+      ...(p.profile !== undefined ? { profile: p.profile } : {}),
+    };
+  }
   if (action === "delete" && !dry && p.delete_outputs) return { delete_outputs: true };
   return {};
 }

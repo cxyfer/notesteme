@@ -13,14 +13,15 @@ import {
 
 export interface NoteMarkdownProps {
   markdown: string;
-  lang?: string;
-  headingOffset?: number;
+  lang?: string | undefined;
+  headingOffset?: number | undefined;
   /** 回傳秒數時，點擊連結改成跳播（例如同一部影片的 &t=） */
-  onTimeLink?: (href: string) => number | undefined;
-  onSeek?: (seconds: number) => void;
+  onTimeLink?: ((href: string) => number | undefined) | undefined;
+  onSeek?: ((seconds: number) => void) | undefined;
   /** frame_NNNN 的編號 → 圖片；沒有時顯示嵌入的名稱 */
-  resolveFrame?: (n: number) => { src: string; alt: string } | undefined;
-  label?: string;
+  resolveFrame?:
+    ((n: number) => { src: string; alt: string } | undefined) | undefined;
+  label?: string | undefined;
 }
 
 const FRAME = /frame_(\d{1,6})\.(?:jpe?g|png|webp)$/i;
@@ -53,9 +54,10 @@ export function NoteMarkdown({
 
 interface Ctx {
   headingOffset: number;
-  onTimeLink?: (href: string) => number | undefined;
-  onSeek?: (seconds: number) => void;
-  resolveFrame?: (n: number) => { src: string; alt: string } | undefined;
+  onTimeLink?: ((href: string) => number | undefined) | undefined;
+  onSeek?: ((seconds: number) => void) | undefined;
+  resolveFrame?:
+    ((n: number) => { src: string; alt: string } | undefined) | undefined;
 }
 
 function renderBlocks(blocks: Block[], ctx: Ctx): ReactNode {

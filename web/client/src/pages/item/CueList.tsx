@@ -58,8 +58,8 @@ export type CueRow =
       pendingStage?: "correct" | "proofread";
       changed: boolean;
       lang: string;
-      timing?: string;
-      reflection?: string;
+      timing?: string | undefined;
+      reflection?: string | undefined;
     }
   | {
       kind: "parallel";
@@ -500,7 +500,7 @@ function DiffLegend() {
   );
 }
 
-function TimingMark({ timing }: { timing?: string }) {
+function TimingMark({ timing }: { timing?: string | undefined }) {
   const { t } = useTranslation();
   // 沒有記號時仍輸出空的佔位：.cue 是三欄 grid，少一個子元素文字會掉進 12px 的第二欄
   if (!timing || timing === "source") return <span className="cue__timing" aria-hidden="true" />;

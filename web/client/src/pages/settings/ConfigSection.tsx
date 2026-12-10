@@ -9,7 +9,7 @@ import { api } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, Dialog, ErrorCallout, useToast } from "../../components";
-import { Panel, SaveError } from "./shared";
+import { Panel, SaveError } from "../../lib/settingsShared";
 
 type ImportResult = components["schemas"]["ConfigImportOutputBody"];
 

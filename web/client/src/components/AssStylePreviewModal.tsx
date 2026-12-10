@@ -15,16 +15,16 @@ export interface AssStylePreviewModalProps {
   onOpenChange: (open: boolean) => void;
   style: string;
   /** 傳入且長度 > 1 時顯示切換選單；編輯器放大模式省略以鎖定草稿樣式 */
-  styles?: readonly Style[];
-  styleData?: Style;
+  styles?: readonly Style[] | undefined;
+  styleData?: Style | undefined;
   /** 未儲存草稿 patch（僅在 activeStyle === style 時生效） */
-  patch?: StylePatch;
-  disabled?: boolean;
-  initialState?: Partial<PreviewOptionsState>;
-  sampleDefaultLang?: string;
-  sampleDefaultSourceLang?: string;
-  onApplyStyle?: (styleName: string) => void;
-  showEditLink?: boolean;
+  patch?: StylePatch | undefined;
+  disabled?: boolean | undefined;
+  initialState?: Partial<PreviewOptionsState> | undefined;
+  sampleDefaultLang?: string | undefined;
+  sampleDefaultSourceLang?: string | undefined;
+  onApplyStyle?: ((styleName: string) => void) | undefined;
+  showEditLink?: boolean | undefined;
 }
 
 export function AssStylePreviewModal(props: AssStylePreviewModalProps) {

@@ -133,9 +133,9 @@ export function RangeBar({
   cues: readonly Cue[] | undefined;
   onClear: () => void;
   /** 「重新校正這段」（README 10.30 第 4 點）；不能重新校正時省略，按鈕不顯示 */
-  onRecorrect?: () => void;
+  onRecorrect?: (() => void) | undefined;
   /** 正在把範圍換成 chunk 編號 */
-  recorrecting?: boolean;
+  recorrecting?: boolean | undefined;
 }) {
   const { t } = useTranslation();
   const toast = useToast();

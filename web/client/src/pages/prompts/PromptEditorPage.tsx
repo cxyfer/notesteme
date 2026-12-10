@@ -16,10 +16,18 @@ import { api, apiPath } from "../../api/client";
 import { describeError } from "../../api/describeError";
 import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
-import { Button, Dialog, ErrorCallout, SelectField, Spinner, useToast } from "../../components";
+import {
+  Button,
+  Dialog,
+  ErrorCallout,
+  NotFoundContent,
+  SelectField,
+  Spinner,
+  useToast,
+} from "../../components";
 import { formatDateTime, formatTimecode } from "../../i18n";
+import { PromptCodeEditor } from "../../lib/templateEditor/PromptCodeEditor";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { NotFoundContent } from "../NotFoundPage";
 import { NewPromptDialog } from "./NewPromptDialog";
 import {
   EMPTY_PARAMS,
@@ -30,7 +38,6 @@ import {
   type PlaygroundResult,
   type RunParams,
 } from "./playground";
-import { PromptCodeEditor } from "./PromptCodeEditor";
 import {
   groupOf,
   scanVariables,

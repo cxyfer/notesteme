@@ -60,7 +60,7 @@ export function Community({ version }: { version: VersionView }) {
       api.post<"/api/v1/versions/{id}/reports">(
         apiPath("/api/v1/versions/{id}/reports", { id: version.id }),
         {
-          body: { reason, note: note.trim() || undefined },
+          body: note.trim() ? { reason, note: note.trim() } : { reason },
         },
       ),
     onSuccess: () => {

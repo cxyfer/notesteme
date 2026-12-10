@@ -12,7 +12,7 @@ import { api, apiPath } from "../../api/client";
 import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { formatTimecode } from "../../i18n";
-import type { ApiStage } from "../library/stageView";
+import type { ApiStage } from "../../lib/stageView";
 import { parseCueTime } from "./cues";
 
 export type ApiChunk = components["schemas"]["ChunkSpanBody"];

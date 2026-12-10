@@ -26,8 +26,8 @@ const MAX_CHANGES = 200;
 interface VersionGroup {
   key: string;
   kind: string;
-  variant?: string;
-  lang?: string;
+  variant?: string | undefined;
+  lang?: string | undefined;
   /** 由新到舊 */
   versions: ApiVersion[];
 }
@@ -92,7 +92,7 @@ export function VersionsSection({ itemId }: { itemId: string }) {
 
 function useGroupName() {
   const { t } = useTranslation();
-  return (g: { kind: string; variant?: string; lang?: string }) =>
+  return (g: { kind: string; variant?: string | undefined; lang?: string | undefined }) =>
     [
       t(`item.versions.kinds.${g.kind}`, { defaultValue: g.kind }),
       g.kind === "transcript" && g.variant
@@ -192,7 +192,17 @@ function useVersionContent(kind: string, id: string) {
   });
 }
 
-function VersionDiff({ kind, lang, a, b }: { kind: string; lang?: string; a: string; b: string }) {
+function VersionDiff({
+  kind,
+  lang,
+  a,
+  b,
+}: {
+  kind: string;
+  lang?: string | undefined;
+  a: string;
+  b: string;
+}) {
   const { t } = useTranslation();
   const before = useVersionContent(kind, a);
   const after = useVersionContent(kind, b);
