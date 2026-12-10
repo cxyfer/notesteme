@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { LoadMore, Thumbnail, type LoadMoreProps } from "../../components";
 import { formatDate, formatTimecode } from "../../i18n";
-import type { ApiItem } from "./stageView";
+import type { ApiItem } from "../../lib/stageView";
 import "../../styles/ui8.css";
 
 export function LibraryGrid({ items, more }: { items: readonly ApiItem[]; more: LoadMoreProps }) {

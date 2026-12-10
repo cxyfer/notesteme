@@ -173,13 +173,7 @@ export function stageExecutor(doc: Config, stage: LlmStage): string | undefined 
   return typeof s.executor === "string" ? s.executor : DEFAULT_EXECUTOR[stage];
 }
 
-/** prompt 引用 <id>、<id>@default、<id>@N（D11）→ id 與版本（undefined＝跟隨預設）。 */
-export function parsePromptRef(ref: string): { id: string; version?: number } {
-  const [id, ver] = ref.split("@") as [string, string | undefined];
-  if (!ver || ver === "default") return { id };
-  const n = Number(ver);
-  return Number.isInteger(n) && n >= 1 ? { id, version: n } : { id };
-}
+export { parsePromptRef } from "../../lib/promptUsers";
 
 /** 名稱規則（CreateProfileInputBody）。 */
 export function validProfileName(name: string) {
@@ -192,22 +186,4 @@ export function splitList(s: string): string[] {
     .split(/[\s,，、]+/)
     .map((x) => x.trim())
     .filter(Boolean);
-}
-
-/**
- * prompt id → 引用它的處理方案名稱（依字母排序）。只看處理方案目前的版本與 stages.*.prompt；
- * 全域設定、頻道與影音層的引用看不到（刪除時後端的 409 used_by 會列出全部）。
- */
-export function promptUsers(profiles: readonly Profile[]): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (const p of profiles) {
-    const stages = isObject(p.config.stages) ? p.config.stages : {};
-    const ids = new Set<string>();
-    for (const s of Object.values(stages)) {
-      if (isObject(s) && typeof s.prompt === "string") ids.add(parsePromptRef(s.prompt).id);
-    }
-    for (const id of ids) out.set(id, [...(out.get(id) ?? []), p.name]);
-  }
-  for (const names of out.values()) names.sort();
-  return out;
 }

@@ -14,6 +14,7 @@ import {
   AssStylePreviewModal,
   Button,
   ErrorCallout,
+  NotFoundContent,
   SelectField,
   Spinner,
   TextField,
@@ -21,7 +22,6 @@ import {
   type PreviewOptionsState,
 } from "../../components";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { NotFoundContent } from "../NotFoundPage";
 import { CopyStyleDialog } from "./StyleDialogs";
 import {
   ALIGNMENTS,

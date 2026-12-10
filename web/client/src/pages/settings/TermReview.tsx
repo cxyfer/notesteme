@@ -16,7 +16,7 @@ import type { components } from "../../api/schema";
 import { Button, ErrorCallout, LoadMore, SelectField, TextField, useToast } from "../../components";
 import { formatDateTime } from "../../i18n";
 import "../../styles/ui5.css";
-import { Loading } from "./shared";
+import { Loading } from "../../lib/settingsShared";
 
 type Review = components["schemas"]["TermCandidateReview"];
 type Decision = components["schemas"]["TermDecisionBody"];

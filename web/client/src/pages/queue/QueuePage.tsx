@@ -33,8 +33,8 @@ import { useAddDrawer } from "../../add/AddContext";
 import { useServerEvent, useStreamReconnect } from "../../events/useEventStream";
 import { formatDateTime, formatNumber, formatTimecode } from "../../i18n";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { STAGES } from "../library/filters";
-import { useItemDetail } from "../library/LibraryRow";
+import { useItemDetail } from "../../api/useItemDetail";
+import { STAGES } from "../../lib/stages";
 import { FailedTasks } from "./FailedTasks";
 import {
   filterTasks,

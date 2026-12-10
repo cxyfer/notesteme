@@ -1,7 +1,7 @@
 // 總覽（GET /api/overview）的讀取：總覽頁與設定 › 系統的磁碟用量共用同一個 query key 與讀法。
-import { api } from "../../api/client";
-import { isApiError } from "../../api/errors";
-import type { components } from "../../api/schema";
+import { api } from "./client";
+import { isApiError } from "./errors";
+import type { components } from "./schema";
 
 export type Overview = components["schemas"]["OverviewResult"];
 

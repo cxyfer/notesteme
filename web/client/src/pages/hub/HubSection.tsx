@@ -10,9 +10,9 @@ import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, ErrorCallout, TextField, useToast } from "../../components";
-import { Loading, Panel, SaveError } from "../settings/shared";
+import { Loading, Panel, SaveError } from "../../lib/settingsShared";
 import "../../styles/hub.css";
-import { parseVersionRef } from "./hub";
+import { parseVersionRef } from "../../lib/hub/hub";
 
 export function HubSection() {
   const { t } = useTranslation();

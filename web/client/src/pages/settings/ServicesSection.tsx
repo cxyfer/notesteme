@@ -19,7 +19,7 @@ import { useAdminProviders, type AdminProviderConfig } from "../../api/useProvid
 import { Button, Dialog, ErrorCallout, TextField, useToast } from "../../components";
 import { ProviderEditorDrawer } from "./ProviderEditorDrawer";
 import { ProviderModelScopeDrawer } from "./ProviderModelScopeDrawer";
-import { Loading, Panel, SaveError, useSettingsSection } from "./shared";
+import { Loading, Panel, SaveError, useSettingsSection } from "../../lib/settingsShared";
 
 type ProviderTestResult = components["schemas"]["ProviderTestResult"];
 

@@ -23,7 +23,7 @@ import {
 } from "../../components";
 import { ModelSelector } from "../../components/ModelSelector";
 import { ProviderSelector } from "../../components/ProviderSelector";
-import { formatUnitPrice } from "./money";
+import { formatUnitPrice } from "../../lib/money";
 
 type Price = components["schemas"]["PriceEntry"];
 const UNIT_TYPES = ["input_mtok", "output_mtok", "audio_hour", "credit"] as const;

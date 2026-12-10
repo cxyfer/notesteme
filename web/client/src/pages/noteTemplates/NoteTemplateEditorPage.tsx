@@ -25,8 +25,8 @@ import {
   useToast,
 } from "../../components";
 import { NoteMarkdown } from "../../notes/NoteMarkdown";
-import { PromptCodeEditor } from "../prompts/PromptCodeEditor";
-import type { VarIssue } from "../prompts/promptModel";
+import { PromptCodeEditor } from "../../lib/templateEditor/PromptCodeEditor";
+import type { VarIssue } from "../../lib/templateEditor/vars";
 import "../prompts/prompt-editor.css";
 import { usePageTitle } from "../../shell/usePageTitle";
 import { NoteChecks } from "../../notes/NoteChecks";

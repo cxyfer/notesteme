@@ -18,7 +18,7 @@ import { Button, Dialog, ErrorCallout, TextField, useToast } from "../../compone
 import { ModelSelector } from "../../components/ModelSelector";
 import { ProviderSelector } from "../../components/ProviderSelector";
 import { formatUsd } from "../../i18n";
-import { STAGES } from "../library/filters";
+import { STAGES } from "../../lib/stages";
 
 /** 可以指定 chunk 與覆寫 provider／model／prompt 的 LLM 步驟 */
 export const LLM_STAGES = ["segment", "correct", "translate", "proofread"] as const;

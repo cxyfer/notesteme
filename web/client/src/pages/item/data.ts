@@ -5,7 +5,7 @@ import { api, apiPath } from "../../api/client";
 import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
-import type { ApiStage } from "../library/stageView";
+import type { ApiStage } from "../../lib/stageView";
 import { toCues, type Cue } from "./cues";
 import type { CueMode } from "./search";
 

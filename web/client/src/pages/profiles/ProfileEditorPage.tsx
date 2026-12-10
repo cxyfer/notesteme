@@ -19,11 +19,13 @@ import { isApiError } from "../../api/errors";
 import { useHooks, useVaults } from "../../api/outputCatalog";
 import { fieldErrorsOf, type FieldErrors } from "../../api/fieldErrors";
 import { queryKeys } from "../../api/queryKeys";
+import type { components } from "../../api/schema";
 import {
   AssStylePreviewModal,
   Button,
   Dialog,
   ErrorCallout,
+  NotFoundContent,
   SelectField,
   Spinner,
   TextField,
@@ -33,8 +35,6 @@ import {
 import { ModelSelector } from "../../components/ModelSelector";
 import { ProviderSelector } from "../../components/ProviderSelector";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { NotFoundContent } from "../NotFoundPage";
-import type { Style } from "../styles/styleModel";
 import { NewProfileDialog } from "./ProfileDialogs";
 import {
   CAPTION_KINDS,
@@ -62,6 +62,8 @@ import {
 } from "./profileModel";
 
 const route = getRouteApi("/app/profiles/$id");
+
+type Style = components["schemas"]["StyleBody"];
 
 // 表單用到的設定路徑（PRF-R1；422 的 errors[].path 也是這個格式）
 const P = {

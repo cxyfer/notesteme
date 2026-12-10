@@ -15,7 +15,7 @@ import {
 } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 
-import { scanVariables, type VarIssue, type VarToken } from "./promptModel";
+import { scanVariables, type VarIssue, type VarToken } from "./vars";
 
 /** 找出內文中的變數（tokens 高亮、issues 標成錯誤） */
 export type VariableScanner = (

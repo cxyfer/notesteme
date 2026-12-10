@@ -33,8 +33,8 @@ import { Button, EmptyState, ErrorCallout, MoreMenu, Spinner, useToast } from ".
 import { useServerEvent } from "../../events/useEventStream";
 import { formatDate, formatDateTime, formatTimecode } from "../../i18n";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { BAND_STAGES, badgeStatus, bandStatus, type ApiItemDetail } from "../library/stageView";
-import type { ActionKind } from "./actions";
+import { BAND_STAGES, badgeStatus, bandStatus, type ApiItemDetail } from "../../lib/stageView";
+import type { ActionKind } from "../../lib/stageActions";
 import { ChapterList, ChapterTrack, RangeBar, chapterIndexAt, toChapters } from "./Chapters";
 import {
   bandSegments as chunkBandSegments,
@@ -79,8 +79,8 @@ import {
 import { CancelDialog, CookieDialog } from "./SmallDialogs";
 import { AttachMediaDialog } from "./AttachMediaDialog";
 import { StagePanel, orderedStages } from "./StagePanel";
-import { HubOrigin } from "../hub/HubOrigin";
-import { HubShares } from "../hub/HubShares";
+import { HubOrigin } from "../../lib/hub/HubOrigin";
+import { HubShares } from "../../lib/hub/HubShares";
 import { BetterSource } from "./BetterSource";
 import { SummaryBlock } from "./SummaryBlock";
 

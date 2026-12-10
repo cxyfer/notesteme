@@ -7,7 +7,8 @@ import { apiError, mockApi } from "../../test/mockApi";
 import { expectHeaderAction } from "../../test/pageHead";
 import { renderRoute, signIn } from "../../test/render";
 import { profile, promptSummary, style } from "../../test/tuneFixtures";
-import { mergePatch, promptUsers, setPath, stripNulls } from "./profileModel";
+import { promptUsers } from "../../lib/promptUsers";
+import { mergePatch, setPath, stripNulls } from "./profileModel";
 
 describe("處理方案：模型", () => {
   it("mergePatch：刪掉的鍵送 null，物件遞迴，陣列整個取代；沒有差異時是 undefined", () => {

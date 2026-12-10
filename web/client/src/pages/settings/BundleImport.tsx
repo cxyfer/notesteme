@@ -16,7 +16,7 @@ import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, ErrorCallout } from "../../components";
 import { formatBytes } from "../../i18n";
-import { Panel, SaveError } from "./shared";
+import { Panel, SaveError } from "../../lib/settingsShared";
 
 type ImportResult = components["schemas"]["BundleImportResult"];
 

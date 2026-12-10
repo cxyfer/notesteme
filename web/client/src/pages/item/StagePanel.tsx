@@ -4,9 +4,9 @@ import { useTranslation } from "react-i18next";
 
 import { Button, ErrorCallout, StatusBadge, useToast, type ErrorAction } from "../../components";
 import { formatDateTime } from "../../i18n";
-import { STAGES } from "../library/filters";
-import { badgeStatus, calloutCategory, reasonLabel, type ApiStage } from "../library/stageView";
-import { mapActions, type ActionKind } from "./actions";
+import { STAGES } from "../../lib/stages";
+import { badgeStatus, calloutCategory, reasonLabel, type ApiStage } from "../../lib/stageView";
+import { mapActions, type ActionKind } from "../../lib/stageActions";
 import { stageConfig, type ApiRun } from "./data";
 
 export interface StageHandlers {

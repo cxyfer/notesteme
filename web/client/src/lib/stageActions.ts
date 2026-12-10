@@ -2,7 +2,7 @@
 // 對照表的鍵是後端的字串（internal/**：Action* 與 action* 常數）；認不得的字串原樣顯示，並連到設定頁。
 // 有穩定代碼的動作（Stage.action_codes，目前只有 use_asr_now）先依代碼對應，同一個動作的文字不再重複顯示；
 // 其他動作仍靠文字對照（見 docs/ui/README.md 10.7）。
-import type { SettingsSection } from "../SettingsPage";
+import type { SettingsSection } from "./settingsSections";
 
 export type ActionKind =
   // from：從哪個步驟重跑；省略時是顯示這個動作的步驟

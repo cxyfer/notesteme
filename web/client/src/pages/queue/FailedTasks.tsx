@@ -11,7 +11,7 @@ import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, StatusBadge, useToast, type Status } from "../../components";
 import { formatNumber } from "../../i18n";
-import { useItemDetail } from "../library/LibraryRow";
+import { useItemDetail } from "../../api/useItemDetail";
 
 /** 點列打開影音詳情的「紀錄」分頁（同任務列表） */
 const RUNS_TAB = { tab: "runs" } as const;

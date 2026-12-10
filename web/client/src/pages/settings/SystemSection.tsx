@@ -13,8 +13,8 @@ import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, ErrorCallout, useToast } from "../../components";
 import { formatBytes, formatDateTime } from "../../i18n";
-import { browserTimeZone, fetchOverview } from "../overview/overviewQuery";
-import { Loading, NotAvailable, Panel, TableScroll } from "./shared";
+import { browserTimeZone, fetchOverview } from "../../api/overviewQuery";
+import { Loading, NotAvailable, Panel, TableScroll } from "../../lib/settingsShared";
 
 type Result = components["schemas"]["Result"];
 

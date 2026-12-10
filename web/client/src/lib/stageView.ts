@@ -1,11 +1,11 @@
 // 步驟狀態 → 畫面上的狀態（StatusBadge、StatusBand、狀態欄的文字）。
 import type { TFunction } from "i18next";
 
-import type { components } from "../../api/schema";
-import type { Status } from "../../components";
+import type { components } from "../api/schema";
+import type { Status } from "../components";
 import type { BandStatus } from "@shared";
 
-import { ERROR_CLASSES, STAGES, type ErrorClass, type Stage } from "./filters";
+import { ERROR_CLASSES, STAGES, type ErrorClass, type Stage } from "./stages";
 
 export type ApiStage = components["schemas"]["Stage"];
 export type ApiItem = components["schemas"]["ListedItem"];

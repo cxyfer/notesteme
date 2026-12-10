@@ -6,7 +6,7 @@ import { DENSITIES, saveDensity } from "../../theme/density";
 import { saveTheme, THEMES } from "../../theme/theme";
 import { useDensity } from "../../theme/useDensity";
 import { useTheme } from "../../theme/useTheme";
-import { Panel } from "./shared";
+import { Panel } from "../../lib/settingsShared";
 
 const LABELS = { system: "prefs.themeSystem", light: "prefs.themeLight", dark: "prefs.themeDark" };
 

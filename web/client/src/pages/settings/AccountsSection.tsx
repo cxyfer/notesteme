@@ -12,7 +12,7 @@ import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, ErrorCallout, useToast } from "../../components";
 import { formatDateTime, formatRelativeTime } from "../../i18n";
-import { Loading, Panel } from "./shared";
+import { Loading, Panel } from "../../lib/settingsShared";
 
 const PLATFORMS = ["youtube", "bilibili"] as const;
 type Platform = (typeof PLATFORMS)[number];

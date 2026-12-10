@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button, ErrorCallout, TextField, useToast } from "../../components";
 import { currentLanguage, LANGUAGE_NAMES, LANGUAGES, setLanguage, type Language } from "../../i18n";
-import { Loading, Panel, SaveError, useSettingsSection } from "./shared";
+import { Loading, Panel, SaveError, useSettingsSection } from "../../lib/settingsShared";
 
 interface Rule {
   lang: string;

@@ -20,7 +20,7 @@ import {
 } from "../../components";
 import { formatDateTime, formatNumber, formatUsd } from "../../i18n";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { formatUsdCents } from "./money";
+import { formatUsdCents } from "../../lib/money";
 import { PricesPanel } from "./PricesPanel";
 import {
   GROUP_BY,

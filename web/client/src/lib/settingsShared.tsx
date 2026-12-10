@@ -3,10 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { api, apiPath } from "../../api/client";
-import { isApiError } from "../../api/errors";
-import { queryKeys } from "../../api/queryKeys";
-import { ErrorCallout, Spinner, TableScroll as SharedTableScroll } from "../../components";
+import { api, apiPath } from "../api/client";
+import { isApiError } from "../api/errors";
+import { queryKeys } from "../api/queryKeys";
+import { ErrorCallout, Spinner, TableScroll as SharedTableScroll } from "../components";
 
 /** 分區裡的一個區塊（h3 標題＋內容）。 */
 export function Panel({

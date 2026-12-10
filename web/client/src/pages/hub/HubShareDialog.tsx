@@ -12,9 +12,9 @@ import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, Dialog, ErrorCallout, SelectField } from "../../components";
 import { formatDate, formatTimecode } from "../../i18n";
-import { SaveError } from "../settings/shared";
+import { SaveError } from "../../lib/settingsShared";
 import "../../styles/hub.css";
-import { hubLink } from "./hub";
+import { hubLink } from "../../lib/hub/hub";
 
 type Item = components["schemas"]["ItemDetail"];
 type Artifact = components["schemas"]["HubShareArtifact"];
