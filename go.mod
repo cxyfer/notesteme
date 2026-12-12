@@ -2,7 +2,7 @@ module github.com/cxyfer/notesteme
 
 go 1.25.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 // web/client 的 npm 套件可能附帶 .go 檔；不讓 ./... 掃到它們（ADR-0008）。
 ignore ./web/client/node_modules

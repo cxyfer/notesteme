@@ -135,7 +135,7 @@ Build args:
 | Build arg | Default | Description |
 |---|---|---|
 | `VERSION` | `dev` | The version shown by `notesteme --version` |
-| `GO_VERSION` | `1.26.11` | Go version used to build (matches the `toolchain` line in go.mod) |
+| `GO_VERSION` | `1.26.12` | Go version used to build (matches the `toolchain` line in go.mod) |
 | `DENO_VERSION` | `2.9.8` | Deno version |
 | `YTDLP_VERSION` | empty (latest) | Pin the yt-dlp version, for example `2026.10.26` |
 
@@ -199,7 +199,7 @@ Everything under `/api` and `/mcp` except sign-in requires authentication, and n
 
 ## Development
 
-Requires Go 1.25 or later (the `toolchain` in go.mod is go1.26.11 and is downloaded automatically with `GOTOOLCHAIN=auto`; releases are built with it). Running the pipeline needs `yt-dlp`, `ffmpeg` and `deno`; tests use fake tools and need none of them.
+Requires Go 1.25 or later (the `toolchain` in go.mod is go1.26.12 and is downloaded automatically with `GOTOOLCHAIN=auto`; releases are built with it). Running the pipeline needs `yt-dlp`, `ffmpeg` and `deno`; tests use fake tools and need none of them.
 
 ```bash
 # Embed the Web UI (needs Node, see web/client/.nvmrc); without it the binary only has a placeholder page

@@ -95,7 +95,7 @@ jobs:
       - name: deadcode
         run: scripts/ci/deadcode.sh
 
-      # 用 go.mod 的 toolchain（發布用的版本，go1.26.11）執行：標準函式庫的弱點以實際建置的版本為準。
+      # 用 go.mod 的 toolchain（發布用的版本，go1.26.12）執行：標準函式庫的弱點以實際建置的版本為準。
       # 版本統一鎖定在 tools/go.mod；NFR-SEC-4：只有程式實際呼叫到的弱點才會讓指令失敗（exit 3）。
       - name: govulncheck
         run: go tool -modfile=tools/go.mod govulncheck ./...

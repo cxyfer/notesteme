@@ -2,7 +2,7 @@ module github.com/cxyfer/notesteme/tools
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 tool (
 	github.com/go-gremlins/gremlins/cmd/gremlins
