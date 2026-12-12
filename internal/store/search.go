@@ -150,19 +150,22 @@ func (r *Repo) buildSearchGroups(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	var groups []grp
 	for rows.Next() {
 		var x grp
 		var item2, lang2 string
 		if err := rows.Scan(&x.g.ArtifactID, &x.g.ItemID, &item2, &x.g.Lang, &lang2, &x.g.FirstID, &x.maxID,
 			&x.cnt, &x.minCue, &x.maxCue, &x.minOff, &x.maxOff); err != nil {
-			rows.Close()
 			return err
 		}
 		x.g.Cues = x.cnt
 		x.ok = item2 == x.g.ItemID && lang2 == x.g.Lang && x.minCue == 1 && x.maxCue == x.cnt && x.minOff == x.maxOff &&
 			x.maxID-x.g.FirstID+1 == x.cnt
 		groups = append(groups, x)
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	if err := rows.Close(); err != nil {
 		return err
@@ -322,6 +325,7 @@ func (s *Store) CheckSearchGroups(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	type gt struct {
 		first, cues int64
 		fold        string
@@ -330,10 +334,12 @@ func (s *Store) CheckSearchGroups(ctx context.Context) error {
 	for rows.Next() {
 		var x gt
 		if err := rows.Scan(&x.first, &x.cues, &x.fold); err != nil {
-			rows.Close()
 			return err
 		}
 		all = append(all, x)
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	if err := rows.Close(); err != nil {
 		return err

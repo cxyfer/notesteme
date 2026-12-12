@@ -250,10 +250,10 @@ func toItem(it store.Item) Item {
 		Part: it.Part, URL: it.URL, Title: it.Title, ChannelID: it.ChannelID, DurationS: it.DurationS,
 		PublishedAt: it.PublishedAt, OriginalLang: it.OriginalLang, LangSource: it.LangSource, LangMixed: it.LangMixed,
 		Availability: it.Availability, Until: it.UntilStage, CreatedAt: it.CreatedAt,
-		Overrides: map[string]any{}, ReadState: it.ReadState,
+		Overrides: map[string]any{}, ReadState: string(it.ReadState),
 	}
 	if out.ReadState == "" {
-		out.ReadState = store.ReadUnread
+		out.ReadState = string(store.ReadUnread)
 	}
 	_ = json.Unmarshal(it.Overrides, &out.Overrides)
 	if it.SubscriptionID != "" {
@@ -269,7 +269,7 @@ func toStage(s store.StageRun, attempts int) Stage {
 		actions = []string{}
 	}
 	return Stage{
-		Stage: s.Stage, Status: s.Status, BlockReason: s.BlockReason, Executor: s.Executor, ErrorClass: s.ErrorClass, NotBefore: s.NotBefore,
+		Stage: s.Stage, Status: string(s.Status), BlockReason: s.BlockReason, Executor: s.Executor, ErrorClass: s.ErrorClass, NotBefore: s.NotBefore,
 		Message: s.Message, Actions: actions, ActionCodes: pipeline.ActionCodes(actions), ConfigSnapshotID: s.ConfigSnapshotID, ArtifactID: s.ArtifactID,
 		StartedAt: s.StartedAt, FinishedAt: s.FinishedAt, Attempts: attempts, LogExcerpt: stageLogExcerpt(s),
 	}
@@ -799,7 +799,7 @@ func (rt *routes) listRuns(ctx context.Context, in *itemInput) (*runsOutput, err
 			cfg = json.RawMessage("{}")
 		}
 		out.Body.Runs = append(out.Body.Runs, Run{
-			ID: r.ID, Stage: r.Stage, Status: r.Status, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
+			ID: r.ID, Stage: r.Stage, Status: string(r.Status), StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
 			CacheKey: r.CacheKey, ImplVersion: r.ImplVersion, Config: cfg,
 		})
 	}

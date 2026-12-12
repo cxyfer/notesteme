@@ -349,6 +349,7 @@ func (p *Pipeline) AttachURLMedia(ctx context.Context, req AttachURLMediaRequest
 		return Detail{}, ErrChannel
 	case source.KindPlaylist:
 		return Detail{}, invalidf("請提供單一影片的網址，不支援播放清單。")
+	case source.KindVideo, source.KindFeed:
 	}
 
 	var am AttachedMedia

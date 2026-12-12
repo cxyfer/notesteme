@@ -221,8 +221,9 @@ func TestTaskControlRejects(t *testing.T) {
 
 func TestRetryableRun(t *testing.T) {
 	for _, c := range []struct {
-		status, reason string
-		want           bool
+		status store.StageStatus
+		reason string
+		want   bool
 	}{
 		{store.StatusFailed, "", true},
 		{store.StatusBlocked, "needs_action", true},

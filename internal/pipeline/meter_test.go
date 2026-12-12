@@ -65,8 +65,8 @@ func newCostRig(t *testing.T, fake *costLLM, o cost.Options, budget map[string]a
 	t.Cleanup(func() { _ = st.Close() })
 	svc := cost.New(clk, nil, o)
 	err = st.Tx(ctx, func(r *store.Repo) error {
-		for unit, usd := range map[string]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
-			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit, "usd_per_unit": usd}); err != nil {
+		for unit, usd := range map[cost.Unit]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
+			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit), "usd_per_unit": usd}); err != nil {
 				return err
 			}
 		}
@@ -145,12 +145,12 @@ func TestMeterRecordsEveryRequest(t *testing.T) {
 	if len(rows) != 5 || c.reserved() != 0 {
 		t.Fatalf("紀錄 = %+v，reserved = %v", rows, c.reserved())
 	}
-	outcomes := map[string]int{}
+	outcomes := map[cost.Outcome]int{}
 	for _, r := range rows {
 		if r.State != store.CostActual || r.USD != 0.01 || r.Stage != StageCorrect || r.Provider != "anthropic" || r.Model != "m" || r.StageRunID == "" || r.TaskID == "" {
 			t.Errorf("紀錄 = %+v", r)
 		}
-		outcomes[r.Outcome]++
+		outcomes[cost.Outcome(r.Outcome)]++
 	}
 	if outcomes[cost.OutcomeOK] != 3 || outcomes[cost.OutcomeInvalid] != 2 {
 		t.Errorf("outcome = %v", outcomes)
@@ -196,7 +196,7 @@ func TestMeterBlocksUnpricedModel(t *testing.T) {
 	fake := &costLLM{}
 	c := newCostRig(t, fake, cost.Options{}, map[string]any{"per_item_usd": 10.0})
 	if err := c.st.Tx(context.Background(), func(r *store.Repo) error {
-		return c.svc.DeletePrice(context.Background(), r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": cost.UnitOutputMTok})
+		return c.svc.DeletePrice(context.Background(), r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(cost.UnitOutputMTok)})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -233,13 +233,13 @@ func TestMeterRecordsFailedRequestsAtNoCost(t *testing.T) {
 	if len(failed) != 4 || len(c.rows()) != 6 || c.reserved() != 0 {
 		t.Fatalf("紀錄 = %+v", c.rows())
 	}
-	seen := map[string]bool{}
+	seen := map[cost.Outcome]bool{}
 	for i := 0; i < len(failed); i += 2 {
 		first, second := failed[i], failed[i+1]
-		if first.Attempt != 1 || first.USD != 0 || second.Attempt != 2 || second.Outcome != cost.OutcomeOK || second.USD != 0.01 {
+		if first.Attempt != 1 || first.USD != 0 || second.Attempt != 2 || cost.Outcome(second.Outcome) != cost.OutcomeOK || second.USD != 0.01 {
 			t.Errorf("重試的紀錄 = %+v / %+v", first, second)
 		}
-		seen[first.Outcome] = true
+		seen[cost.Outcome(first.Outcome)] = true
 	}
 	if !seen[cost.OutcomeHTTPError] || !seen[cost.OutcomeNetworkError] {
 		t.Errorf("outcome = %v", seen)

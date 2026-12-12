@@ -50,7 +50,7 @@ export type LineState =
       kind: "ok";
       res: Resolution;
       body: EstimateBody;
-      estimate?: EstimateResult;
+      estimate?: EstimateResult | undefined;
       estimating: boolean;
       estimateError?: unknown;
     };
@@ -191,6 +191,8 @@ function LineStatus({ state: s }: { state: LineState }) {
       return <span className="add__line-error">{t("add.lines.channel")}</span>;
     case "feed":
       return <span className="add__line-error">{t("add.lines.feed")}</span>;
+    case "ok":
+      break;
   }
   const platform = t(`platform.${s.res.platform}`, { defaultValue: s.res.platform });
   const kind = t(`add.kind.${s.res.kind}`, { platform, defaultValue: s.res.kind });

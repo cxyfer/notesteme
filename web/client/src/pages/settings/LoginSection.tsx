@@ -12,7 +12,7 @@ import { isApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queryKeys";
 import { Button, Dialog, ErrorCallout, TextField, useToast } from "../../components";
 import { formatDateTime } from "../../i18n";
-import { Loading, Panel, TableScroll } from "./shared";
+import { Loading, Panel, TableScroll } from "../../lib/settingsShared";
 
 export function LoginSection() {
   return (

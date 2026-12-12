@@ -47,7 +47,7 @@ function Reports() {
       api.post<"/api/v1/admin/reports/{id}/decision">(
         apiPath("/api/v1/admin/reports/{id}/decision", { id: r.id }),
         {
-          body: { decision: d, note: note.trim() || undefined },
+          body: note.trim() ? { decision: d, note: note.trim() } : { decision: d },
         },
       ),
     onSuccess: (_, { d }) => {

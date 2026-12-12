@@ -11,7 +11,7 @@
     "noFallthroughCasesInSwitch": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "exactOptionalPropertyTypes": false,
+    "exactOptionalPropertyTypes": true,
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
@@ -32,6 +32,7 @@
     "vite.config.ts",
     "scripts/*.ts",
     "e2e",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "vitest.mutate.config.ts"
   ]
 }

@@ -23,15 +23,15 @@ func TestUnitPricedReserveAndSettle(t *testing.T) {
 	if res.Estimate != 20000 || !res.Priced {
 		t.Fatalf("預留 = %+v，預期 0.5 小時 × $0.04 = $0.02", res)
 	}
-	if row := r.row(res.ID); row.UnitType != UnitAudioHour || row.State != store.CostReserved {
+	if row := r.row(res.ID); Unit(row.UnitType) != UnitAudioHour || row.State != store.CostReserved {
 		t.Errorf("預留的紀錄 = %+v", row)
 	}
 	r.settle(res, c, Usage{Outcome: OutcomeOK, Units: 1, UnitsReported: true})
 	got := r.row(res.ID)
 	var up struct {
-		Source     string   `json:"source"`
-		CheckedAt  string   `json:"checked_at"`
-		USDPerUnit *float64 `json:"usd_per_unit"`
+		Source     PriceSource `json:"source"`
+		CheckedAt  string      `json:"checked_at"`
+		USDPerUnit *float64    `json:"usd_per_unit"`
 	}
 	_ = json.Unmarshal([]byte(got.UnitPriceJSON), &up)
 	if got.State != store.CostActual || got.Units != 1 || math.Abs(got.USD-0.04) > 1e-12 || up.Source != SourceBuiltin ||
@@ -73,7 +73,7 @@ func TestUnitPricedOutcomes(t *testing.T) {
 		}
 		r.settle(res, c, cs.u)
 		got := r.row(res.ID)
-		if got.State != store.CostActual || got.Units != cs.units || math.Abs(got.USD-cs.usd) > 1e-12 || got.UnitType != UnitCredit {
+		if got.State != store.CostActual || got.Units != cs.units || math.Abs(got.USD-cs.usd) > 1e-12 || Unit(got.UnitType) != UnitCredit {
 			t.Errorf("case %d：%+v", i, got)
 		}
 	}

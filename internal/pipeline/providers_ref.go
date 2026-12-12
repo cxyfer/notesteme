@@ -33,7 +33,6 @@ var llmConfigStages = []string{
 }
 
 const (
-	msgGeminiOnlyNote   = "type 為 gemini 的 provider 只能用於 stages.note（engine: gemini）。"
 	msgUnknownFallback  = "找不到這個字幕或語音轉錄來源。"
 	msgLLMTypeConflict  = "變更 provider 的協定類型會與現有設定或執行中任務不相容。"
 	maxProviderUserList = 20

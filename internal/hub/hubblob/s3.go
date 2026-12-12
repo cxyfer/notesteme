@@ -184,7 +184,7 @@ func (b *boundedSeeker) Read(p []byte) (int, error) {
 	}
 	k, err := b.rs.Read(p)
 	b.off += int64(k)
-	if err == io.EOF && b.off < b.n {
+	if errors.Is(err, io.EOF) && b.off < b.n {
 		err = io.ErrUnexpectedEOF
 	}
 	return k, err
@@ -290,7 +290,7 @@ func (v *verifyingReader) Read(p []byte) (int, error) {
 		return k, io.EOF
 	case err != nil:
 		if errors.Is(err, io.ErrUnexpectedEOF) {
-			return k, fmt.Errorf("%w：%v", ErrCorrupt, err)
+			return k, fmt.Errorf("%w：%w", ErrCorrupt, err)
 		}
 		return k, v.s.wrap("下載", err)
 	}

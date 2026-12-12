@@ -30,7 +30,7 @@ export interface RunOverridesValue {
   /** 目標語言的原始輸入（逗號或空白分隔）；空字串＝沿用 */
   targets: string;
   /** 字幕來源的順序與開關；undefined＝沒有動過（沿用） */
-  sources?: SourceChoice[];
+  sources?: SourceChoice[] | undefined;
   /** 這次不做的步驟 */
   skip: RunStage[];
 }
@@ -40,7 +40,7 @@ export const EMPTY_RUN_OVERRIDES: RunOverridesValue = { targets: "", skip: [] };
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !Array.isArray(v);
 const strList = (v: unknown): string[] | undefined =>
-  Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : undefined;
+  Array.isArray(v) && v.every((x): x is string => typeof x === "string") ? v : undefined;
 const get = (o: unknown, ...path: string[]): unknown =>
   path.reduce<unknown>((cur, k) => (isObj(cur) ? cur[k] : undefined), o);
 

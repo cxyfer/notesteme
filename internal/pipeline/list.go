@@ -3,7 +3,6 @@ package pipeline
 import (
 	"context"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -89,18 +88,18 @@ type ItemPage struct {
 	ChannelNames map[string]string
 }
 
-// 步驟狀態的完整清單（store.Status*）。
-var itemStatuses = []string{
-	store.StatusPending, store.StatusRunning, store.StatusWaiting, store.StatusAwaitingAgent,
-	store.StatusBlocked, store.StatusDone, store.StatusSkipped, store.StatusFailed,
+// itemStatusNames 是步驟狀態名稱清單，供錯誤訊息列舉用。
+var itemStatusNames = []string{
+	string(store.StatusPending), string(store.StatusRunning), string(store.StatusWaiting), string(store.StatusAwaitingAgent),
+	string(store.StatusBlocked), string(store.StatusDone), string(store.StatusSkipped), string(store.StatusFailed),
 }
 
 // ValidStatus 回報 s 是不是已知的步驟狀態。
-func ValidStatus(s string) bool { return slices.Contains(itemStatuses, s) }
+func ValidStatus(s string) bool { return store.ValidStageStatus(store.StageStatus(s)) }
 
 // Validate 檢查條件；不合法時回傳 *InvalidError。
 func (q ItemQuery) Validate() error {
-	if q.ReadState != "" && q.ReadState != store.ReadRead && q.ReadState != store.ReadUnread {
+	if q.ReadState != "" && store.ReadState(q.ReadState) != store.ReadRead && store.ReadState(q.ReadState) != store.ReadUnread {
 		return invalidf("read_state 必須是 read 或 unread。")
 	}
 	switch q.GroupBy {
@@ -119,7 +118,7 @@ func (q ItemQuery) Validate() error {
 		}
 		for _, v := range vals {
 			if !ValidStatus(v) {
-				return invalidf("status 的狀態必須是 %s 其中之一，收到 %q。", strings.Join(itemStatuses, "、"), v)
+				return invalidf("status 的狀態必須是 %s 其中之一，收到 %q。", strings.Join(itemStatusNames, "、"), v)
 			}
 		}
 	}
@@ -142,7 +141,7 @@ func (q ItemQuery) filter() store.ItemFilter {
 	return store.ItemFilter{
 		Platform: q.Platform, Channel: q.Channel, ErrorClass: q.ErrorClass, Lang: q.Lang, Timing: q.Timing, Q: q.Q, Blocked: q.Blocked,
 		Status: q.Status, PublishedFrom: q.PublishedFrom, PublishedTo: q.PublishedTo,
-		DurationMin: q.DurationMin, DurationMax: q.DurationMax, ReadState: q.ReadState,
+		DurationMin: q.DurationMin, DurationMax: q.DurationMax, ReadState: store.ReadState(q.ReadState),
 	}
 }
 

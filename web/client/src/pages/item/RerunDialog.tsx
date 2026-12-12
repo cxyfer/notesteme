@@ -18,7 +18,7 @@ import { Button, Dialog, ErrorCallout, TextField, useToast } from "../../compone
 import { ModelSelector } from "../../components/ModelSelector";
 import { ProviderSelector } from "../../components/ProviderSelector";
 import { formatUsd } from "../../i18n";
-import { STAGES } from "../library/filters";
+import { STAGES } from "../../lib/stages";
 
 /** 可以指定 chunk 與覆寫 provider／model／prompt 的 LLM 步驟 */
 export const LLM_STAGES = ["segment", "correct", "translate", "proofread"] as const;
@@ -49,13 +49,13 @@ export interface RerunDialogProps {
   onOpenChange: (open: boolean) => void;
   itemId: string;
   /** 預選的起始步驟 */
-  from?: string;
+  from?: string | undefined;
   /** 影音實際有的步驟（依順序） */
   stages: readonly string[];
   /** 已知的預估：從 from 開始、用現行設定做到最後的金額（SRC-R23 的 better_source.estimate_usd） */
-  estimate?: { from: string; usd: number | null };
+  estimate?: { from: string; usd: number | null } | undefined;
   /** 預填的 chunk（例如時間帶「重新校正這段」換算出來的「9–10」）；只在 from 是 LLM 步驟時有作用 */
-  chunks?: string;
+  chunks?: string | undefined;
 }
 
 export function RerunDialog({
@@ -99,10 +99,10 @@ function RerunForm({
   onDone,
 }: {
   itemId: string;
-  initialFrom?: string;
+  initialFrom?: string | undefined;
   stages: readonly string[];
-  estimate?: { from: string; usd: number | null };
-  initialChunks?: string;
+  estimate?: { from: string; usd: number | null } | undefined;
+  initialChunks?: string | undefined;
   onDone: () => void;
 }) {
   const { t } = useTranslation();

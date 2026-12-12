@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/netguard"
@@ -103,7 +104,8 @@ func (d audioDownloader) download(ctx context.Context, it store.Item, enc podcas
 	if err := os.MkdirAll(dir, dirPerm); err != nil {
 		return nil, err
 	}
-	removeStaleParts(dir, time.Now())
+	// fi.ModTime() 來自作業系統的真實時鐘，這裡必須對照 clock.Real{} 而非邏輯假時鐘。
+	removeStaleParts(dir, (clock.Real{}).Now())
 	ctx, cancel := context.WithTimeout(ctx, audioFetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, enc.URL, nil)

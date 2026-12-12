@@ -5,54 +5,35 @@
 //   - dur_min／dur_max 存「分鐘」（UI 的單位），送 API 時換成 duration_min／duration_max 的秒。
 // 不合法的值一律丟掉（不報錯）：網址是使用者可以手改、也可能是舊書籤。
 
-/** 平台（internal/source 的 Platform*） */
-export const PLATFORMS = ["youtube", "bilibili", "podcast", "local", "subtitle"] as const;
-export type Platform = (typeof PLATFORMS)[number];
+import {
+  ERROR_CLASSES,
+  PLATFORMS,
+  READ_STATES,
+  STAGE_STATUSES,
+  STAGES,
+  TIMINGS,
+  type ErrorClass,
+  type Platform,
+  type ReadState,
+  type Stage,
+  type StageStatus,
+  type Timing,
+} from "../../lib/stages";
 
-/** pipeline 的步驟，依執行順序（internal/pipeline/stages.go） */
-export const STAGES = [
-  "metadata",
-  "transcript",
-  "normalize",
-  "summary",
-  "segment",
-  "correct",
-  "translate",
-  "proofread",
-  "sponsorblock",
-  "chapters",
-  "frames",
-  "note",
-  "publish",
-] as const;
-export type Stage = (typeof STAGES)[number];
-
-/** 步驟狀態（internal/store/models.go 的 Status*） */
-export const STAGE_STATUSES = [
-  "pending",
-  "running",
-  "waiting",
-  "awaiting_agent",
-  "blocked",
-  "done",
-  "skipped",
-  "failed",
-] as const;
-export type StageStatus = (typeof STAGE_STATUSES)[number];
-
-/** 錯誤類別（internal/errclass） */
-export const ERROR_CLASSES = [
-  "retryable",
-  "wait",
-  "needs_action",
-  "budget_blocked",
-  "permanent",
-] as const;
-export type ErrorClass = (typeof ERROR_CLASSES)[number];
-
-/** cue 的時間來源（GET /api/items 的 timing） */
-export const TIMINGS = ["source", "merged", "silence", "interpolated", "model"] as const;
-export type Timing = (typeof TIMINGS)[number];
+export {
+  ERROR_CLASSES,
+  PLATFORMS,
+  READ_STATES,
+  STAGE_STATUSES,
+  STAGES,
+  TIMINGS,
+  type ErrorClass,
+  type Platform,
+  type ReadState,
+  type Stage,
+  type StageStatus,
+  type Timing,
+};
 
 export interface LibrarySearch {
   q?: string;
@@ -83,9 +64,6 @@ export interface LibrarySearch {
   /** 顯示方式（pages.md §3 的「列｜格」，UI-8）：不是篩選條件，不送 API；預設是列 */
   view?: "grid";
 }
-
-export const READ_STATES = ["unread", "read"] as const;
-export type ReadState = (typeof READ_STATES)[number];
 
 export const FILTER_KEYS = [
   "q",
@@ -177,27 +155,37 @@ export function normalizeStatus(v: unknown): string[] | undefined {
 
 /** route 的 validateSearch：只保留認得而且合法的參數，其他丟掉。 */
 export function validateLibrarySearch(raw: Record<string, unknown>): LibrarySearch {
-  const out: LibrarySearch = {
-    q: text(raw.q, MAX_Q),
-    platform: oneOf(PLATFORMS, raw.platform),
-    channel: text(raw.channel),
-    status: normalizeStatus(raw.status),
-    error_class: oneOf(ERROR_CLASSES, raw.error_class),
-    lang: text(raw.lang, 35),
-    published_from: date(raw.published_from),
-    published_to: date(raw.published_to),
-    dur_min: minutes(raw.dur_min),
-    dur_max: minutes(raw.dur_max),
-    timing: oneOf(TIMINGS, raw.timing),
-    blocked: blockReason(raw.blocked),
-    read_state: oneOf(READ_STATES, raw.read_state),
-    view: oneOf(["grid"] as const, raw.view),
-    group: oneOf(["published", "status", "none"] as const, raw.group),
-  };
-  // 拿掉 undefined，讓網址只帶有值的參數
-  for (const k of FILTER_KEYS) if (out[k] === undefined) delete out[k];
-  if (out.view === undefined) delete out.view;
-  if (out.group === undefined) delete out.group;
+  const out: LibrarySearch = {};
+  const q = text(raw.q, MAX_Q);
+  if (q !== undefined) out.q = q;
+  const platform = oneOf(PLATFORMS, raw.platform);
+  if (platform !== undefined) out.platform = platform;
+  const channel = text(raw.channel);
+  if (channel !== undefined) out.channel = channel;
+  const status = normalizeStatus(raw.status);
+  if (status !== undefined) out.status = status;
+  const errorClass = oneOf(ERROR_CLASSES, raw.error_class);
+  if (errorClass !== undefined) out.error_class = errorClass;
+  const lang = text(raw.lang, 35);
+  if (lang !== undefined) out.lang = lang;
+  const publishedFrom = date(raw.published_from);
+  if (publishedFrom !== undefined) out.published_from = publishedFrom;
+  const publishedTo = date(raw.published_to);
+  if (publishedTo !== undefined) out.published_to = publishedTo;
+  const durMin = minutes(raw.dur_min);
+  if (durMin !== undefined) out.dur_min = durMin;
+  const durMax = minutes(raw.dur_max);
+  if (durMax !== undefined) out.dur_max = durMax;
+  const timing = oneOf(TIMINGS, raw.timing);
+  if (timing !== undefined) out.timing = timing;
+  const blocked = blockReason(raw.blocked);
+  if (blocked !== undefined) out.blocked = blocked;
+  const readState = oneOf(READ_STATES, raw.read_state);
+  if (readState !== undefined) out.read_state = readState;
+  const view = oneOf(["grid"] as const, raw.view);
+  if (view !== undefined) out.view = view;
+  const group = oneOf(["published", "status", "none"] as const, raw.group);
+  if (group !== undefined) out.group = group;
   return out;
 }
 

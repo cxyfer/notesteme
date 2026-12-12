@@ -35,7 +35,7 @@ func TestSerialLLMCapsClaimingButNotDisplayedLimit(t *testing.T) {
 			t.Fatalf("GET queue = %d", code)
 		}
 		for _, l := range q.Lanes {
-			if l.Class == queue.ResourceLLM && l.Limit != queue.DefaultLimit(queue.ResourceLLM) {
+			if queue.ResourceClass(l.Class) == queue.ResourceLLM && l.Limit != queue.DefaultLimit(queue.ResourceLLM) {
 				t.Errorf("SerialLLM=%v：顯示的上限 = %d，預期 %d", serial, l.Limit, queue.DefaultLimit(queue.ResourceLLM))
 			}
 		}

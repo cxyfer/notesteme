@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/cxyfer/notesteme/internal/profile"
 	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/source/groq"
@@ -13,163 +14,14 @@ import (
 	"github.com/cxyfer/notesteme/internal/transcript"
 )
 
-// pipeline 的步驟，依執行順序（plan 第 5 節、ADR-0020、ADR-0021）。
-const (
-	StageMetadata     = "metadata"
-	StageTranscript   = "transcript"
-	StageNormalize    = "normalize"
-	StageSummary      = "summary"
-	StageSegment      = "segment"
-	StageCorrect      = "correct"
-	StageTranslate    = "translate"
-	StageProofread    = "proofread"
-	StageSponsorBlock = "sponsorblock"
-	StageChapters     = "chapters"
-	StageFrames       = "frames"
-	StageNote         = "note"
-	StagePublish      = "publish"
-)
-
-// Stages 是步驟的執行順序（M3 的四個步驟接在 translate 之後、publish 之前，ADR-0020 第 1 點；
-// M4 的 summary 在 normalize 之後、segment 之前，ADR-0021 第 3 點）。
-var Stages = []string{
-	StageMetadata, StageTranscript, StageNormalize, StageSummary, StageSegment, StageCorrect, StageTranslate, StageProofread,
-	StageSponsorBlock, StageChapters, StageFrames, StageNote, StagePublish,
-}
-
-// plannedStages 是 plan 第 5 節中還沒排進來的步驟；重跑它們回傳 501，名稱不對則是 422。
-// frames.candidates、frames.select 已合併成 frames（ADR-0020 第 1 點），現在是不認識的名稱（422）；
-// summary 在 M4-S0 加進 Stages，清單現在是空的（ADR-0021「影響」）。
-var plannedStages []string
-
-// IsM3Stage 回報步驟是不是 M3 的步驟（sponsorblock、chapters、frames、note，ADR-0020）。
-// 和 IsLLMStage 分開：IsLLMStage 決定 M2 的 LLM 引擎、AGT 與資源類別的路由，M3 的步驟由各自的切片接上。
-func IsM3Stage(stage string) bool {
-	return stage == StageSponsorBlock || stage == StageChapters || stage == StageFrames || stage == StageNote
-}
-
-// IsM4Stage 回報步驟是不是 M4 新增的步驟（summary，ADR-0021 第 3 點）。
-// 和 IsLLMStage 分開：summary 不走 M2 的 LLM 引擎與 AGT 路由，由 DIG 的切片接上。
-func IsM4Stage(stage string) bool { return stage == StageSummary }
-
-// gatedStage 回報步驟是不是「加進 Stages 但可能還沒有實作」的步驟（M3 的四個步驟與 M4 的 summary）：
-// 設定要求執行而還沒有實作時，planChain 改成 skipped（not_implemented），從它重跑回 501。
-func gatedStage(stage string) bool { return IsM3Stage(stage) || IsM4Stage(stage) }
-
-// 步驟的 executor（stage_runs.executor、來源紀錄的 executor）。
-const (
-	ExecutorLocal  = "local" // 確定性步驟（M1 已經寫成 "local"）
-	ExecutorAPI    = "api"
-	ExecutorAgent  = "agent"
-	ExecutorOff    = "off"
-	ExecutorOpenCC = "opencc" // 只用於 translate
-	ExecutorRules  = "rules"  // 只用於 frames 的規則選圖（FRM-R1）
-)
-
-// skipped 的原因，寫在 stage_runs.block_reason。
-// not_applicable 見 publish.go（SkipNotApplicable）。
-const (
-	SkipCancelled     = "cancelled"      // 取消或被較新的重跑取代（PIPE-R15）
-	SkipOff           = "off"            // executor: off（PRF-R6）
-	SkipNotConfigured = "not_configured" // api 沒有 provider 或 model（X1 選項 C）
-	SkipNoOutputs     = "no_outputs"     // publish 沒有任何輸出目標
-	SkipSameLanguage  = "same_language"  // translate 的每個目標都與原文相同（TRN-R10）
-	// SkipManualCaptions：來源是人工字幕，segment 預設略過（SEG-R1）。
-	SkipManualCaptions = "manual_captions"
-	// M3 的略過原因（ADR-0020 第 2 點）；由各自的切片判斷，S0 只登記名稱。
-	SkipPlatformChapters = "platform_chapters" // 平台已有 2 個以上的章節（CHAP-R1）
-	SkipAudioOnly        = "audio_only"        // 沒有影像串流（FRM-R1）
-	SkipGemini           = "gemini"            // stages.note.engine 為 gemini（GEM-R2）
-	// M4 的略過原因（DIG-R2）；由 DIG 的切片判斷，S0 只登記名稱。
-	SkipTooLong = "too_long" // 片長或估算的輸入超過 summary 的上限
-	// SkipNotImplemented 是暫時的原因（M3-S0）：設定要求執行、但這個 M3 步驟還沒有實作。
-	// 前進時不建任務、直接 skipped，M1、M2 的影音才能做到 publish；各切片在 stageImplemented 登記後就不會再出現。
-	SkipNotImplemented = "not_implemented"
-)
-
-// IsLLMStage 回報步驟是不是 LLM 步驟（ADR-0002）。
-func IsLLMStage(stage string) bool {
-	return stage == StageSegment || stage == StageCorrect || stage == StageTranslate
-}
-
-// StageExecutors 回傳步驟可以設定的 executor；確定性步驟回傳 nil（不能設定）。
-func StageExecutors(stage string) []string {
-	switch stage {
-	case StageSegment, StageCorrect:
-		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
-	case StageTranslate:
-		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff, ExecutorOpenCC}
-	case StageProofread:
-		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
-	case StageChapters, StageNote, StageSummary:
-		return []string{ExecutorAPI, ExecutorAgent, ExecutorOff}
-	case StageFrames:
-		return []string{ExecutorRules, ExecutorAPI, ExecutorAgent, ExecutorOff}
-	}
-	return nil
-}
-
-// 每個步驟宣告的版本（plan 第 5.1 節）：演算法的行為改變時遞增，舊的快取就不再命中（PIPE-R6）。
-// 這是預設值；測試可以經 Deps.ImplVersions 或 Pipeline.SetImplVersion 覆寫，模擬步驟改版。
-const (
-	metadataImplVersion   = 1
-	transcriptImplVersion = 1
-	normalizeImplVersion  = 1
-	segmentImplVersion    = 1
-	correctImplVersion    = 1
-	translateImplVersion  = 1
-	proofreadImplVersion  = 1
-	publishImplVersion    = 1
-	// M3 的步驟（ADR-0020）。
-	sponsorblockImplVersion = 1
-	chaptersImplVersion     = 1
-	framesImplVersion       = 1
-	noteImplVersion         = 1
-	// M4 的步驟（ADR-0021）。
-	summaryImplVersion = 1
-)
-
-// defaultImplVersion 是步驟宣告的 impl_version。
-func defaultImplVersion(stage string) int {
-	switch stage {
-	case StageMetadata:
-		return metadataImplVersion
-	case StageTranscript:
-		return transcriptImplVersion
-	case StageNormalize:
-		return normalizeImplVersion
-	case StageSegment:
-		return segmentImplVersion
-	case StageCorrect:
-		return correctImplVersion
-	case StageTranslate:
-		return translateImplVersion
-	case StageProofread:
-		return proofreadImplVersion
-	case StagePublish:
-		return publishImplVersion
-	case StageSponsorBlock:
-		return sponsorblockImplVersion
-	case StageChapters:
-		return chaptersImplVersion
-	case StageFrames:
-		return framesImplVersion
-	case StageNote:
-		return noteImplVersion
-	case StageSummary:
-		return summaryImplVersion
-	}
-	return 0
-}
-
-// implVersion 回傳步驟目前生效的 impl_version：有覆寫用覆寫值，否則用宣告的預設值。
+// implVersion 回傳步驟目前生效的 impl_version：有覆寫用覆寫值，否則用 internal/profile 宣告的預設值。
 func (p *Pipeline) implVersion(stage string) int {
 	p.implMu.RLock()
 	defer p.implMu.RUnlock()
 	if v, ok := p.impl[stage]; ok {
 		return v
 	}
-	return defaultImplVersion(stage)
+	return profile.DefaultImplVersion(stage)
 }
 
 // SetImplVersion 覆寫步驟的 impl_version，之後新建立的快取鍵與 stage run 都用這個值（PIPE-R6）。
@@ -197,7 +49,7 @@ func (p *Pipeline) SetImplVersion(stage string, v int) error {
 // M3 的步驟依 ADR-0020 第 3 點：sponsorblock 是 download；chapters、note 走 api 或 agent 時是 llm；
 // frames 的任務由 FRM 的切片依 tasks.kind 分類，這裡先給候選擷取的 frames 類別。
 // M4 的 summary 走 api 或 agent 時是 llm（ADR-0021 第 6 點）。
-func resourceClass(stage, executor string, transcriptASR bool) string {
+func resourceClass(stage, executor string, transcriptASR bool) queue.ResourceClass {
 	switch {
 	case stage == StageChapters || stage == StageNote || stage == StageSummary || stage == StageProofread:
 		if executor == ExecutorAPI || executor == ExecutorAgent {
@@ -295,22 +147,6 @@ func needsASRWith(platform string, lang Language, tracks []transcript.Track, ori
 	}
 	chosen, _ := selectTracks(platform, tracks, originalLang, lang)
 	return chosen == nil
-}
-
-// ValidStage 回報 name 是不是 pipeline 的步驟（不含 plannedStages）。
-func ValidStage(name string) bool { return slices.Contains(Stages, name) }
-
-// nextStage 回傳 stage 的下一個步驟；until 之後的步驟不建立（PIPE-R1）。
-// until 為空代表做到最後。沒有下一個步驟時 ok 為 false。
-func nextStage(stage, until string) (next string, ok bool) {
-	i := slices.Index(Stages, stage)
-	if i < 0 || i+1 >= len(Stages) {
-		return "", false
-	}
-	if until != "" && i >= slices.Index(Stages, until) {
-		return "", false
-	}
-	return Stages[i+1], true
 }
 
 // cacheKey 計算步驟的快取鍵（plan 第 5.1 節）：

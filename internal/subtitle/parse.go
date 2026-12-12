@@ -1,6 +1,7 @@
 package subtitle
 
 import (
+	"errors"
 	"html"
 	"regexp"
 	"strings"
@@ -111,9 +112,12 @@ func ParseVTT(data []byte) ([]Cue, error) {
 		n := len(cues) + 1
 		start, end, err := parseTimingLine(lines[arrow])
 		if err != nil {
-			pe := err.(*ParseError)
-			pe.Cue, pe.Line = n, lineNo
-			return nil, pe
+			var pe *ParseError
+			if errors.As(err, &pe) {
+				pe.Cue, pe.Line = n, lineNo
+				return nil, pe
+			}
+			return nil, err
 		}
 		cue := Cue{Index: n, StartMS: start, EndMS: end, Timing: TimingSource}
 		var texts []string
@@ -203,9 +207,12 @@ func ParseSRT(data []byte) ([]Cue, error) {
 		}
 		start, end, err := parseTimingLine(b.lines[arrow])
 		if err != nil {
-			pe := err.(*ParseError)
-			pe.Cue, pe.Line = n, b.lineNo+arrow
-			return nil, pe
+			var pe *ParseError
+			if errors.As(err, &pe) {
+				pe.Cue, pe.Line = n, b.lineNo+arrow
+				return nil, pe
+			}
+			return nil, err
 		}
 		var texts []string
 		for _, l := range b.lines[arrow+1:] {

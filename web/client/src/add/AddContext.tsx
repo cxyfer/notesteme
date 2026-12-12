@@ -35,8 +35,8 @@ export function AddProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<{
     open: boolean;
     url: string;
-    notice?: string;
-    file?: File;
+    notice?: string | undefined;
+    file?: File | undefined;
     nonce: number;
   }>({
     open: false,

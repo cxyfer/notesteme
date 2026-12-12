@@ -41,7 +41,7 @@ import { NotFoundPage } from "./pages/NotFoundPage";
 import { PromptsPage } from "./pages/prompts/PromptsPage";
 import { validateQueueSearch } from "./pages/queue/filters";
 import { validateSearchParams } from "./pages/search/model";
-import { SETTINGS_SECTIONS } from "./pages/settings/sections";
+import { SETTINGS_SECTIONS } from "./lib/settingsSections";
 import { AppShell } from "./shell/AppShell";
 
 export interface RouterContext {

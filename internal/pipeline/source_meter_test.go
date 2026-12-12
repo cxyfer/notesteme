@@ -45,10 +45,10 @@ func newSourceCostRig(t *testing.T, o cost.Options) *sourceCostRig {
 	return &sourceCostRig{rig: r, svc: svc, g: g, sd: sd}
 }
 
-func (c *sourceCostRig) price(provider, model, unit string, usd float64) {
+func (c *sourceCostRig) price(provider, model string, unit cost.Unit, usd float64) {
 	c.t.Helper()
 	err := c.st.Tx(context.Background(), func(r *store.Repo) error {
-		_, err := c.svc.PutPrice(context.Background(), r, map[string]any{"provider": provider, "model": model, "unit_type": unit, "usd_per_unit": usd})
+		_, err := c.svc.PutPrice(context.Background(), r, map[string]any{"provider": provider, "model": model, "unit_type": string(unit), "usd_per_unit": usd})
 		return err
 	})
 	if err != nil {
@@ -76,11 +76,11 @@ func (c *sourceCostRig) costRows(it store.Item) []store.CostRow {
 	return rows
 }
 
-func priceSource(t *testing.T, row store.CostRow) (string, *float64) {
+func priceSource(t *testing.T, row store.CostRow) (cost.PriceSource, *float64) {
 	t.Helper()
 	var up struct {
-		Source     string   `json:"source"`
-		USDPerUnit *float64 `json:"usd_per_unit"`
+		Source     cost.PriceSource `json:"source"`
+		USDPerUnit *float64         `json:"usd_per_unit"`
 	}
 	if err := json.Unmarshal([]byte(row.UnitPriceJSON), &up); err != nil {
 		t.Fatal(err)
@@ -102,8 +102,8 @@ func TestGroqTranscriptionIsRecordedByTheAudioHour(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	row := rows[0]
-	if row.Stage != StageTranscript || row.Provider != "groq" || row.Model != groq.DefaultModel || row.UnitType != cost.UnitAudioHour ||
-		row.State != store.CostActual || row.Outcome != cost.OutcomeOK || row.Attempt != 1 || math.Abs(row.Units-0.5) > 1e-9 ||
+	if row.Stage != StageTranscript || row.Provider != "groq" || row.Model != groq.DefaultModel || cost.Unit(row.UnitType) != cost.UnitAudioHour ||
+		row.State != store.CostActual || cost.Outcome(row.Outcome) != cost.OutcomeOK || row.Attempt != 1 || math.Abs(row.Units-0.5) > 1e-9 ||
 		math.Abs(row.USD-0.02) > 1e-9 || row.TaskID == "" || row.StageRunID == "" {
 		t.Errorf("row = %+v", row)
 	}
@@ -132,7 +132,7 @@ func TestWhisper1TranscriptionIsRecordedByTheAudioHour(t *testing.T) {
 		t.Fatalf("rows = %+v, err = %v", rows, err)
 	}
 	row := rows[0]
-	if row.Provider != "openai" || row.Model != "whisper-1" || row.UnitType != cost.UnitAudioHour ||
+	if row.Provider != "openai" || row.Model != "whisper-1" || cost.Unit(row.UnitType) != cost.UnitAudioHour ||
 		math.Abs(row.Units-0.5) > 1e-9 || math.Abs(row.USD-0.18) > 1e-9 {
 		t.Errorf("row = %+v", row)
 	}
@@ -193,7 +193,7 @@ func TestGroqChunksAreRecordedOneByOne(t *testing.T) {
 	}
 	var hours float64
 	for i, row := range rows {
-		if row.Attempt != i+1 || row.State != store.CostActual || row.UnitType != cost.UnitAudioHour {
+		if row.Attempt != i+1 || row.State != store.CostActual || cost.Unit(row.UnitType) != cost.UnitAudioHour {
 			t.Errorf("row %d = %+v", i, row)
 		}
 		hours += row.Units
@@ -211,7 +211,7 @@ func TestGroqFailuresAndEmptyResults(t *testing.T) {
 	it := c.ingest(watch, groqOnly(), StageTranscript)
 	c.run()
 	rows := c.costRows(it)
-	if len(rows) != 1 || rows[0].Outcome != cost.OutcomeHTTPError || rows[0].USD != 0 || rows[0].State != store.CostActual {
+	if len(rows) != 1 || cost.Outcome(rows[0].Outcome) != cost.OutcomeHTTPError || rows[0].USD != 0 || rows[0].State != store.CostActual {
 		t.Fatalf("rows = %+v", rows)
 	}
 
@@ -221,7 +221,7 @@ func TestGroqFailuresAndEmptyResults(t *testing.T) {
 	it2 := c2.ingest(watch, groqOnly(), StageTranscript)
 	c2.run()
 	rows = c2.costRows(it2)
-	if len(rows) != 1 || rows[0].Outcome != cost.OutcomeOK || math.Abs(rows[0].USD-0.04) > 1e-9 {
+	if len(rows) != 1 || cost.Outcome(rows[0].Outcome) != cost.OutcomeOK || math.Abs(rows[0].USD-0.04) > 1e-9 {
 		t.Fatalf("rows = %+v", rows)
 	}
 }
@@ -241,8 +241,8 @@ func TestSupadataIsRecordedByTheCredit(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	row := rows[0]
-	if row.Provider != supadata.ID || row.Model != supadata.PriceModel || row.UnitType != cost.UnitCredit || row.Units != 3 ||
-		row.State != store.CostUnknown || row.USD != 0 || row.Outcome != cost.OutcomeOK {
+	if row.Provider != supadata.ID || row.Model != supadata.PriceModel || cost.Unit(row.UnitType) != cost.UnitCredit || row.Units != 3 ||
+		row.State != store.CostUnknown || row.USD != 0 || cost.Outcome(row.Outcome) != cost.OutcomeOK {
 		t.Errorf("row = %+v", row)
 	}
 	if src, p := priceSource(t, row); src != cost.SourceUnknown || p != nil {

@@ -12,7 +12,15 @@ func FuzzParse(f *testing.F) {
 	f.Add(`<?xml version="1.0" encoding="iso-8859-1"?><rss><channel><item><itunes:duration>1:02:03</itunes:duration></item></channel></rss>`)
 	f.Add(strings.Repeat("<a>", 200))
 	f.Fuzz(func(t *testing.T, s string) {
-		_, _ = Parse(strings.NewReader(s))
+		feed, err := Parse(strings.NewReader(s))
+		if err != nil {
+			return
+		}
+		for _, ep := range feed.Episodes {
+			if ep.DurationS != nil && *ep.DurationS < 0 {
+				t.Fatalf("Episode %q DurationS 為負：%v", ep.GUID, *ep.DurationS)
+			}
+		}
 	})
 }
 
@@ -28,12 +36,17 @@ func FuzzParseDuration(f *testing.F) {
 }
 
 func FuzzCanonicalURL(f *testing.F) {
-	for _, s := range []string{"https://Example.com/feed?x=1#f", "http://[::1]:80/", "feed://a.b/c", "", "https://user:pw@host/%zz", "//x"} {
+	for _, s := range []string{"https://Example.com/feed?x=1#f", "http://[::1]:80/", "feed://a.b/c", "", "https://user:pw@host/%zz", "//x", "http://::"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		if u, err := CanonicalURL(s); err == nil {
-			_ = FeedSlug(u)
+			if u2, err2 := CanonicalURL(u.String()); err2 != nil || u2.String() != u.String() {
+				t.Fatalf("CanonicalURL(%q) = %q 非冪等：%v, %v", s, u, u2, err2)
+			}
+			if slug := FeedSlug(u); slug == "" || strings.ContainsAny(slug, "/ \t\r\n") {
+				t.Fatalf("FeedSlug(%q) 不合法：%q", u, slug)
+			}
 		}
 	})
 }

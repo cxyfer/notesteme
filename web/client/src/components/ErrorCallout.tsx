@@ -20,17 +20,17 @@ export interface ErrorAction {
 export interface ErrorCalloutProps {
   error: unknown;
   /** 省略時依狀態碼推測：網路錯誤與 5xx 是 retryable，其餘是 needs_action */
-  category?: ErrorCategory;
+  category?: ErrorCategory | undefined;
   /** 取代類別那一行（例如列表裡放項目標題，區塊標題已經說明類別時）；省略時顯示錯誤類別 */
   title?: ReactNode;
   /** 覆寫顯示的訊息（例如頁面自己有更具體的說明） */
-  message?: string;
-  actions?: ErrorAction[];
+  message?: string | undefined;
+  actions?: ErrorAction[] | undefined;
   /**
    * 預設 true：role="alert"，出現時立刻宣告。放在列表的列裡時設 false
    * （虛擬列表捲動時列會重新掛載，不能每次都宣告；改由頁面層級的 aria-live 宣告狀態變化）。
    */
-  live?: boolean;
+  live?: boolean | undefined;
 }
 
 function guessCategory(err: unknown): ErrorCategory {

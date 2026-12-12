@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/cxyfer/notesteme/internal/bundleops"
 	"github.com/cxyfer/notesteme/internal/hubclient"
 	"github.com/cxyfer/notesteme/internal/hubshare"
 	"github.com/cxyfer/notesteme/internal/source"
@@ -765,7 +766,7 @@ func (p *Pipeline) checkShareLeak(ctx context.Context, it store.Item, raw []byte
 		return err
 	}
 	leak, err := hubshare.Scan(raw, hubshare.Needles{Secrets: secrets, Local: append([]string{it.ID}, buttons...),
-		Paths: paths, ContainsPath: containsPath})
+		Paths: paths, ContainsPath: bundleops.ContainsPath})
 	if err != nil {
 		return err
 	}

@@ -8,14 +8,18 @@ import (
 )
 
 func TestChunkSpanStatus(t *testing.T) {
-	cases := []struct{ chunk, task, want string }{
+	cases := []struct {
+		chunk string
+		task  store.TaskStatus
+		want  string
+	}{
 		{store.ChunkDone, store.TaskFailed, ChunkSpanDone},
 		{store.ChunkFallback, "", ChunkSpanFallback},
 		{store.ChunkPending, store.TaskLeased, ChunkSpanRunning},
 		{store.ChunkPending, store.TaskWaiting, ChunkSpanRunning},
 		{store.ChunkPending, store.TaskFailed, ChunkSpanFailed},
 		{store.ChunkPending, store.TaskPending, ChunkSpanPending},
-		{store.ChunkPending, "cancelled", ChunkSpanPending},
+		{store.ChunkPending, store.TaskCancelled, ChunkSpanPending},
 		{store.ChunkPending, "", ChunkSpanPending},
 	}
 	for _, c := range cases {

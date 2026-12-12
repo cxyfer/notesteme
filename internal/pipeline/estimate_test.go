@@ -9,6 +9,7 @@ import (
 
 	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/errclass"
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
 	"github.com/cxyfer/notesteme/internal/source/groq"
 	"github.com/cxyfer/notesteme/internal/source/youtube"
@@ -485,7 +486,7 @@ func TestEstimateLibraryLookupFailureIsAnError(t *testing.T) {
 		if _, err := r.rawDB().Exec(`ALTER TABLE items RENAME TO items_unreadable`); err != nil {
 			t.Fatal(err)
 		}
-		var le *libraryError
+		var le *estimate.LibraryError
 		if est, err := r.estimate(IngestRequest{URL: watch}); !errors.As(err, &le) {
 			t.Fatalf("est = %+v, err = %v", est, err)
 		}
@@ -498,7 +499,7 @@ func TestEstimateLibraryLookupFailureIsAnError(t *testing.T) {
 		if _, err := r.rawDB().Exec(`ALTER TABLE items RENAME TO items_unreadable`); err != nil {
 			t.Fatal(err)
 		}
-		var le *libraryError
+		var le *estimate.LibraryError
 		if est, err := r.p.Estimate(context.Background(), IngestRequest{URL: showURL, Episodes: []string{"ep-42"}}); !errors.As(err, &le) {
 			t.Fatalf("est = %+v, err = %v", est, err)
 		}

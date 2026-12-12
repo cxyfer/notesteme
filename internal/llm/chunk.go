@@ -1,27 +1,24 @@
 package llm
 
-import "time"
+import (
+	"time"
 
-// 切 chunk 的預設值（LLM-R1、R2）。
-const (
-	DefaultMaxTokens   = 4000
-	DefaultOverlapCues = 3
-	DefaultContextCues = 5
-	// DefaultMaxValidationRetries 是驗證失敗後最多再試的次數（LLM-R5）。
-	DefaultMaxValidationRetries = 2
+	"github.com/cxyfer/notesteme/internal/profile"
 )
 
-// ChunkParams 是 llm.chunk 的設定。
-type ChunkParams struct {
-	MaxTokens   int `json:"max_tokens"`
-	OverlapCues int `json:"overlap_cues"`
-	ContextCues int `json:"context_cues"`
-}
+// 切 chunk 的預設值（LLM-R1、R2）；單一真相來源位於 internal/profile。
+const (
+	DefaultMaxTokens            = profile.DefaultMaxTokens
+	DefaultOverlapCues          = profile.DefaultOverlapCues
+	DefaultContextCues          = profile.DefaultContextCues
+	DefaultMaxValidationRetries = profile.DefaultMaxValidationRetries
+)
+
+// ChunkParams 是 llm.chunk 的設定（與 profile.ChunkParams 同一型別）。
+type ChunkParams = profile.ChunkParams
 
 // DefaultChunkParams 回傳預設值。
-func DefaultChunkParams() ChunkParams {
-	return ChunkParams{MaxTokens: DefaultMaxTokens, OverlapCues: DefaultOverlapCues, ContextCues: DefaultContextCues}
-}
+var DefaultChunkParams = profile.DefaultChunkParams
 
 // PlanCue 是切 chunk 需要的一句字幕：開始時間（判斷屬於哪個章節）與文字（估算 token）。
 type PlanCue struct {

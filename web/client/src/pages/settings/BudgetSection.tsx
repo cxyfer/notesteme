@@ -6,8 +6,8 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button, ErrorCallout, TextField, useToast } from "../../components";
-import { formatUsdCents } from "../costs/money";
-import { Loading, Panel, SaveError, useSettingsSection } from "./shared";
+import { formatUsdCents } from "../../lib/money";
+import { Loading, Panel, SaveError, useSettingsSection } from "../../lib/settingsShared";
 
 interface Budget {
   monthly_usd?: number | null;

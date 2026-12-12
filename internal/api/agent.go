@@ -11,7 +11,6 @@ import (
 
 	"github.com/cxyfer/notesteme/internal/auth"
 	"github.com/cxyfer/notesteme/internal/pipeline"
-	"github.com/cxyfer/notesteme/internal/store"
 )
 
 // AGT：改用 API 執行（AGT-R11）的路由，以及 MCP 的任務 tool 用的 Agent 介面。
@@ -82,7 +81,7 @@ func (rt *routes) useASRNow(ctx context.Context, in *useASRInput) (*useASROutput
 		return nil, rt.mapErr(ctx, err)
 	}
 	out := &useASROutput{}
-	out.Body.ItemID, out.Body.Stage, out.Body.Status = run.ItemID, run.Stage, run.Status
+	out.Body.ItemID, out.Body.Stage, out.Body.Status = run.ItemID, run.Stage, string(run.Status)
 	return out, nil
 }
 
@@ -136,7 +135,7 @@ func (a agentBackend) wrap(err error) error {
 		return ae
 	case errors.As(err, &inv):
 		return &pipeline.AgentError{Status: http.StatusUnprocessableEntity, Code: pipeline.AgentCodeInvalid, Message: inv.Error()}
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, pipeline.ErrNotFound):
 		return &pipeline.AgentError{Status: http.StatusNotFound, Code: pipeline.AgentCodeNotFound, Message: "找不到這個任務。"}
 	}
 	if a.log != nil {

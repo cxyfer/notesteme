@@ -1,0 +1,16 @@
+1
+00:00:01,200 --> 00:00:04,500
+歡迎收看這支影片。
+今天聊聊可靠性框架。
+Welcome to this video.
+Today we discuss reliability.
+
+2
+00:00:05,000 --> 00:00:09,250
+包含特殊字元 {tag} 與反斜線 \N 測試。
+Special chars {tag} and \N test.
+
+3
+00:00:10,000 --> 00:00:13,000
+純單語結尾。
+

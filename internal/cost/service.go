@@ -11,6 +11,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/events"
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/notify"
 	"github.com/cxyfer/notesteme/internal/store"
 )
@@ -33,25 +34,38 @@ const ResumeToken = "budget"
 
 // 成本紀錄的單位（COST-R1）。
 const (
-	UnitTokens = "tokens"
-	UnitCredit = "credit"
+	UnitTokens Unit = "tokens"
+	UnitCredit Unit = "credit"
 )
 
-// outcome（COST-R1）。
+// Outcome 是一次外部計費呼叫的結果分類（COST-R1）。
+type Outcome string
+
 const (
-	OutcomeOK           = "ok"
-	OutcomeInvalid      = "invalid_output"
-	OutcomeHTTPError    = "http_error"
-	OutcomeNetworkError = "network_error"
-	OutcomeDiscarded    = "discarded"
+	OutcomeOK           Outcome = "ok"
+	OutcomeInvalid      Outcome = "invalid_output"
+	OutcomeHTTPError    Outcome = "http_error"
+	OutcomeNetworkError Outcome = "network_error"
+	OutcomeDiscarded    Outcome = "discarded"
 )
 
-// 計價的來源（unit_price_json.source，COST-R2）。
+// Valid 回報 o 是否為合法的呼叫結果分類。
+func (o Outcome) Valid() bool {
+	switch o {
+	case OutcomeOK, OutcomeInvalid, OutcomeHTTPError, OutcomeNetworkError, OutcomeDiscarded:
+		return true
+	}
+	return false
+}
+
+// PriceSource 是計價的來源（unit_price_json.source，COST-R2）。
+type PriceSource string
+
 const (
-	SourceProvider = "provider"
-	SourceOverride = "override"
-	SourceBuiltin  = "builtin"
-	SourceUnknown  = "unknown"
+	SourceProvider PriceSource = "provider"
+	SourceOverride PriceSource = "override"
+	SourceBuiltin  PriceSource = "builtin"
+	SourceUnknown  PriceSource = "unknown"
 )
 
 // staleAfterDays 是計價表多久沒確認就提醒（COST-R13：超過 90 天，第 91 天起）。
@@ -156,6 +170,7 @@ func (s *Service) Month(ctx context.Context, r *store.Repo, b Budget, now time.T
 	if err != nil {
 		return MonthTotals{}, err
 	}
+	invariant.Check(ctx, a >= 0 && res >= 0, "cost.month.negative_totals", "月成本總額不可為負", "actual", a, "reserved", res)
 	return MonthTotals{Month: label, Actual: Micro(a), Reserved: Micro(res)}, nil
 }
 
@@ -205,7 +220,7 @@ func (s *Service) View(ctx context.Context, r *store.Repo) (BudgetView, error) {
 // Quote 是查到的單價與來源。
 type Quote struct {
 	USDPerUnit float64
-	Source     string
+	Source     PriceSource
 	CheckedAt  time.Time
 }
 
@@ -228,8 +243,8 @@ func (s *Service) builtinCheckedAt(ctx context.Context, r *store.Repo) (time.Tim
 }
 
 // Lookup 依 COST-R2 的 (2)～(3) 查單價：先覆寫，再內建計價表；provider 有自訂的 base_url 時不套用內建計價表。
-func (s *Service) Lookup(ctx context.Context, r *store.Repo, provider, model, unit string, customBase bool) (Quote, bool, error) {
-	o, ok, err := r.PriceOverride(ctx, provider, model, unit)
+func (s *Service) Lookup(ctx context.Context, r *store.Repo, provider, model string, unit Unit, customBase bool) (Quote, bool, error) {
+	o, ok, err := r.PriceOverride(ctx, provider, model, string(unit))
 	if err != nil {
 		return Quote{}, false, err
 	}
@@ -278,13 +293,13 @@ type Call struct {
 	Batch bool
 	// Unit 是計價單位：空字串是 LLM 的 tokens（輸入與輸出分別計價）；UnitAudioHour（ASR）、UnitCredit（Supadata）
 	// 以單一單價計價（COST-R1）。
-	Unit string
+	Unit Unit
 	// Units 是 Unit 不是 tokens 時估算的單位數（音訊小時、credit 數），用於預留（COST-R5）。
 	Units float64
 }
 
 // unit 是這次呼叫寫進 cost_ledger.unit_type 的單位。
-func (c Call) unit() string {
+func (c Call) unit() Unit {
 	if c.Unit == "" || c.Unit == UnitTokens {
 		return UnitTokens
 	}
@@ -330,6 +345,7 @@ func (s *Service) Reserve(ctx context.Context, r *store.Repo, c Call) (Reservati
 	if err != nil {
 		return Reservation{}, err
 	}
+	invariant.Check(ctx, est >= 0, "cost.reserve.negative_estimate", "預留估算不可為負", "estimate", est)
 	b, err := s.Budget(ctx, r)
 	if err != nil {
 		return Reservation{}, err
@@ -342,9 +358,10 @@ func (s *Service) Reserve(ctx context.Context, r *store.Repo, c Call) (Reservati
 			return Reservation{}, err
 		}
 	}
+	invariant.Check(ctx, c.unit().Valid(), "cost.reserve.invalid_unit", "未知的計價單位", "unit", c.unit())
 	id, err := r.InsertCostRow(ctx, store.CostRow{
 		ItemID: c.ItemID, ItemTitle: c.ItemTitle, StageRunID: c.StageRunID, TaskID: c.TaskID, Stage: c.Stage,
-		Provider: c.Provider, Model: c.Model, UnitType: c.unit(), USD: est.USD(), State: store.CostReserved,
+		Provider: c.Provider, Model: c.Model, UnitType: string(c.unit()), USD: est.USD(), State: store.CostReserved,
 		Attempt: attempt, At: s.clock.Now(),
 	})
 	if err != nil {
@@ -477,7 +494,7 @@ func IsBudgetBlocked(err error) bool {
 
 // Usage 是一次呼叫的實際結果。
 type Usage struct {
-	Outcome      string
+	Outcome      Outcome
 	InputTokens  int
 	OutputTokens int
 	// ProviderUSD 是 provider 在回應中回報的金額（OpenAI 相容的 usage.cost，COST-R2 的 (1)）；nil 代表沒有回報。
@@ -491,20 +508,20 @@ type Usage struct {
 
 // unitRate 是以單一單價計價的呼叫的 unit_price_json（COST-R1）：來源、確認日期與當時的單價。
 type unitRate struct {
-	Source     string   `json:"source"`
-	CheckedAt  string   `json:"checked_at,omitempty"`
-	USDPerUnit *float64 `json:"usd_per_unit,omitempty"`
+	Source     PriceSource `json:"source"`
+	CheckedAt  string      `json:"checked_at,omitempty"`
+	USDPerUnit *float64    `json:"usd_per_unit,omitempty"`
 }
 
 // unitPrice 是 unit_price_json（COST-R1）。
 type unitPrice struct {
-	Source       string   `json:"source"`
-	CheckedAt    string   `json:"checked_at,omitempty"`
-	InputMTok    *float64 `json:"input_mtok,omitempty"`
-	OutputMTok   *float64 `json:"output_mtok,omitempty"`
-	InputTokens  int      `json:"input_tokens"`
-	OutputTokens int      `json:"output_tokens"`
-	Batch        bool     `json:"batch"`
+	Source       PriceSource `json:"source"`
+	CheckedAt    string      `json:"checked_at,omitempty"`
+	InputMTok    *float64    `json:"input_mtok,omitempty"`
+	OutputMTok   *float64    `json:"output_mtok,omitempty"`
+	InputTokens  int         `json:"input_tokens"`
+	OutputTokens int         `json:"output_tokens"`
+	Batch        bool        `json:"batch"`
 	// BatchDiscount 只在 batch 時記錄（BATCH-R6）。
 	BatchDiscount *float64 `json:"batch_discount,omitempty"`
 }
@@ -548,8 +565,9 @@ func (s *Service) settlement(ctx context.Context, r *store.Repo, c Call, u Usage
 			up.CheckedAt = out.CheckedAt.UTC().Format(time.DateOnly)
 		}
 	}
+	invariant.Check(ctx, u.Outcome == "" || u.Outcome.Valid(), "cost.settle.invalid_outcome", "未知的呼叫結果分類", "outcome", u.Outcome)
 	set := store.CostSettlement{
-		State: store.CostActual, Units: float64(up.InputTokens + up.OutputTokens), UnitType: UnitTokens, Outcome: u.Outcome,
+		State: store.CostActual, Units: float64(up.InputTokens + up.OutputTokens), UnitType: string(UnitTokens), Outcome: string(u.Outcome),
 	}
 	reported, hasReported := Micro(0), false
 	if u.ProviderUSD != nil {
@@ -596,7 +614,9 @@ func (s *Service) unitSettlement(ctx context.Context, r *store.Repo, c Call, u U
 	if failed && !u.UnitsReported {
 		units = 0
 	}
-	set := store.CostSettlement{State: store.CostActual, Units: units, UnitType: c.unit(), Outcome: u.Outcome}
+	invariant.Check(ctx, u.Outcome == "" || u.Outcome.Valid(), "cost.settle.invalid_outcome", "未知的呼叫結果分類", "outcome", u.Outcome)
+	invariant.Check(ctx, c.unit().Valid(), "cost.settle.invalid_unit", "未知的計價單位", "unit", c.unit())
+	set := store.CostSettlement{State: store.CostActual, Units: units, UnitType: string(c.unit()), Outcome: string(u.Outcome)}
 	up := unitRate{Source: SourceUnknown}
 	if priced {
 		p := q.USDPerUnit
@@ -679,8 +699,8 @@ func (s *Service) RecordAgent(ctx context.Context, r *store.Repo, c Call, inputT
 	}
 	_, err = r.InsertCostRow(ctx, store.CostRow{
 		ItemID: c.ItemID, ItemTitle: c.ItemTitle, StageRunID: c.StageRunID, TaskID: c.TaskID, Stage: c.Stage,
-		Provider: c.Provider, Model: c.Model, Units: float64(max(inputTokens, 0) + max(outputTokens, 0)), UnitType: UnitTokens,
-		State: store.CostUnknown, Attempt: attempt, Outcome: OutcomeOK, UnitPriceJSON: string(raw), At: s.clock.Now(),
+		Provider: c.Provider, Model: c.Model, Units: float64(max(inputTokens, 0) + max(outputTokens, 0)), UnitType: string(UnitTokens),
+		State: store.CostUnknown, Attempt: attempt, Outcome: string(OutcomeOK), UnitPriceJSON: string(raw), At: s.clock.Now(),
 	})
 	return err
 }

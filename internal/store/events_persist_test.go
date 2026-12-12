@@ -67,7 +67,7 @@ func TestEventsPersistedInSameTransaction(t *testing.T) {
 		}
 		got = append(got, ev)
 	}
-	if len(got) != 2 || got[0].Type != events.TypeItemCreated || got[1].Type != events.TypeStageStatus || got[1].Stage != "metadata" || got[1].Status != StatusPending {
+	if len(got) != 2 || got[0].Type != events.TypeItemCreated || got[1].Type != events.TypeStageStatus || got[1].Stage != "metadata" || StageStatus(got[1].Status) != StatusPending {
 		t.Fatalf("事件 = %+v", got)
 	}
 }

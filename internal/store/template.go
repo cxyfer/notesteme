@@ -64,13 +64,13 @@ func buildFreshTemplate() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	st, err := open(context.Background(), dir, clock.Real{}, Options{}, false)
 	if err != nil {
 		return nil, err
 	}
 	// 先把 WAL 的內容寫回主檔並截斷，複製單一檔案才會是完整的資料庫。
-	if _, err := st.w.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+	if _, err := st.w.ExecContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		_ = st.Close()
 		return nil, err
 	}

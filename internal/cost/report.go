@@ -45,22 +45,22 @@ const (
 )
 
 // Units 是計價的單位（COST-R12）。
-var Units = []string{UnitInputMTok, UnitOutputMTok, UnitAudioHour, UnitCredit}
+var Units = []Unit{UnitInputMTok, UnitOutputMTok, UnitAudioHour, UnitCredit}
 
 // PriceKey 是一筆計價的 (provider, model, unit_type)。
 type PriceKey struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
-	UnitType string `json:"unit_type"`
+	UnitType Unit   `json:"unit_type"`
 }
 
 // PriceEntry 是 GET /api/prices 的一列。
 type PriceEntry struct {
 	PriceKey
-	USDPerUnit float64 `json:"usd_per_unit"`
-	Source     string  `json:"source"`
-	CheckedAt  string  `json:"checked_at"`
-	Stale      bool    `json:"stale"`
+	USDPerUnit float64     `json:"usd_per_unit"`
+	Source     PriceSource `json:"source"`
+	CheckedAt  string      `json:"checked_at"`
+	Stale      bool        `json:"stale"`
 }
 
 // PriceList 是 GET /api/prices 的回應。
@@ -102,7 +102,7 @@ func (s *Service) Prices(ctx context.Context, r *store.Repo) (PriceList, error) 
 			CheckedAt: asOf.Format(time.DateOnly), Stale: ageDays(asOf, now) > staleAfterDays}
 	}
 	for _, o := range overrides {
-		k := PriceKey{o.Provider, o.Model, o.UnitType}
+		k := PriceKey{o.Provider, o.Model, Unit(o.UnitType)}
 		byKey[k] = PriceEntry{PriceKey: k, USDPerUnit: o.USDPerUnit, Source: SourceOverride,
 			CheckedAt: o.CheckedAt.UTC().Format(time.DateOnly), Stale: ageDays(o.CheckedAt, now) > staleAfterDays}
 	}
@@ -112,7 +112,7 @@ func (s *Service) Prices(ctx context.Context, r *store.Repo) (PriceList, error) 
 		out.Prices = append(out.Prices, e)
 	}
 	slices.SortFunc(out.Prices, func(a, b PriceEntry) int {
-		return strings.Compare(a.Provider+"\x00"+a.Model+"\x00"+a.UnitType, b.Provider+"\x00"+b.Model+"\x00"+b.UnitType)
+		return strings.Compare(a.Provider+"\x00"+a.Model+"\x00"+string(a.UnitType), b.Provider+"\x00"+b.Model+"\x00"+string(b.UnitType))
 	})
 	return out, nil
 }
@@ -172,10 +172,10 @@ func parseKey(body map[string]any, errs *[]validate.FieldError) PriceKey {
 	if k.Model, ok = validName(body["model"]); !ok {
 		*errs = append(*errs, validate.FieldError{Path: "model", Message: nameMessage})
 	}
-	if u, isStr := body["unit_type"].(string); !isStr || !slices.Contains(Units, u) {
+	if u, isStr := body["unit_type"].(string); !isStr || !Unit(u).ValidPriceUnit() {
 		*errs = append(*errs, validate.FieldError{Path: "unit_type", Message: "單位只能是 input_mtok、output_mtok、audio_hour 或 credit。"})
 	} else {
-		k.UnitType = u
+		k.UnitType = Unit(u)
 	}
 	return k
 }
@@ -220,7 +220,7 @@ func (s *Service) PutPrice(ctx context.Context, r *store.Repo, body map[string]a
 		return PriceEntry{}, &InvalidError{Fields: errs}
 	}
 	if err := r.UpsertPriceOverride(ctx, store.PriceOverride{
-		Provider: k.Provider, Model: k.Model, UnitType: k.UnitType, USDPerUnit: price, CheckedAt: checked,
+		Provider: k.Provider, Model: k.Model, UnitType: string(k.UnitType), USDPerUnit: price, CheckedAt: checked,
 	}); err != nil {
 		return PriceEntry{}, err
 	}
@@ -236,7 +236,7 @@ func (s *Service) DeletePrice(ctx context.Context, r *store.Repo, body map[strin
 	if len(errs) > 0 {
 		return &InvalidError{Fields: errs}
 	}
-	ok, err := r.DeletePriceOverride(ctx, k.Provider, k.Model, k.UnitType)
+	ok, err := r.DeletePriceOverride(ctx, k.Provider, k.Model, string(k.UnitType))
 	if err != nil {
 		return err
 	}

@@ -91,17 +91,19 @@ export function connectEventStream(opts: StreamOptions): () => void {
   function scheduleRetry() {
     if (stopped || retryTimer) return;
     const delay = backoffDelay(attempt++, base, max, opts.random);
-    retryTimer = setTimeout(async () => {
+    retryTimer = setTimeout(() => {
       retryTimer = undefined;
       if (stopped || doc.hidden) return;
-      const status = await probe(url);
-      if (stopped) return;
-      if (status === 401) {
-        stopped = true;
-        opts.onUnauthorized?.();
-        return;
-      }
-      open();
+      void (async () => {
+        const status = await probe(url);
+        if (stopped) return;
+        if (status === 401) {
+          stopped = true;
+          opts.onUnauthorized?.();
+          return;
+        }
+        open();
+      })();
     }, delay);
   }
 

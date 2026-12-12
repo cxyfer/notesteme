@@ -44,13 +44,13 @@ export interface PlayerProps {
   itemId: string;
   platform: string;
   externalId: string;
-  part?: number;
+  part?: number | undefined;
   title: string;
   /** 起始時間（秒，網址的 t） */
-  start?: number;
-  onTime?: (seconds: number) => void;
+  start?: number | undefined;
+  onTime?: ((seconds: number) => void) | undefined;
   /** 純字幕項目事後關聯的媒體 */
-  attachedMedia?: AttachedMediaInfo | null;
+  attachedMedia?: AttachedMediaInfo | null | undefined;
 }
 
 export const YT_ORIGINS = ["https://www.youtube-nocookie.com", "https://www.youtube.com"] as const;

@@ -94,6 +94,6 @@ func (r *Repo) SetStageMessage(ctx context.Context, run StageRun, message string
 		if n == 0 {
 			return ErrNotFound
 		}
-		return tx.emitStage(ctx, run.ItemID, run.Stage, run.Status)
+		return tx.emitStage(ctx, run.ItemID, run.Stage, string(run.Status))
 	})
 }

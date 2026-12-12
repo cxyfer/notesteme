@@ -36,7 +36,7 @@ type LocalTarget struct {
 	SHA256 string
 	// Origin 是 store.OriginInbox、OriginManual 或 OriginUpload。
 	// inbox 遇到 tombstone 不建立影音、也不移除 tombstone；手動與上傳先移除 tombstone（DEL-R11）。
-	Origin string
+	Origin store.ItemOrigin
 	// Info 是 ffprobe 的結果；目前只供呼叫端記錄，新增時不使用（metadata 步驟會重新探測）。
 	Info *media.Info
 	// ID 預先指定影音 ID（上傳檔要先知道 ID 才能決定 uploads/<id>/）；空白時由 store 產生。
@@ -193,13 +193,6 @@ func (p *Pipeline) IngestLocal(ctx context.Context, t LocalTarget) (LocalOutcome
 		p.wake()
 	}
 	return out, nil
-}
-
-// uniqueLocalKey 回傳沒有被使用的鍵：name 可用就用它，否則在副檔名前加 -2、-3……
-// 上傳的鍵與 inbox 檔案共用命名空間（inbox 頂層的 talk.mp4 鍵也是 talk.mp4），
-// 所以 inbox 非空時，inbox 頂層已存在的同名項目（不論型別，用 Lstat）也算被使用。
-func uniqueLocalKey(ctx context.Context, r *store.Repo, name, inbox string) (string, error) {
-	return uniqueKeyForPlatform(ctx, r, source.PlatformLocal, name, inbox)
 }
 
 func uniqueKeyForPlatform(ctx context.Context, r *store.Repo, platform, name, inbox string) (string, error) {

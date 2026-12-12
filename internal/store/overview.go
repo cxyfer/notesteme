@@ -12,8 +12,8 @@ import (
 // 這個檔案是批次操作的已讀狀態（LIB-R19）與總覽（LIB-R21）的查詢。
 
 // SetItemReadState 設定影音的已讀狀態；回傳是否有改到（影音不存在或在垃圾桶中時為 false）。
-func (r *Repo) SetItemReadState(ctx context.Context, id, state string) (bool, error) {
-	n, err := r.q.SetItemReadState(ctx, sqlcdb.SetItemReadStateParams{ReadState: state, ID: id})
+func (r *Repo) SetItemReadState(ctx context.Context, id string, state ReadState) (bool, error) {
+	n, err := r.q.SetItemReadState(ctx, sqlcdb.SetItemReadStateParams{ReadState: string(state), ID: id})
 	return n > 0, err
 }
 
@@ -32,7 +32,8 @@ func (r *Repo) ItemsByExternalID(ctx context.Context, platform, externalID strin
 
 // AttentionRun 是總覽用的一筆最新 stage run（running、blocked 或 failed），帶著影音的代號欄位與標題。
 type AttentionRun struct {
-	ID, ItemID, Stage, Status        string
+	ID, ItemID, Stage                string
+	Status                           StageStatus
 	BlockReason, ErrorClass, Message string
 	Actions                          []string
 	StartedAt, FinishedAt            *time.Time
@@ -55,15 +56,19 @@ func (a AttentionRun) UpdatedAt() time.Time {
 
 // OverviewAttentionRuns 回傳垃圾桶以外的影音中，每個步驟最新一次執行的狀態是 statuses 之一的 stage run（依建立順序）。
 // statuses 只能是 running、blocked、failed（部分索引 stage_runs_attention 的範圍）。
-func (r *Repo) OverviewAttentionRuns(ctx context.Context, statuses ...string) ([]AttentionRun, error) {
-	rows, err := r.q.OverviewAttentionRuns(ctx, "|"+strings.Join(statuses, "|")+"|")
+func (r *Repo) OverviewAttentionRuns(ctx context.Context, statuses ...StageStatus) ([]AttentionRun, error) {
+	parts := make([]string, len(statuses))
+	for i, s := range statuses {
+		parts[i] = string(s)
+	}
+	rows, err := r.q.OverviewAttentionRuns(ctx, "|"+strings.Join(parts, "|")+"|")
 	if err != nil {
 		return nil, err
 	}
 	out := make([]AttentionRun, 0, len(rows))
 	for _, row := range rows {
 		a := AttentionRun{
-			ID: row.ID, ItemID: row.ItemID, Stage: row.Stage, Status: row.Status, BlockReason: row.BlockReason,
+			ID: row.ID, ItemID: row.ItemID, Stage: row.Stage, Status: StageStatus(row.Status), BlockReason: row.BlockReason,
 			ErrorClass: row.ErrorClass, Message: row.ErrorMessage, StartedAt: msToTime(row.StartedAt),
 			FinishedAt: msToTime(row.FinishedAt), CreatedAt: fromMs(row.CreatedAt),
 			Platform: row.Platform, ExternalID: row.ExternalID, Part: int(row.Part), Title: row.Title,

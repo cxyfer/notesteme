@@ -17,9 +17,6 @@ const (
 	exitWaiting = 4 // 等待中（waiting、pending，或 --wait 超過 --timeout）
 )
 
-// errNotImplemented 是 API 與 CLI 共用的「功能還沒做」錯誤代碼（見 api.CodeNotImplemented）。
-const errNotImplemented = "not_implemented"
-
 // usageError 是參數錯誤：不認得的子命令或旗標、缺少位置參數、列舉值錯誤等，結束碼 2。
 type usageError struct{ msg string }
 
@@ -42,11 +39,6 @@ func (e *apiError) Error() string {
 		return fmt.Sprintf("HTTP %d", e.Status)
 	}
 	return e.Message
-}
-
-// notImplementedf 建立「還沒實作」的錯誤：結束碼 1，ErrorCode 是 not_implemented（與 API 的 501 一致）。
-func notImplementedf(format string, a ...any) error {
-	return &apiError{Status: http.StatusNotImplemented, Code: errNotImplemented, Message: fmt.Sprintf(format, a...)}
 }
 
 // errorFromResponse 把非 2xx 的回應轉成 apiError；內容不是 API 的錯誤格式時，用 HTTP 狀態代替。

@@ -17,12 +17,14 @@ import (
 // pipeline 的 errclass.Error 不在其中：那是步驟的狀態訊息（存進資料庫、UI 顯示），不是 API 的錯誤回應（A29）。
 var domainTextTargets = map[string]string{
 	"validate:FieldError":          "Message",
+	"profile:InvalidError":         "Msg",
 	"pipeline:InvalidError":        "Msg",
 	"pipeline:TaskStateError":      "Msg",
 	"pipeline:HubError":            "Msg",
 	"pipeline:UpstreamError":       "Msg",
 	"pipeline:PolicyError":         "Msg",
 	"pipeline:BundleConflictError": "Message",
+	"bundleops:ConflictError":      "Message",
 	"prompts:InvalidError":         "Msg",
 	"assstyle:InvalidError":        "Msg",
 	"subscription:URLError":        "Message",
@@ -54,7 +56,7 @@ var domainTextFuncs = map[string]int{
 var domainTextExempt = map[string]string{
 	// 轉述另一個已經在 domainTextTargets 中檢查過的錯誤（同一段文字，只是換一個容器）
 	"pipeline/config_io.go:inv.Msg":       "匯入設定時把處理方案的 InvalidError（pipeline:InvalidError）轉成欄位錯誤",
-	"pipeline/schema.go:invalid.Msg":      "prompt 引用的 prompts.InvalidError（prompts:InvalidError）轉成欄位錯誤",
+	"profile/schema.go:invalid.Msg":       "prompt 引用的 InvalidError（prompts:InvalidError／profile:InvalidError）轉成欄位錯誤",
 	"pipeline/estimate.go:err.Error()":    "只在 errors.Is(err, errEstimateBudget) 時：errEstimateBudget 的固定句子（i18nSentinels 之外，見 TestEstimateBudgetMessageIsTranslated）",
 	"pipeline/estimate.go:ce.Message":     "外部工具（youtube、bilibili、media…）的 errclass.Error，各套件的訊息已在 domainTextTargets 中檢查",
 	"pipeline/ingest.go:ce.Message":       "同上：新增影音時外部工具的 errclass.Error",
@@ -64,7 +66,7 @@ var domainTextExempt = map[string]string{
 	"pipeline/note_api.go:te.Message":     "notes.TemplateError 的訊息（notes:TemplateError）",
 	"pipeline/note_api.go:err.Error()":    "notes.ParseTemplate 只回傳 *TemplateError（notes:TemplateError），下一行再取它的 Message",
 	// 第一個欄位的「路徑：說明」：API 不直接用這一句，改用範本 field_invalid（internal/api 的 fieldsError），說明另外翻譯
-	"pipeline/errors.go:fs[0].Path + \"：\" + fs[0].Message":         "API 改用範本 field_invalid（路徑不翻譯、說明是欄位錯誤的 Message）",
+	"profile/errors.go:fs[0].Path + \"：\" + fs[0].Message":          "API 改用範本 field_invalid（路徑不翻譯、說明是欄位錯誤的 Message）",
 	"prompts/prompts.go:fields[0].Path + \"：\" + fields[0].Message": "同上",
 	// prompts.ParseVariables 的錯誤（fmt.Errorf）加上句號：兩種錯誤加句號後的格式在 domainFormats
 	// Hub
@@ -121,6 +123,17 @@ func TestDomainTextsAreInCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 第一階段：預先收集各套件的字串常數，以支援跨套件常數引用與別名（例如 const msgX = profile.MsgX）。
+	pkgConsts := map[string]map[string]string{}
+	for _, pk := range pkgs {
+		base := filepath.Base(pk.dir)
+		if pkgConsts[base] == nil {
+			pkgConsts[base] = map[string]string{}
+		}
+		for _, f := range pk.files {
+			collectConsts(f, pkgConsts[base])
+		}
+	}
 	var problems []string
 	usedExempt := map[string]bool{}
 	domainCounts, hubCounts := map[string]int{}, map[string]int{}
@@ -133,6 +146,9 @@ func TestDomainTextsAreInCatalog(t *testing.T) {
 		consts := map[string]string{}
 		for _, f := range pk.files {
 			collectConsts(f, consts)
+		}
+		for _, f := range pk.files {
+			collectAliasConsts(f, pkgConsts, consts)
 		}
 		// helper：函式名稱 → 參數位置（它的參數直接當成訊息）
 		helpers := map[string][]int{}
@@ -233,6 +249,13 @@ func TestDomainTextsAreInCatalog(t *testing.T) {
 						visit(r.expr, r.stack, depth+1)
 					}
 					return
+				}
+			case *ast.SelectorExpr:
+				if pkgID, ok := x.X.(*ast.Ident); ok {
+					if s, ok := pkgConsts[pkgID.Name][x.Sel.Name]; ok {
+						check("常數", s)
+						return
+					}
 				}
 			case *ast.CallExpr:
 				if !isSprintf(x) && visitResult(x, 0, stack) {
@@ -602,6 +625,38 @@ func collectConsts(f *ast.File, out map[string]string) {
 					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
 						out[n.Name], _ = strconv.Unquote(lit.Value)
 					}
+				}
+			}
+		}
+	}
+}
+
+// collectAliasConsts 收集指向其他套件字串常數的別名（例如 const msgX = profile.MsgX）。
+func collectAliasConsts(f *ast.File, pkgConsts map[string]map[string]string, out map[string]string) {
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || (gd.Tok != token.CONST && gd.Tok != token.VAR) {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			vs, ok := sp.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, n := range vs.Names {
+				if i >= len(vs.Values) {
+					continue
+				}
+				sel, ok := vs.Values[i].(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				pkgID, ok := sel.X.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if s, ok := pkgConsts[pkgID.Name][sel.Sel.Name]; ok {
+					out[n.Name] = s
 				}
 			}
 		}

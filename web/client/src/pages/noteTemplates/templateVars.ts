@@ -3,7 +3,7 @@
 // 只找動作 {{ … }}（含 {{- 與 -}}）中的欄位參照 .Name 或 .Item.URL：在清單中的高亮，不在清單中的標成
 // 「不認識的變數」（與後端的訊息相同）。if／else／end 等關鍵字、字串常數與其他語法不在這裡判斷，交給儲存或預覽時的
 // 後端檢查：寧可少標，也不要把合法的寫法標成錯誤。沒有對應「}}」的「{{」標成無法解析，之後不再找。
-import type { VarIssue, VarToken } from "../prompts/promptModel";
+import type { VarIssue, VarToken } from "../../lib/templateEditor/vars";
 
 /** NOTE-R11：模板可以用的變數（與 internal/notes 一致；後端改了要同步） */
 export const TEMPLATE_VARS = [

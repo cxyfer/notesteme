@@ -106,7 +106,7 @@ func (m *meter) after(ctx context.Context, _ int, _ llm.Request, resp llm.Respon
 	u := cost.Usage{InputTokens: resp.Usage.InputTokens, OutputTokens: resp.Usage.OutputTokens, ProviderUSD: resp.CostUSD}
 	switch {
 	case err != nil:
-		u.Outcome = llm.ErrorOutcome(err)
+		u.Outcome = cost.Outcome(llm.ErrorOutcome(err))
 	case valid:
 		u.Outcome = cost.OutcomeOK
 	default:
@@ -150,7 +150,7 @@ func (p *Pipeline) withSourceMeter(ctx context.Context, t store.Task, run store.
 }
 
 // unitMeterFor 回傳 ctx 中這個付費來源的計量；ctx 沒有計量（直接呼叫 runTranscript 的測試）時是 nil。
-func unitMeterFor(ctx context.Context, provider, model, unit string, customBase bool) *unitMeter {
+func unitMeterFor(ctx context.Context, provider, model string, unit cost.Unit, customBase bool) *unitMeter {
 	sm, _ := ctx.Value(sourceMeterKey{}).(*sourceMeter)
 	if sm == nil {
 		return nil
@@ -193,7 +193,7 @@ func (m *unitMeter) before(ctx context.Context, units float64) error {
 // after 把預留改成這次請求的結果。outcome 為空字串代表請求沒有送出或因 worker 停止而中斷：刪除預留（COST 待決問題 C16）。
 // 成功的請求沒有回報用量時以預留的估算為準（寧可多記，不少記）；錯誤的請求沒有回報用量時金額為 0。
 // 寫入失敗只記 log、不回傳錯誤：轉錄已經付費，讓步驟因此失敗重試會重複付費；那筆預留在重新啟動時刪除（COST-R5）。
-func (m *unitMeter) after(ctx context.Context, outcome string, units float64, reported bool) {
+func (m *unitMeter) after(ctx context.Context, outcome cost.Outcome, units float64, reported bool) {
 	if m == nil || m.res == nil {
 		return
 	}
@@ -223,7 +223,7 @@ func (m *unitMeter) groqMeter() groq.Meter {
 	return groq.Meter{
 		Before: func(ctx context.Context, expectS float64) error { return m.before(ctx, expectS/3600) },
 		After: func(ctx context.Context, b groq.Billing) {
-			m.after(ctx, b.Outcome, b.DurationS/3600, b.DurationS > 0)
+			m.after(ctx, cost.Outcome(b.Outcome), b.DurationS/3600, b.DurationS > 0)
 		},
 	}
 }
@@ -238,6 +238,8 @@ func (m *unitMeter) supadataMeter(credits float64) supadata.Meter {
 	}
 	return supadata.Meter{
 		Before: func(ctx context.Context) error { return m.before(ctx, credits) },
-		After:  func(ctx context.Context, b supadata.Billing) { m.after(ctx, b.Outcome, b.Credits, b.Reported) },
+		After: func(ctx context.Context, b supadata.Billing) {
+			m.after(ctx, cost.Outcome(b.Outcome), b.Credits, b.Reported)
+		},
 	}
 }

@@ -3,7 +3,7 @@
 import type { TFunction } from "i18next";
 
 import { formatDate } from "../../i18n";
-import type { ApiItem } from "./stageView";
+import type { ApiItem } from "../../lib/stageView";
 
 export const GROUPINGS = ["channel", "published", "status", "none"] as const;
 export type Grouping = (typeof GROUPINGS)[number];
@@ -25,8 +25,9 @@ export function groupKey(item: ApiItem, group: Grouping | undefined): string {
       return item.published_at ? formatDate(item.published_at) : "";
     case "status":
       return item.group ?? "";
+    case "none":
+      return "";
   }
-  return "";
 }
 
 /** 組名：頻道名稱（沒有名稱時用頻道 ID）、發布日、狀態 */

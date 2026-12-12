@@ -20,12 +20,12 @@ import { EmptyState, ErrorCallout, Spinner, useToast, type ErrorAction } from ".
 import { useServerEvent, useStreamReconnect } from "../../events/useEventStream";
 import { formatBytes, formatDateTime, formatNumber } from "../../i18n";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { formatUsdCents } from "../costs/money";
-import { mapActions } from "../item/actions";
-import { useItemDetail } from "../library/LibraryRow";
-import { BAND_STAGES, bandStatus, badgeStatus, reasonLabel } from "../library/stageView";
+import { browserTimeZone, fetchOverview, type Overview } from "../../api/overviewQuery";
+import { useItemDetail } from "../../api/useItemDetail";
+import { formatUsdCents } from "../../lib/money";
+import { mapActions } from "../../lib/stageActions";
+import { BAND_STAGES, bandStatus, badgeStatus, reasonLabel } from "../../lib/stageView";
 import { AlertsSection } from "./AlertsSection";
-import { browserTimeZone, fetchOverview, type Overview } from "./overviewQuery";
 import "../../styles/ui7.css";
 
 type NeedItem = components["schemas"]["OverviewNeedItem"];

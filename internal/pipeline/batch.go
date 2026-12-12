@@ -161,7 +161,7 @@ func (p *Pipeline) batchAPI(ctx context.Context, provider string) (BatchAPI, err
 
 // stageBatch 回傳 stages.<stage>.batch（BATCH-R1）；沒有設定時是 off。
 func stageBatch(eff Effective, stage string) string {
-	all, err := eff.stages()
+	all, err := eff.StagesMap()
 	if err != nil || all == nil {
 		return BatchOff
 	}
@@ -277,17 +277,6 @@ func (b batchItem) call(provider, model string) cost.Call {
 
 // errBatchSkip 讓送出的交易回復，任務照一般 API 執行（步驟已不是最新等少見的情況）。
 var errBatchSkip = errors.New("pipeline: 這次不送 batch")
-
-// submitBatch 把已領取的 chunk 任務 t 與同一輪其他符合的任務送成一個 batch（BATCH-R2）。
-// handled 為 false 時呼叫端照一般 API 執行；t 自己超過預算時回傳 budget_blocked（呼叫端照 COST-R8 處理）。
-func (p *Pipeline) submitBatch(ctx context.Context, t store.Task, run store.StageRun, it store.Item, w *batchWork) (bool, error) {
-	api, err := p.batchAPI(ctx, w.provider)
-	if err != nil {
-		// 沒有 key 等問題交給一般 API 的路徑回報（LLM-R12）。
-		return false, nil
-	}
-	return p.submitBatchWithAPI(ctx, t, run, it, w, api, llm.ProviderVersion{}, false)
-}
 
 func (p *Pipeline) submitBatchWithAPI(ctx context.Context, t store.Task, run store.StageRun, it store.Item, w *batchWork, api BatchAPI, ver llm.ProviderVersion, checkVer bool) (bool, error) {
 	provider, model := w.provider, w.model
@@ -816,14 +805,14 @@ func (p *Pipeline) applyBatchResult(ctx context.Context, tx *store.Repo, b store
 			call.ItemTitle = it.Title
 		}
 	}
-	usage := func(outcome string) cost.Usage {
+	usage := func(outcome cost.Outcome) cost.Usage {
 		u := cost.Usage{Outcome: outcome}
 		if v != nil {
 			u.InputTokens, u.OutputTokens, u.ProviderUSD = v.resp.Usage.InputTokens, v.resp.Usage.OutputTokens, v.resp.CostUSD
 		}
 		return u
 	}
-	settle := func(outcome string) error {
+	settle := func(outcome cost.Outcome) error {
 		if p.cost == nil || call.ItemID == "" {
 			return nil
 		}

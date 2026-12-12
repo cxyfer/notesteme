@@ -68,7 +68,7 @@ func (f *FS) Put(ctx context.Context, r io.Reader, want string) (string, int64, 
 	if err != nil {
 		return "", 0, err
 	}
-	defer os.Remove(tmp.Name()) // rename 之後這個名稱已不存在，Remove 失敗無妨
+	defer func() { _ = os.Remove(tmp.Name()) }() // rename 之後這個名稱已不存在，Remove 失敗無妨
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), r)
 	if cerr := tmp.Close(); err == nil {

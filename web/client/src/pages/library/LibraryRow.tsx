@@ -2,7 +2,7 @@
 //
 // 列表 API 沒有步驟狀態，所以每一列另外讀 GET /api/items/{id}（只有渲染出來的列會讀，虛擬列表只渲染可視範圍）。
 // query key 用影音 ID：SSE 的 stage.status 讓 items.detail(item_id) 失效，只有這一列原地更新（LIB-R9）。
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { memo, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +12,7 @@ import { StatusBand, type StatusBandStage } from "@shared";
 import { api, apiPath } from "../../api/client";
 import { describeError } from "../../api/describeError";
 import { queryKeys } from "../../api/queryKeys";
+import { useItemDetail } from "../../api/useItemDetail";
 import {
   ErrorCallout,
   Spinner,
@@ -32,25 +33,7 @@ import {
   reasonLabel,
   type ApiItem,
   type ApiItemDetail,
-} from "./stageView";
-
-/** 有進度的執行中步驟時，媒體庫列重新讀取詳情的間隔（和總覽相同；任務完成不發 SSE，LIB-R24） */
-export const PROGRESS_POLL_MS = 60_000;
-
-export function useItemDetail(id: string, opts: { pollProgress?: boolean } = {}) {
-  return useQuery({
-    queryKey: queryKeys.items.detail(id),
-    queryFn: ({ signal }) =>
-      api.get<"/api/items/{id}">(apiPath("/api/items/{id}", { id }), { signal }),
-    staleTime: 30_000,
-    refetchInterval: opts.pollProgress
-      ? (q) =>
-          q.state.data?.stages?.some((s) => s.status === "running" && s.progress)
-            ? PROGRESS_POLL_MS
-            : false
-      : undefined,
-  });
-}
+} from "../../lib/stageView";
 
 const INTERACTIVE = "a, button, input, select, textarea, label, [role='button']";
 

@@ -20,7 +20,7 @@ import {
 } from "../../components";
 import { formatDateTime, formatNumber, formatUsd } from "../../i18n";
 import { usePageTitle } from "../../shell/usePageTitle";
-import { formatUsdCents } from "./money";
+import { formatUsdCents } from "../../lib/money";
 import { PricesPanel } from "./PricesPanel";
 import {
   GROUP_BY,
@@ -63,7 +63,7 @@ export function CostsPage() {
   });
   const s = summary.data;
 
-  const setSearch = (patch: Partial<CostsSearch>) =>
+  const setSearch = (patch: { [K in keyof CostsSearch]?: CostsSearch[K] | undefined }) =>
     void navigate({
       search: (prev: CostsSearch) => validateCostsSearch({ ...prev, ...patch }),
       replace: true,

@@ -212,8 +212,12 @@ function BulkDialog({
   // 繼續處理沒有 dry_run：用「從分段重新處理」的 dry_run 估算之後的步驟（DIG-R6 的下一步是 segment）
   const previewAction: BatchAction = action === "continue" ? "rerun" : action;
   // delete_outputs 不影響 dry_run：不放進 key，勾選時不重新計算
+  const mergedParams: BatchParams = {
+    ...params,
+    ...(profile !== undefined ? { profile } : {}),
+  };
   const previewParams: BatchParams =
-    action === "continue" ? { from: "segment" } : paramsFor(action, { ...params, profile }, true);
+    action === "continue" ? { from: "segment" } : paramsFor(action, mergedParams, true);
   const preview = useQuery({
     queryKey: ["bulk-preview", previewAction, previewParams, ids],
     queryFn: () => dryRun(previewAction, ids, previewParams),
@@ -237,7 +241,7 @@ function BulkDialog({
     const send =
       action === "continue"
         ? (c: string[]) => sendContinue(c, (code) => skipMessage(t, code))
-        : (c: string[]) => sendBatch(action, c, { ...params, profile });
+        : (c: string[]) => sendBatch(action, c, mergedParams);
     const outcome = await runChunks(runIds, chunkSize(action), send, {
       onProgress: (done, total) => setPhase({ kind: "running", done, total }),
       shouldStop: () => stop.current,
@@ -367,7 +371,7 @@ function BulkDialog({
   );
 }
 
-function skipMessage(t: (k: string, o?: Record<string, unknown>) => string, code: string) {
+function skipMessage(t: ReturnType<typeof useTranslation>["t"], code: string) {
   return t(`library.bulk.skip.${code}`, { defaultValue: code });
 }
 

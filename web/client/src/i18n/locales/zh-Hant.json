@@ -32,7 +32,6 @@
     "logout": "登出"
   },
   "pages": {
-    "notImplemented": "這個頁面還在製作中，之後的版本會加入。",
     "library": {
       "title": "媒體庫"
     },
@@ -1039,8 +1038,7 @@
       "up": "上移",
       "down": "下移",
       "remove": "移除",
-      "fieldErrors": "有欄位不正確，沒有儲存任何變更：",
-      "plannedFor": "{{milestone}} 起提供。"
+      "fieldErrors": "有欄位不正確，沒有儲存任何變更："
     },
     "services": {
       "keysTitle": "API key",

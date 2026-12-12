@@ -440,7 +440,7 @@ func (p *Pipeline) Continue(ctx context.Context, itemID string) (string, error) 
 }
 
 // priorityOfRun 回傳 stage run 最近一個任務的優先級；找不到時當成手動新增。
-func priorityOfRun(ctx context.Context, r *store.Repo, run store.StageRun) int {
+func priorityOfRun(ctx context.Context, r *store.Repo, run store.StageRun) queue.Priority {
 	if run.ID != "" {
 		if t, err := r.TaskByStageRun(ctx, run.ID); err == nil {
 			return t.Priority

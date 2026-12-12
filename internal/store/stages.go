@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/store/sqlcdb"
 )
 
@@ -20,7 +21,7 @@ func (r *Repo) EnsureSnapshotLayers(ctx context.Context, sha256, configJSON, lay
 	if err == nil {
 		return id, nil
 	}
-	if err != sql.ErrNoRows {
+	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
 	id = NewID()
@@ -55,7 +56,7 @@ func stageRunFromRow(row sqlcdb.StageRun) (StageRun, error) {
 		Stage:            row.Stage,
 		Lang:             row.Lang,
 		Variant:          row.Variant,
-		Status:           row.Status,
+		Status:           StageStatus(row.Status),
 		BlockReason:      row.BlockReason,
 		ResumeOn:         row.ResumeOn,
 		ErrorClass:       row.ErrorClass,
@@ -91,6 +92,7 @@ func (r *Repo) InsertStageRun(ctx context.Context, n NewStageRun) (run StageRun,
 }
 
 func (r *Repo) insertStageRun(ctx context.Context, n NewStageRun) (StageRun, error) {
+	invariant.Check(ctx, n.Status.Valid(), "store.insert_stage_run.invalid_status", "不合法的初始步驟狀態", "stage", n.Stage, "status", n.Status)
 	id := NewID()
 	err := r.q.InsertStageRun(ctx, sqlcdb.InsertStageRunParams{
 		ID:               id,
@@ -98,14 +100,14 @@ func (r *Repo) insertStageRun(ctx context.Context, n NewStageRun) (StageRun, err
 		Stage:            n.Stage,
 		Lang:             n.Lang,
 		Variant:          n.Variant,
-		Status:           n.Status,
+		Status:           string(n.Status),
 		ConfigSnapshotID: n.ConfigSnapshotID,
 		CreatedAt:        r.nowMs(),
 	})
 	if err != nil {
 		return StageRun{}, err
 	}
-	if err := r.emitStage(ctx, n.ItemID, n.Stage, n.Status); err != nil {
+	if err := r.emitStage(ctx, n.ItemID, n.Stage, string(n.Status)); err != nil {
 		return StageRun{}, err
 	}
 	return r.StageRun(ctx, id)
@@ -147,7 +149,7 @@ func (r *Repo) ExecutedRunsByItem(ctx context.Context, itemID string) ([]Execute
 	out := make([]ExecutedRun, 0, len(rows))
 	for _, row := range rows {
 		run := ExecutedRun{
-			ID: row.ID, Stage: row.Stage, Status: row.Status, FinishedAt: msToTime(row.FinishedAt),
+			ID: row.ID, Stage: row.Stage, Status: StageStatus(row.Status), FinishedAt: msToTime(row.FinishedAt),
 			CacheKey: row.CacheKey, ImplVersion: int(row.ImplVersion), ConfigJSON: row.ConfigJson,
 		}
 		if row.StartedAt != nil {
@@ -160,6 +162,14 @@ func (r *Repo) ExecutedRunsByItem(ctx context.Context, itemID string) ([]Execute
 
 // SetStageState 寫入步驟的狀態與說明。進入 running 時記錄開始時間，進入 done／failed／skipped 時記錄結束時間。
 func (r *Repo) SetStageState(ctx context.Context, id string, st StageState) error {
+	if err := checkStageStatus(st.Status); err != nil {
+		return err
+	}
+	normalized := st
+	if normalized.Status != StatusBlocked {
+		normalized.ResumeOn = ""
+	}
+	invariant.CheckErr(ctx, normalized.Validate(), "store.stage_state.invalid", "stage_run_id", id, "status", st.Status)
 	return r.inTx(ctx, func(tx *Repo) error { return tx.setStageState(ctx, id, st) })
 }
 
@@ -175,9 +185,11 @@ func (r *Repo) setStageState(ctx context.Context, id string, st StageState) erro
 		started = &now
 	case StatusDone, StatusFailed, StatusSkipped:
 		finished = &now
+	case StatusPending, StatusWaiting, StatusAwaitingAgent, StatusBlocked:
+		// 這些狀態不寫入開始或結束時間
 	}
 	row, err := r.q.SetStageState(ctx, sqlcdb.SetStageStateParams{
-		Status:       st.Status,
+		Status:       string(st.Status),
 		BlockReason:  st.BlockReason,
 		ResumeOn:     st.ResumeOn, // SQL 只在 blocked 時保留，其他狀態會清空
 		ErrorClass:   st.ErrorClass,
@@ -253,9 +265,9 @@ func (r *Repo) BlockedRunsByResume(ctx context.Context, token string) ([]StageRu
 	return out, nil
 }
 
-func nonNil(s []string) []string {
+func nonNil[T any](s []T) []T {
 	if s == nil {
-		return []string{}
+		return []T{}
 	}
 	return s
 }

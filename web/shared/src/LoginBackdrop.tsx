@@ -389,7 +389,7 @@ export function LoginBackdrop() {
       setSize((s) =>
         s.w === w && s.h === h && s.mobile === mobile && s.mid === mid
           ? s
-          : { w, h, mobile, mid },
+          : { w, h, mobile, ...(mid !== undefined ? { mid } : {}) },
       );
     };
     measure();
@@ -408,7 +408,10 @@ export function LoginBackdrop() {
 
   const g = useMemo(
     () =>
-      backdropGeometry(size.w, size.h, { mobile: size.mobile, mid: size.mid }),
+      backdropGeometry(size.w, size.h, {
+        ...(size.mobile !== undefined ? { mobile: size.mobile } : {}),
+        ...(size.mid !== undefined ? { mid: size.mid } : {}),
+      }),
     [size],
   );
 

@@ -17,9 +17,9 @@ func taskFromRow(row sqlcdb.Task) Task {
 		StageRunID:    row.StageRunID,
 		Kind:          row.Kind,
 		Executor:      row.Executor,
-		ResourceClass: row.ResourceClass,
-		State:         row.State,
-		Priority:      int(row.Priority),
+		ResourceClass: ResourceClass(row.ResourceClass),
+		State:         TaskStatus(row.State),
+		Priority:      TaskPriority(row.Priority),
 		Payload:       json.RawMessage(row.PayloadJson),
 		LeaseToken:    deref(row.LeaseToken),
 		LeaseOwner:    deref(row.LeaseOwner),
@@ -58,7 +58,7 @@ func (r *Repo) InsertTask(ctx context.Context, n NewTask) (Task, error) {
 		StageRunID:    n.StageRunID,
 		Kind:          n.Kind,
 		Executor:      n.Executor,
-		ResourceClass: n.ResourceClass,
+		ResourceClass: string(n.ResourceClass),
 		Priority:      int64(n.Priority),
 		PayloadJson:   string(payload),
 		ChunkIndex:    chunkIndex(n.ChunkIndex),
@@ -239,10 +239,10 @@ type QueueEntry struct {
 	ExternalID    string
 	Part          int
 	Stage         string
-	ResourceClass string
-	State         string // leased 或 pending
+	ResourceClass ResourceClass
+	State         TaskStatus // leased 或 pending
 	Attempts      int
-	Priority      int
+	Priority      TaskPriority
 	NotBefore     *time.Time
 	// Executor 是查詢時指定的 executor（builtin 或 agent）。
 	Executor string
@@ -267,8 +267,8 @@ func (r *Repo) QueueTasks(ctx context.Context, executor string, aging time.Durat
 	for _, row := range rows {
 		e := QueueEntry{
 			ID: row.ID, ItemID: row.ItemID, Platform: row.Platform, ExternalID: row.ExternalID, Part: int(row.Part),
-			Stage: row.Kind, ResourceClass: row.ResourceClass, State: row.State, Attempts: int(row.Attempts),
-			Priority: int(row.Priority), NotBefore: msToTime(row.NotBefore), Executor: executor,
+			Stage: row.Kind, ResourceClass: ResourceClass(row.ResourceClass), State: TaskStatus(row.State), Attempts: int(row.Attempts),
+			Priority: TaskPriority(row.Priority), NotBefore: msToTime(row.NotBefore), Executor: executor,
 		}
 		if row.State == "leased" {
 			if row.LeaseOwner != nil {
@@ -356,8 +356,8 @@ func (r *Repo) NextTaskTime(ctx context.Context, executor string, after time.Tim
 }
 
 // CountTasks 回傳指定狀態的任務數；用於測試與診斷。
-func (r *Repo) CountTasks(ctx context.Context, state string) (n int, err error) {
-	c, err := r.q.CountTasks(ctx, state)
+func (r *Repo) CountTasks(ctx context.Context, state TaskStatus) (n int, err error) {
+	c, err := r.q.CountTasks(ctx, string(state))
 	return int(c), err
 }
 
@@ -381,7 +381,7 @@ func (r *Repo) CancelPendingTasks(ctx context.Context, stageRunIDs []string) (in
 }
 
 // TaskCancelled 是被取消的任務的狀態（PIPE-R15）：不再被領取，租約也已清除，晚到的寫回不會有任何作用。
-const TaskCancelled = "cancelled"
+const TaskCancelled TaskStatus = "cancelled"
 
 // CancelItemTasks 把影音所有還沒結束（pending、leased 或等待 batch）的任務改為 cancelled，回傳它們的 ID，
 // 讓呼叫端通知 worker 結束其中正在執行的。
@@ -421,9 +421,9 @@ type RetryableTask struct {
 	ExternalID    string
 	Part          int
 	Stage         string
-	ResourceClass string
+	ResourceClass ResourceClass
 	Attempts      int
-	Status        string // failed、blocked 或 skipped（原因 cancelled）
+	Status        StageStatus // failed、blocked 或 skipped（原因 cancelled）
 	BlockReason   string
 	ErrorClass    string
 	Message       string
@@ -441,7 +441,7 @@ func (r *Repo) RetryableTasks(ctx context.Context, max int) ([]RetryableTask, er
 	for _, row := range rows {
 		out = append(out, RetryableTask{
 			ID: row.ID, ItemID: row.ItemID, Platform: row.Platform, ExternalID: row.ExternalID, Part: int(row.Part),
-			Stage: row.Stage, ResourceClass: row.ResourceClass, Attempts: int(row.Attempts), Status: row.Status,
+			Stage: row.Stage, ResourceClass: ResourceClass(row.ResourceClass), Attempts: int(row.Attempts), Status: StageStatus(row.Status),
 			BlockReason: row.BlockReason, ErrorClass: row.ErrorClass, Message: row.ErrorMessage, FinishedAt: msToTime(row.FinishedAt),
 		})
 	}

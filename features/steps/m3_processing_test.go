@@ -13,8 +13,8 @@ import (
 // M3-S1～S4 之後 sponsorblock、chapters、frames、note 都已實作（pipeline.StageAvailable 為 true）；M4-S6 之後 summary 也是。
 func TestProcessedUpToM3StagePending(t *testing.T) {
 	for _, stage := range []string{pipeline.StageSponsorBlock, pipeline.StageChapters, pipeline.StageFrames, pipeline.StageNote, pipeline.StageSummary} {
-		if !pipeline.StageAvailable(stage) {
-			t.Errorf("%s 應該已經實作", stage)
+		if !pipeline.ValidStage(stage) {
+			t.Errorf("%s 應該是合法步驟", stage)
 		}
 	}
 	// 不認識的名稱仍然失敗（frames.select 已合併成 frames），而且不是 pending。

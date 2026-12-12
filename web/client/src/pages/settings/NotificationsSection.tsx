@@ -13,7 +13,7 @@ import type { components } from "../../api/schema";
 import { queryKeys } from "../../api/queryKeys";
 import { Button, Dialog, ErrorCallout, SelectField, TextField, useToast } from "../../components";
 import { formatDateTime } from "../../i18n";
-import { Loading, Panel, SaveError, TableScroll } from "./shared";
+import { Loading, Panel, SaveError, TableScroll } from "../../lib/settingsShared";
 
 type Notifier = components["schemas"]["Info"];
 
@@ -260,7 +260,13 @@ function NotifierRow({ n, onEdit }: { n: Notifier; onEdit: () => void }) {
   );
 }
 
-function NotifierDialog({ current, onClose }: { current?: Notifier; onClose: () => void }) {
+function NotifierDialog({
+  current,
+  onClose,
+}: {
+  current?: Notifier | undefined;
+  onClose: () => void;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
@@ -322,7 +328,9 @@ function NotifierDialog({ current, onClose }: { current?: Notifier; onClose: () 
         const patchCfg: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(config)) {
           const before = k in typed ? undefined : (cfg[k] ?? null);
-          if (k in typed || String(before ?? "") !== String(v ?? "")) patchCfg[k] = v;
+          if (k in typed || JSON.stringify(before ?? "") !== JSON.stringify(v ?? "")) {
+            patchCfg[k] = v;
+          }
         }
         const sameEvents =
           events.length === (current.events ?? []).length &&

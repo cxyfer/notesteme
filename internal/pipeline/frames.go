@@ -175,7 +175,7 @@ func framesParams(eff Effective) (frames.Params, error) {
 }
 
 // insertFramesTask 建立 frames 步驟的候選任務（frames 資源類別）；reuse 是 FRM-R13 的 reuse_candidates。
-func insertFramesTask(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority int, reuse bool) error {
+func insertFramesTask(ctx context.Context, r *store.Repo, itemID string, run store.StageRun, priority queue.Priority, reuse bool) error {
 	payload, err := json.Marshal(framesPayload{ItemID: itemID, Reuse: reuse})
 	if err != nil {
 		return err

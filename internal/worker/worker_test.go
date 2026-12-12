@@ -39,7 +39,7 @@ func (r *rig) addTask(t *testing.T, ext string, nb *time.Time) store.Task {
 }
 
 // addTaskIn 新增一個指定資源類別的任務。
-func (r *rig) addTaskIn(t *testing.T, ext, class string, nb *time.Time) store.Task {
+func (r *rig) addTaskIn(t *testing.T, ext string, class queue.ResourceClass, nb *time.Time) store.Task {
 	t.Helper()
 	ctx := context.Background()
 	var tk store.Task
@@ -304,7 +304,7 @@ func TestRunRoundCapsEachResourceClass(t *testing.T) {
 		t.Fatalf("已達上限，第二輪領取 %d 個，預期 0", n)
 	}
 	// 調高上限，下一輪就生效（PIPE-R8）。
-	if err := r.q.Control().SetLimits(ctx, map[string]int{queue.ResourceDownload: 3}); err != nil {
+	if err := r.q.Control().SetLimits(ctx, map[queue.ResourceClass]int{queue.ResourceDownload: 3}); err != nil {
 		t.Fatal(err)
 	}
 	if n := roundOf(t, w); n != 1 {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 )
 
@@ -126,6 +127,12 @@ func LookPath(name, pathVar string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("在 PATH 中找不到 %s", name)
+}
+
+// SystemLookPath 在程序目前的 PATH 中尋找執行檔，集中封裝 os/exec.LookPath，
+// 避免其他套件直接匯入 os/exec。
+func SystemLookPath(name string) (string, error) {
+	return exec.LookPath(name)
 }
 
 func absPath(p string) (string, error) {

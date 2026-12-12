@@ -17,6 +17,7 @@ import (
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/cost"
 	"github.com/cxyfer/notesteme/internal/errclass"
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/faultpoint"
 	"github.com/cxyfer/notesteme/internal/langdetect"
 	"github.com/cxyfer/notesteme/internal/media"
@@ -682,10 +683,6 @@ func isConfiguredASRIn(src *SourcesSnapshot, id string) bool {
 	return src.mistral[id] != nil || src.openAICompat[id] != nil || src.commandASR[id] != nil
 }
 
-func (p *Pipeline) isConfiguredASR(id string) bool {
-	return isConfiguredASRIn(p.currentSources(), id)
-}
-
 // asrSpec 描述一個註冊進 pipeline 的語音轉錄來源：ID、顯示名稱、計價 provider、預設位址與 client。
 type asrSpec struct {
 	id             string
@@ -725,7 +722,7 @@ func asrSpecs(d Deps) map[string]asrSpec {
 			defaultBase = groq.OpenAIDefaultBaseURL
 		}
 		out[id] = asrSpec{
-			id: id, displayName: providerDisplayName(id), costProvider: costProv,
+			id: id, displayName: estimate.ProviderDisplayName(id), costProvider: costProv,
 			defaultBaseURL: defaultBase, client: gc,
 		}
 	}
@@ -1285,7 +1282,7 @@ func (p *Pipeline) fetchCues(ctx context.Context, ad platformAdapter, it store.I
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	return ad.fetchCues(ctx, it, *t, dir)
 }
 

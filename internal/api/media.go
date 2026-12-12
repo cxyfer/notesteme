@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/cxyfer/notesteme/internal/auth"
-	"github.com/cxyfer/notesteme/internal/pathguard"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 )
 
@@ -65,7 +64,7 @@ func (rt *routes) serveMedia(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, pipeline.ErrMediaMissing):
 		writeError(w, r, newError(http.StatusNotFound, CodeMediaMissing, err.Error()))
 		return
-	case errors.Is(err, pathguard.ErrOutsideRoots):
+	case errors.Is(err, pipeline.ErrPathOutsideRoots):
 		writeError(w, r, newError(http.StatusForbidden, CodePathOutsideRoots, "只能讀取媒體資料夾中的檔案。"))
 		return
 	default:

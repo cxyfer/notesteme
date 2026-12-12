@@ -66,12 +66,12 @@ func TestListItemsGrouped(t *testing.T) {
 	it := e.seed(
 		lItem{platform: "youtube", ext: "a1", title: "a1", channel: "Beta", published: tp("2026-03-01T10:00:00Z"), stages: done(StageMetadata)},
 		lItem{platform: "youtube", ext: "a2", title: "a2", channel: "Alpha", published: tp("2026-03-02T10:00:00Z"),
-			stages: map[string]string{StageMetadata: "done", StageTranscript: "failed"}},
-		lItem{platform: "youtube", ext: "a3", title: "a3", channel: "Beta", stages: map[string]string{StageMetadata: "blocked"}},
-		lItem{platform: "local", ext: "a4", title: "a4", published: tp("2026-03-01T08:00:00Z"), stages: map[string]string{StageMetadata: "running"}},
+			stages: map[string]store.StageStatus{StageMetadata: "done", StageTranscript: "failed"}},
+		lItem{platform: "youtube", ext: "a3", title: "a3", channel: "Beta", stages: map[string]store.StageStatus{StageMetadata: "blocked"}},
+		lItem{platform: "local", ext: "a4", title: "a4", published: tp("2026-03-01T08:00:00Z"), stages: map[string]store.StageStatus{StageMetadata: "running"}},
 		lItem{platform: "youtube", ext: "a5", title: "a5", channel: "Alpha", published: tp("2026-03-02T10:00:00Z"), stages: done(StageMetadata)},
 		lItem{platform: "youtube", ext: "a6", title: "a6", channel: "Beta", published: tp("2026-02-01T00:00:00Z"),
-			stages: map[string]string{StageMetadata: "done", StageTranscript: "failed", StageNormalize: "blocked"}},
+			stages: map[string]store.StageStatus{StageMetadata: "done", StageTranscript: "failed", StageNormalize: "blocked"}},
 	)
 	id := func(i int) string { return it[i-1].ID }
 	ch := func(i int) string {
@@ -125,8 +125,8 @@ func TestListItemsGrouped(t *testing.T) {
 func TestListItemsGroupStatusUsesTasks(t *testing.T) {
 	e := newListEnv(t)
 	it := e.seed(
-		lItem{platform: "youtube", ext: "b1", title: "b1", stages: map[string]string{StageMetadata: "pending"}},
-		lItem{platform: "youtube", ext: "b2", title: "b2", stages: map[string]string{StageMetadata: "pending"}},
+		lItem{platform: "youtube", ext: "b1", title: "b1", stages: map[string]store.StageStatus{StageMetadata: "pending"}},
+		lItem{platform: "youtube", ext: "b2", title: "b2", stages: map[string]store.StageStatus{StageMetadata: "pending"}},
 	)
 	ctx := context.Background()
 	runs, err := e.st.Read().StageRunsByItem(ctx, it[0].ID)

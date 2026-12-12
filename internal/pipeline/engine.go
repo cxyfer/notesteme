@@ -14,6 +14,7 @@ import (
 
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/faultpoint"
+	"github.com/cxyfer/notesteme/internal/invariant"
 	"github.com/cxyfer/notesteme/internal/logctx"
 	"github.com/cxyfer/notesteme/internal/netguard"
 	"github.com/cxyfer/notesteme/internal/queue"
@@ -301,10 +302,12 @@ func (p *Pipeline) dropTrashedTask(ctx context.Context, itemID string) error {
 }
 
 // stageStopped 回報步驟是否已經停下或結束：晚到的 chunk 結果不能改變它的狀態。
-func stageStopped(status string) bool {
+func stageStopped(status store.StageStatus) bool {
 	switch status {
 	case store.StatusBlocked, store.StatusFailed, store.StatusSkipped, store.StatusDone:
 		return true
+	case store.StatusPending, store.StatusRunning, store.StatusWaiting, store.StatusAwaitingAgent:
+		return false
 	}
 	return false
 }
@@ -325,9 +328,7 @@ func (p *Pipeline) classify(t store.Task, err error) result {
 	}
 	switch class {
 	case errclass.ClassPermanent:
-		st := store.StageState{
-			Status: store.StatusFailed, ErrorClass: string(class), Message: "這個步驟無法完成，重試也不會成功。",
-		}
+		st := store.StageFailed(string(class), "這個步驟無法完成，重試也不會成功。", nil, "")
 		// 錯誤自己帶了給使用者看的訊息時採用（例如本機影音「找不到這個檔案。」）；帶了動作時一併採用（GEM-R5 的「改用一般流程」）。
 		var ce *errclass.Error
 		if errors.As(err, &ce) && ce.Message != "" {
@@ -339,9 +340,7 @@ func (p *Pipeline) classify(t store.Task, err error) result {
 		if class == errclass.ClassBudgetBlocked {
 			reason = "budget_blocked"
 		}
-		st := store.StageState{
-			Status: store.StatusBlocked, BlockReason: reason, ErrorClass: string(class), Message: "這個步驟需要你處理才能繼續。",
-		}
+		st := store.StageBlocked(reason, "", string(class), "這個步驟需要你處理才能繼續。", nil, "")
 		// 錯誤自己帶了給使用者看的訊息與修正動作時採用（SRC-R9：403 → 更新 yt-dlp、上傳 cookie）。
 		var ce *errclass.Error
 		if errors.As(err, &ce) && ce.Message != "" {
@@ -366,9 +365,8 @@ func (p *Pipeline) classify(t store.Task, err error) result {
 			}
 		}
 		at := p.clock.Now().Add(d)
-		return result{task: taskRequeue, notBefore: &at, countAttempt: false, state: store.StageState{
-			Status: store.StatusWaiting, ErrorClass: string(class), Message: msg, NotBefore: &at,
-		}}
+		return result{task: taskRequeue, notBefore: &at, countAttempt: false, state: store.StageWaiting(string(class), msg, &at)}
+	case errclass.ClassRetryable:
 	}
 	// retryable：指數退避，次數用盡後失敗（PIPE-R3）。來源指定了 Retry-After 時依它（LLM-R6）。
 	if d, ok := queue.RetryDelay(t.Attempts, t.MaxAttempts); ok {
@@ -470,6 +468,13 @@ func (p *Pipeline) applyResult(ctx context.Context, t store.Task, run store.Stag
 			}
 		}
 		if res.stage != nil {
+			invariant.Check(
+				ctx,
+				latest[run.Stage].ID == run.ID,
+				"pipeline.apply.stale_fencing",
+				"被取代的舊世代步驟不得寫入產出或覆寫步驟結果",
+				"item_id", it.ID, "stage", run.Stage, "run_id", run.ID, "latest_id", latest[run.Stage].ID,
+			)
 			sr := *res.stage
 			outs := res.allArtifacts()
 			for i, na := range outs {
@@ -635,6 +640,13 @@ func (p *Pipeline) applyResult(ctx context.Context, t store.Task, run store.Stag
 	} else {
 		// 已 commit：被清除版本的記錄不在了，檔案也一併刪除。
 		for _, a := range purged {
+			invariant.Check(
+				ctx,
+				!a.Pinned && a.SupersededBy != "",
+				"pipeline.gc.purge_protected",
+				"磁碟 GC 不得刪除 pinned 或現行產出檔",
+				"artifact_id", a.ID, "pinned", a.Pinned, "superseded_by", a.SupersededBy,
+			)
 			p.discardArtifactFile(ctx, &store.NewArtifact{ID: a.ID, ItemID: a.ItemID, Kind: a.Kind, Path: a.Path})
 		}
 		if res.afterCommit != nil {

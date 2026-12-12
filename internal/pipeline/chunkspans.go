@@ -96,7 +96,7 @@ func (p *Pipeline) ItemChunks(ctx context.Context, itemID string, stages []strin
 	return out, nil
 }
 
-func chunkSpanStatus(chunk, task string) string {
+func chunkSpanStatus(chunk string, task store.TaskStatus) string {
 	switch chunk {
 	case store.ChunkDone:
 		return ChunkSpanDone
@@ -108,8 +108,11 @@ func chunkSpanStatus(chunk, task string) string {
 		return ChunkSpanRunning
 	case store.TaskFailed:
 		return ChunkSpanFailed
+	case store.TaskPending, store.TaskDone, store.TaskCancelled:
+		return ChunkSpanPending
+	default:
+		return ChunkSpanPending
 	}
-	return ChunkSpanPending
 }
 
 // chunkTime 依 plan_json 與輸入的字幕填入時間範圍（與目標語言）。讀不到時不填，不回傳錯誤。

@@ -28,32 +28,17 @@ func registerChapters(r *Registry, s *Scenario) {
 	r.Step(`the chapters of {string} are:`, s.chaptersAre)
 }
 
-// spbGate 讓 SponsorBlock 的句型只在 SPB 的場景（有 @SPB- 開頭的 tag）執行；其他領域的場景是 pending，
-// 等它們的切片實作（steps.md 4.13 開頭）。@SPB-R7 另外需要 note 步驟（NOTE 的切片），在那之前也是 pending。
+// spbGate 讓 SponsorBlock 的句型在 SPB、CHAP、FRM、NOTE 與 SRC-R20 場景放行。
 func (s *Scenario) spbGate() error {
-	// M3-S2：CHAP 的場景在 chapters 步驟實作之後也放行（CHAP 的 Background 用 SponsorBlock 的片段）。
-	if pipeline.StageAvailable(pipeline.StageChapters) && slices.ContainsFunc(s.tags, func(t string) bool { return strings.HasPrefix(t, "@CHAP-") }) {
-		return nil
+	for _, prefix := range []string{"@SPB-", "@CHAP-", "@FRM-", "@NOTE-"} {
+		if slices.ContainsFunc(s.tags, func(t string) bool { return strings.HasPrefix(t, prefix) }) {
+			return nil
+		}
 	}
-	// M3-S3：FRM 的場景也放行（FRM-R6 用 SponsorBlock 登記片段）。
-	if slices.ContainsFunc(s.tags, func(t string) bool { return strings.HasPrefix(t, "@FRM-") }) {
-		return nil
-	}
-	// M3-S4：NOTE 的場景也放行（NOTE-R2 用 SponsorBlock 的失敗）；SPB-R7 在 note 步驟實作之後通過下面的檢查。
-	if pipeline.StageAvailable(pipeline.StageNote) && slices.ContainsFunc(s.tags, func(t string) bool { return strings.HasPrefix(t, "@NOTE-") }) {
-		return nil
-	}
-	// SRC-10：SponsorBlock 的重新查詢（SRC-R20）也放行。
 	if slices.Contains(s.tags, "@SRC-R20") {
 		return nil
 	}
-	if !slices.ContainsFunc(s.tags, func(t string) bool { return strings.HasPrefix(t, "@SPB-") }) {
-		return fmt.Errorf("SponsorBlock 的句型只對 SPB 的場景實作（其他 M3 領域還沒有實作）：%w", godog.ErrPending)
-	}
-	if slices.Contains(s.tags, "@SPB-R7") && !pipeline.StageAvailable(pipeline.StageNote) {
-		return fmt.Errorf("SPB-R7 需要 note 步驟（還沒有實作）：%w", godog.ErrPending)
-	}
-	return nil
+	return fmt.Errorf("SponsorBlock 的句型不適用於此領域場景：%w", godog.ErrPending)
 }
 
 // sponsorBlockVideoID 把 yt: 代號轉成影片 ID；只接受 YouTube（steps.md 4.13）。

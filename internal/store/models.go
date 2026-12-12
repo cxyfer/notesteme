@@ -5,24 +5,34 @@ import (
 	"time"
 )
 
-// 步驟狀態（plan 第 5.3 節）。
+// StageStatus 是步驟狀態（plan 第 5.3 節）。
+type StageStatus string
+
 const (
-	StatusPending       = "pending"
-	StatusRunning       = "running"
-	StatusWaiting       = "waiting"
-	StatusAwaitingAgent = "awaiting_agent"
-	StatusBlocked       = "blocked"
-	StatusDone          = "done"
-	StatusSkipped       = "skipped"
-	StatusFailed        = "failed"
+	StatusPending       StageStatus = "pending"
+	StatusRunning       StageStatus = "running"
+	StatusWaiting       StageStatus = "waiting"
+	StatusAwaitingAgent StageStatus = "awaiting_agent"
+	StatusBlocked       StageStatus = "blocked"
+	StatusDone          StageStatus = "done"
+	StatusSkipped       StageStatus = "skipped"
+	StatusFailed        StageStatus = "failed"
 )
 
-// 任務狀態（ADR-0004）。
+// TaskStatus 是任務狀態（ADR-0004）。
+type TaskStatus string
+
+// TaskPriority 是任務優先序（PIPE-R9，數字越大越優先）。
+type TaskPriority int
+
+// ResourceClass 是佇列任務的資源類別（ADR-0004）。
+type ResourceClass string
+
 const (
-	TaskPending = "pending"
-	TaskLeased  = "leased"
-	TaskDone    = "done"
-	TaskFailed  = "failed"
+	TaskPending TaskStatus = "pending"
+	TaskLeased  TaskStatus = "leased"
+	TaskDone    TaskStatus = "done"
+	TaskFailed  TaskStatus = "failed"
 )
 
 // Item 是一部影音。
@@ -55,24 +65,28 @@ type Item struct {
 	// ContentSHA256 是本機檔案內容的 sha256（小寫十六進位）；還沒雜湊時為空。
 	ContentSHA256 string
 	// Origin 是新增的來源：OriginManual、OriginUpload 或 OriginInbox。
-	Origin string
+	Origin ItemOrigin
 	// SubscriptionID 是建立這部影音的訂閱（SUB-R13）；手動新增或訂閱已刪除時是空字串。
 	SubscriptionID string
 	// ReadState 是 ReadUnread（新增時的預設）或 ReadRead（LIB-R19）。
-	ReadState string
+	ReadState ReadState
 }
 
-// 影音的已讀狀態（items.read_state，LIB-R19）。
+// ReadState 是影音的已讀狀態（items.read_state，LIB-R19）。
+type ReadState string
+
 const (
-	ReadUnread = "unread"
-	ReadRead   = "read"
+	ReadUnread ReadState = "unread"
+	ReadRead   ReadState = "read"
 )
 
-// 影音新增的來源（items.origin）。
+// ItemOrigin 是影音新增的來源（items.origin）。
+type ItemOrigin string
+
 const (
-	OriginManual = "manual"
-	OriginUpload = "upload"
-	OriginInbox  = "inbox"
+	OriginManual ItemOrigin = "manual"
+	OriginUpload ItemOrigin = "upload"
+	OriginInbox  ItemOrigin = "inbox"
 )
 
 // NewItem 是新增影音所需的欄位。
@@ -91,7 +105,7 @@ type NewItem struct {
 	// SourcePath、ContentSHA256 只用於本機影音；Origin 空白時視為 OriginManual。
 	SourcePath    string
 	ContentSHA256 string
-	Origin        string
+	Origin        ItemOrigin
 }
 
 // ItemMeta 是 metadata 步驟取得的欄位。空字串與 nil 代表平台沒有提供，不覆蓋原有的值。
@@ -128,7 +142,7 @@ type StageRun struct {
 	Stage       string
 	Lang        string
 	Variant     string
-	Status      string
+	Status      StageStatus
 	BlockReason string
 	ResumeOn    string // blocked 時機器可讀的恢復條件，例如 cookie:bilibili；其他狀態為空
 	ErrorClass  string
@@ -151,7 +165,7 @@ type StageRun struct {
 type ExecutedRun struct {
 	ID          string
 	Stage       string
-	Status      string
+	Status      StageStatus
 	StartedAt   time.Time
 	FinishedAt  *time.Time
 	CacheKey    string
@@ -166,13 +180,13 @@ type NewStageRun struct {
 	Stage            string
 	Lang             string
 	Variant          string
-	Status           string
+	Status           StageStatus
 	ConfigSnapshotID string
 }
 
 // StageState 是步驟狀態與相關說明；每個欄位都會寫入（沒有設定的視為清除）。
 type StageState struct {
-	Status      string
+	Status      StageStatus
 	BlockReason string
 	ResumeOn    string // 只在 blocked 時寫入（格式見 errclass.Error.ResumeOn），其他狀態一律清空
 	ErrorClass  string
@@ -197,9 +211,9 @@ type Task struct {
 	StageRunID    string
 	Kind          string
 	Executor      string
-	ResourceClass string
-	State         string
-	Priority      int
+	ResourceClass ResourceClass
+	State         TaskStatus
+	Priority      TaskPriority
 	Payload       json.RawMessage
 	ChunkIndex    *int
 	LeaseToken    string
@@ -223,8 +237,8 @@ type NewTask struct {
 	StageRunID    string
 	Kind          string
 	Executor      string
-	ResourceClass string
-	Priority      int
+	ResourceClass ResourceClass
+	Priority      TaskPriority
 	Payload       json.RawMessage // 空代表 {}
 	// ChunkIndex 是 LLM 步驟的 chunk 編號（從 1 起算）；nil 代表不是 chunk 任務（ADR-0004）。
 	ChunkIndex  *int
@@ -243,7 +257,7 @@ type ClaimOptions struct {
 	// Executor 限定執行者（builtin、api、agent）。
 	Executor string
 	// ResourceClasses 限定資源類別；空代表全部。
-	ResourceClasses []string
+	ResourceClasses []ResourceClass
 	// Kinds 限定任務種類（步驟名稱，AGT 的 claim_tasks）；空代表全部。
 	Kinds []string
 	// AgingInterval 是等待多久優先度提高一級（PIPE-R9）。

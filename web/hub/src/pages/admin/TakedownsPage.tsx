@@ -46,7 +46,7 @@ function Takedowns() {
       api.post<"/api/v1/admin/takedowns/{id}/decision">(
         apiPath("/api/v1/admin/takedowns/{id}/decision", { id: td.id }),
         {
-          body: { decision: d, note: note.trim() || undefined },
+          body: note.trim() ? { decision: d, note: note.trim() } : { decision: d },
         },
       ),
     onSuccess: (_, { d }) => {

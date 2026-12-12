@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cxyfer/notesteme/internal/clock"
 )
 
 // 對 IdP 請求的限制（AUTH-R16）。
@@ -90,7 +92,7 @@ func New(cfg Config) (*Provider, error) {
 		return nil, errors.New("oidc: issuer 必須是 https 網址")
 	}
 	if cfg.Now == nil {
-		cfg.Now = time.Now
+		cfg.Now = (clock.Real{}).Now
 	}
 	c := &http.Client{}
 	if cfg.HTTP != nil {

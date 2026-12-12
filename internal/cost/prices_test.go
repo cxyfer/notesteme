@@ -24,7 +24,7 @@ func TestLookup(t *testing.T) {
 		{"groq", "whisper-large-v3-turbo", "token"},
 		{"other", "whisper-large-v3-turbo", "audio_hour"},
 	} {
-		if p, ok := Lookup(c[0], c[1], c[2]); ok {
+		if p, ok := Lookup(c[0], c[1], Unit(c[2])); ok {
 			t.Errorf("Lookup(%v) 應該查不到，得到 %+v", c, p)
 		}
 	}
@@ -53,5 +53,24 @@ func TestEstimateLLM(t *testing.T) {
 	}
 	if _, ok := EstimateLLM("p", "half", 10, 10); ok {
 		t.Error("只有輸入單價時不能估算")
+	}
+}
+
+func TestUnitValidation(t *testing.T) {
+	for _, u := range []Unit{UnitTokens, UnitCredit, UnitAudioHour, UnitInputMTok, UnitOutputMTok} {
+		if !u.Valid() {
+			t.Errorf("%q 應為合法計價單位", u)
+		}
+	}
+	if Unit("bogus").Valid() || Unit("").Valid() {
+		t.Error("未知單位不應通過 Valid()")
+	}
+	for _, u := range Units {
+		if !u.ValidPriceUnit() {
+			t.Errorf("Units 成員 %q 應通過 ValidPriceUnit()", u)
+		}
+	}
+	if UnitTokens.ValidPriceUnit() || Unit("bogus").ValidPriceUnit() {
+		t.Error("tokens 與未知單位不應通過 ValidPriceUnit()")
 	}
 }

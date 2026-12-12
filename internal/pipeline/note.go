@@ -423,7 +423,7 @@ func (p *Pipeline) noteTranslation(ctx context.Context, r *store.Repo, itemID, l
 // finishNoteMapsTx 在一個 note 的 chunk 寫回之後執行（finishChunkTx）：map-reduce 的 map 都有結果、只剩 reduce 時，
 // 建立 reduce 的任務；有 map 重試用盡時不送出 reduce，把它記成退回並組出結果（步驟以 permanent 失敗，NOTE-R3）。
 // 不是 map-reduce 或還有 map 沒有結果時 handled 為 false。
-func finishNoteMapsTx(ctx context.Context, tx *store.Repo, itemID string, run store.StageRun, priority, pending int) (wake, handled bool, err error) {
+func finishNoteMapsTx(ctx context.Context, tx *store.Repo, itemID string, run store.StageRun, priority queue.Priority, pending int) (wake, handled bool, err error) {
 	if pending != 1 {
 		return false, false, nil
 	}

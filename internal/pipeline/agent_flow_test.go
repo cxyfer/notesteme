@@ -61,15 +61,6 @@ func newAgentNoProviderRig(t *testing.T, agent map[string]any) (*rig, store.Item
 	return r, it
 }
 
-// kindPrompts 是 PromptResolver 的替身：prompt 的類型取自引用的前綴（translate-default 是 translate）。
-type kindPrompts struct{}
-
-func (kindPrompts) ResolvePrompt(_ context.Context, ref string) (ResolvedPrompt, error) {
-	id, _ := splitPromptRef(ref)
-	kind, _, _ := strings.Cut(id, "-")
-	return ResolvedPrompt{ID: id, Kind: kind, Version: 1, SHA256: "sha-" + id, Body: "照做。"}, nil
-}
-
 func claim(t *testing.T, r *rig, agent string, max int) []AgentTask {
 	t.Helper()
 	got, err := r.p.ClaimAgentTasks(context.Background(), agent, []string{StageCorrect}, max)
@@ -181,7 +172,7 @@ func TestAgentClaimIsAtomic(t *testing.T) {
 func TestAgentClaimLimits(t *testing.T) {
 	r, _, _ := newAgentFlowRig(t, nil, nil)
 	limit := 3
-	r.p.SetAgentLimit(func(string) int { return limit })
+	r.p.SetAgentLimit(func(queue.ResourceClass) int { return limit })
 	if got := claim(t, r, "a1", 10); len(got) != 3 {
 		t.Fatalf("第一次領取 %d 個，預期 3（llm 上限）", len(got))
 	}
@@ -193,7 +184,7 @@ func TestAgentClaimLimits(t *testing.T) {
 	}
 
 	r2, _, _ := newAgentFlowRig(t, nil, nil)
-	r2.p.SetAgentLimit(func(string) int { return 0 })
+	r2.p.SetAgentLimit(func(queue.ResourceClass) int { return 0 })
 	if got := claim(t, r2, "a1", 10); len(got) != 0 {
 		t.Errorf("暫停時領到 %d 個，預期 0", len(got))
 	}

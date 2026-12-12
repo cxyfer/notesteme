@@ -16,8 +16,8 @@ import (
 const ExecutorAgent = "agent"
 
 // CountAgentHeld 回傳 owner 目前持有、資源類別為 class 的 Agent 任務數。
-func (r *Repo) CountAgentHeld(ctx context.Context, owner, class string) (int, error) {
-	n, err := r.q.CountAgentHeld(ctx, sqlcdb.CountAgentHeldParams{Owner: owner, ResourceClass: class})
+func (r *Repo) CountAgentHeld(ctx context.Context, owner string, class ResourceClass) (int, error) {
+	n, err := r.q.CountAgentHeld(ctx, sqlcdb.CountAgentHeldParams{Owner: owner, ResourceClass: string(class)})
 	return int(n), err
 }
 
@@ -96,8 +96,8 @@ func (r *Repo) SwitchAgentTasksToBuiltin(ctx context.Context, stageRunID string)
 }
 
 // CountRunTasks 回傳 stage run 中 executor、state 相符的任務數。
-func (r *Repo) CountRunTasks(ctx context.Context, stageRunID, executor, state string) (int, error) {
-	n, err := r.q.CountRunTasks(ctx, sqlcdb.CountRunTasksParams{StageRunID: stageRunID, Executor: executor, State: state})
+func (r *Repo) CountRunTasks(ctx context.Context, stageRunID, executor string, state TaskStatus) (int, error) {
+	n, err := r.q.CountRunTasks(ctx, sqlcdb.CountRunTasksParams{StageRunID: stageRunID, Executor: executor, State: string(state)})
 	return int(n), err
 }
 

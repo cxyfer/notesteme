@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cxyfer/notesteme/internal/bundle"
+	"github.com/cxyfer/notesteme/internal/bundleops"
 	"github.com/cxyfer/notesteme/internal/hubshare"
 	"github.com/cxyfer/notesteme/internal/store"
 )
@@ -133,7 +134,7 @@ func ptrTo[T any](v T) *T { return &v }
 // 否則分享時會略過「需要登入的字幕」檢查（HSHR-R4），還會帶上偽造的 hub_origin。
 func TestImportedHubExecutorIsNotTrusted(t *testing.T) {
 	forged := `{"executor":"hub","source":"bilibili-ai","cookie_required":true,"hub_origin":{"version_id":"forged","sha256":"` + strings.Repeat("a", 64) + `"}}`
-	out, err := importProvenance(json.RawMessage(forged), bundle.CreatedBy{InstanceID: "i", AppVersion: "v"}, "s", bundleTestNow)
+	out, err := bundleops.ImportProvenance(json.RawMessage(forged), bundle.CreatedBy{InstanceID: "i", AppVersion: "v"}, "s", bundleTestNow)
 	if err != nil {
 		t.Fatal(err)
 	}

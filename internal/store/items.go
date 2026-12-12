@@ -36,10 +36,10 @@ func itemFromRow(row sqlcdb.Item) Item {
 
 		SourcePath:    row.SourcePath,
 		ContentSHA256: row.ContentSha256,
-		Origin:        row.Origin,
+		Origin:        ItemOrigin(row.Origin),
 
 		SubscriptionID: deref(row.SubscriptionID),
-		ReadState:      row.ReadState,
+		ReadState:      ReadState(row.ReadState),
 	}
 	if row.DurationS != nil {
 		d := int(*row.DurationS)
@@ -86,7 +86,7 @@ func (r *Repo) insertItemIfAbsent(ctx context.Context, n NewItem) (it Item, crea
 		Url:            n.URL,
 		SourcePath:     n.SourcePath,
 		ContentSha256:  n.ContentSHA256,
-		Origin:         origin,
+		Origin:         string(origin),
 		CreatedAt:      r.nowMs(),
 	})
 	if err != nil {

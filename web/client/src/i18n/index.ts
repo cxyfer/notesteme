@@ -30,12 +30,16 @@ export function matchLanguage(tag: string): Language | undefined {
   return "zh-Hant";
 }
 
+export function isLanguage(v: string | null | undefined): v is Language {
+  return v === "zh-Hant" || v === "zh-Hans" || v === "en";
+}
+
 /** 決定初始語言：使用者選過的 > 瀏覽器偏好 > 繁中。 */
 export function detectLanguage(
   stored: string | null = readStored(),
   preferred: readonly string[] = typeof navigator === "undefined" ? [] : navigator.languages,
 ): Language {
-  if (stored && (LANGUAGES as readonly string[]).includes(stored)) return stored as Language;
+  if (isLanguage(stored)) return stored;
   for (const tag of preferred) {
     const m = matchLanguage(tag);
     if (m) return m;
@@ -62,7 +66,7 @@ export function setLanguage(lang: Language): Promise<unknown> {
 
 export function currentLanguage(): Language {
   const l = i18next.resolvedLanguage ?? i18next.language;
-  return (LANGUAGES as readonly string[]).includes(l) ? (l as Language) : DEFAULT_LANGUAGE;
+  return isLanguage(l) ? l : DEFAULT_LANGUAGE;
 }
 
 // 中文與英數之間加半形空格（repo 慣例）：只看值在模板交界的那一側，不改值的內文

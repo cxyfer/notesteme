@@ -11,7 +11,6 @@ import (
 	"github.com/cxyfer/notesteme/internal/digest"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/source"
-	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/validate"
 )
 
@@ -152,7 +151,7 @@ func continueCode(err error) (string, error) {
 	switch {
 	case err == nil:
 		return "", nil
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, pipeline.ErrNotFound):
 		return CodeNotFound, nil
 	case errors.Is(err, pipeline.ErrInTrash):
 		return CodeInTrash, nil

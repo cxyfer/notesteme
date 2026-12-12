@@ -9,35 +9,37 @@ import (
 )
 
 func TestPlanTargets(t *testing.T) {
-	type want = TargetPlan
+	w := func(lang string, kind TargetKind, table zhconv.Table) TargetPlan {
+		return TargetPlan{Lang: lang, Kind: kind, Table: table}
+	}
 	cases := []struct {
 		name     string
 		source   string
 		lang     Language
-		expected []want
+		expected []TargetPlan
 	}{
 		{"簡體 → 台灣繁體", "zh-Hans", Language{Targets: []string{"zh-Hant-TW"}, VariantStrategy: "convert"},
-			[]want{{"zh-Hant-TW", TargetConvert, zhconv.S2TWP}}},
+			[]TargetPlan{w("zh-Hant-TW", TargetConvert, zhconv.S2TWP)}},
 		{"strategy 空字串視為 convert", "zh-Hans", Language{Targets: []string{"zh-Hant-HK"}},
-			[]want{{"zh-Hant-HK", TargetConvert, zhconv.S2HK}}},
+			[]TargetPlan{w("zh-Hant-HK", TargetConvert, zhconv.S2HK)}},
 		{"localize 的前置轉換不做詞彙轉換", "zh-Hans", Language{Targets: []string{"zh-Hant-TW"}, VariantStrategy: "localize"},
-			[]want{{"zh-Hant-TW", TargetLocalize, zhconv.S2TW}}},
+			[]TargetPlan{w("zh-Hant-TW", TargetLocalize, zhconv.S2TW)}},
 		{"繁體 → 簡體", "zh-Hant", Language{Targets: []string{"zh-Hans"}, VariantStrategy: "convert"},
-			[]want{{"zh-Hans", TargetConvert, zhconv.T2S}}},
+			[]TargetPlan{w("zh-Hans", TargetConvert, zhconv.T2S)}},
 		{"相同與去重（順序不變）", "zh-Hans", Language{Targets: []string{"zh-Hans", "zh-Hant-TW", "zh_hant_tw", "zh-Hant-HK"}},
-			[]want{{"zh-Hans", TargetSame, ""}, {"zh-Hant-TW", TargetConvert, zhconv.S2TWP}, {"zh-Hant-HK", TargetConvert, zhconv.S2HK}}},
+			[]TargetPlan{w("zh-Hans", TargetSame, ""), w("zh-Hant-TW", TargetConvert, zhconv.S2TWP), w("zh-Hant-HK", TargetConvert, zhconv.S2HK)}},
 		{"只差字形而沒有轉換表視為相同", "zh-Hant-TW", Language{Targets: []string{"zh-Hant"}},
-			[]want{{"zh-Hant", TargetSame, ""}}},
+			[]TargetPlan{w("zh-Hant", TargetSame, "")}},
 		{"非中文需要翻譯", "zh-Hans", Language{Targets: []string{"en", "zh-Hant-TW"}},
-			[]want{{"en", TargetTranslate, ""}, {"zh-Hant-TW", TargetConvert, zhconv.S2TWP}}},
+			[]TargetPlan{w("en", TargetTranslate, ""), w("zh-Hant-TW", TargetConvert, zhconv.S2TWP)}},
 		{"英文 → 中文需要翻譯", "en", Language{Targets: []string{"zh-Hant-TW"}},
-			[]want{{"zh-Hant-TW", TargetTranslate, ""}}},
+			[]TargetPlan{w("zh-Hant-TW", TargetTranslate, "")}},
 		{"原文是 zh：字形不明需要翻譯", "zh", Language{Targets: []string{"zh-Hant-TW"}},
-			[]want{{"zh-Hant-TW", TargetTranslate, ""}}},
+			[]TargetPlan{w("zh-Hant-TW", TargetTranslate, "")}},
 		{"原文是 zh 而目標也是 zh：相同", "zh", Language{Targets: []string{"zh"}},
-			[]want{{"zh", TargetSame, ""}}},
+			[]TargetPlan{w("zh", TargetSame, "")}},
 		{"原文語言不明", "", Language{Targets: []string{"zh-Hant-TW"}},
-			[]want{{"zh-Hant-TW", TargetTranslate, ""}}},
+			[]TargetPlan{w("zh-Hant-TW", TargetTranslate, "")}},
 	}
 	for _, c := range cases {
 		got := PlanTargets(c.source, c.lang)
@@ -103,7 +105,7 @@ func TestTranslateInputFollowsStageRuns(t *testing.T) {
 	}
 	// n1 → s1 → c1 依序產生；從 normalize 重跑時 n1 被快取還原（仍排在最前面），下游兩步 skipped。
 	arts := []store.Artifact{mk("n1", "normalized"), mk("s1", "segmented"), mk("c1", "corrected")}
-	run := func(status string) store.StageRun { return store.StageRun{Status: status} }
+	run := func(status store.StageStatus) store.StageRun { return store.StageRun{Status: status} }
 	for _, tt := range []struct {
 		name   string
 		latest map[string]store.StageRun
@@ -132,7 +134,7 @@ func TestTranslateInputRejectsStaleNormalizedAndRerunFrom(t *testing.T) {
 	mk := func(id, variant string) store.Artifact {
 		return store.Artifact{ID: id, Kind: "transcript", Variant: variant}
 	}
-	run := func(status string) store.StageRun { return store.StageRun{Status: status} }
+	run := func(status store.StageStatus) store.StageRun { return store.StageRun{Status: status} }
 	arts := []store.Artifact{mk("n1", "normalized")}
 	if _, ok := translateInput(arts, map[string]store.StageRun{StageNormalize: run("pending")}, ""); ok {
 		t.Error("normalize 是 pending：舊的 normalized 不採用")

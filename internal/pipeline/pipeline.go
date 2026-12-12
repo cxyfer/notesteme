@@ -16,11 +16,13 @@ import (
 	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/cost"
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/hubclient"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/media"
 	"github.com/cxyfer/notesteme/internal/notify"
 	"github.com/cxyfer/notesteme/internal/pathguard"
+	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source/bilibili"
 	"github.com/cxyfer/notesteme/internal/source/cmdasr"
 	"github.com/cxyfer/notesteme/internal/source/groq"
@@ -207,7 +209,7 @@ type Pipeline struct {
 	uploadHolds uploadHolds
 
 	// estimates 限制估價同時進行的 Probe 數（跨請求共用）。
-	estimates estimateLimiter
+	estimates estimate.Limiter
 
 	// previewSlots 限制每個 Pipeline 實例同時進行的樣式預覽（ffmpeg）數量；previewCache 快取無影片的合成畫布預覽。
 	previewSlots chan struct{}
@@ -232,7 +234,7 @@ type Pipeline struct {
 	sponsor     SponsorBlockLookup
 	sponsorBase string
 	// agentLimit 回傳資源類別的並行上限，Agent 領取時用（AGT-R2）；nil 時用 queue.DefaultLimit。
-	agentLimit func(class string) int
+	agentLimit func(class queue.ResourceClass) int
 	// notify 見 Deps.Notify。
 	notify *notify.Outbox
 	// cost 見 Deps.Cost。

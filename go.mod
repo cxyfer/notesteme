@@ -2,7 +2,7 @@ module github.com/cxyfer/notesteme
 
 go 1.25.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 // web/client 的 npm 套件可能附帶 .go 檔；不讓 ./... 掃到它們（ADR-0008）。
 ignore ./web/client/node_modules
@@ -24,6 +24,7 @@ require (
 	golang.org/x/term v0.35.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.39.1
+	pgregory.net/rapid v1.3.0
 )
 
 require (

@@ -17,11 +17,11 @@ const RerunDialog = lazy(() =>
 
 export interface LibraryEntry {
   /** 影音 ID（送出之後才知道）或 ref（估價） */
-  id?: string;
-  ref?: string;
+  id?: string | undefined;
+  ref?: string | undefined;
   title: string;
-  lang?: string;
-  inTrash?: boolean;
+  lang?: string | undefined;
+  inTrash?: boolean | undefined;
 }
 
 export function AlreadyInLibrary({

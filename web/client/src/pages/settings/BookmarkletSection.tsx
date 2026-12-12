@@ -7,7 +7,7 @@ import { useEffect, useRef, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { bookmarkletCode } from "../../add/entry";
-import { Panel } from "./shared";
+import { Panel } from "../../lib/settingsShared";
 
 export function BookmarkletSection() {
   const { t } = useTranslation();

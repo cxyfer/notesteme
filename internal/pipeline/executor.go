@@ -6,53 +6,18 @@ import (
 
 	"github.com/cxyfer/notesteme/internal/langtag"
 	"github.com/cxyfer/notesteme/internal/output"
+	"github.com/cxyfer/notesteme/internal/profile"
 	"github.com/cxyfer/notesteme/internal/queue"
 	"github.com/cxyfer/notesteme/internal/source"
 	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/subtitle"
 )
 
-// StageContext 是解析步驟執行方式時需要的影音資訊；由呼叫端從資料庫取得，ResolveExecutor 仍是純函式。
-type StageContext struct {
-	// SourceLang 是 translate 輸入字幕的語言（見 translateInput），不是 items.original_lang：
-	// NRM-R7、OUT 的場景中兩者可能不同。還沒有字幕時退回 items.original_lang；中文沒有 script 時已用字元補上。
-	// 空字串代表不知道原文語言：每個目標都需要翻譯（TargetTranslate）。
-	SourceLang string
-	// ManualCaptions 為 true 時，影音採用的字幕來源是人工字幕（kind manual）：segment 預設略過（SEG-R1）。
-	ManualCaptions bool
-	// Platform 是影音的平台（items.platform）；sponsorblock 只對 YouTube 執行（SPB-R1）。
-	// 空字串代表不知道（例如 Handle 在沒有記錄 executor 時的解析），視為可以執行。
-	Platform string
-	// PlatformChapters 是 metadata 取得的平台章節數；2 個以上時 chapters 直接採用（CHAP-R1）。
-	PlatformChapters int
-	// AudioOnly 為 true 時影音沒有影像串流（Podcast、只有音訊的本機檔案）：frames 略過（audio_only，FRM-R1）。
-	AudioOnly bool
-	// FramesUnsupported 為 true 時，已關聯的媒體平台不支援擷取關鍵畫面（例如 Bilibili）：frames 略過（not_applicable）。
-	FramesUnsupported bool
-}
-
-// StageResolution 是步驟在一份生效設定下的執行方式。
-// （和網址辨識的 Resolution 不同；契約原本叫 Resolution，與 resolve.go 的型別同名，所以加上 Stage 前綴。）
-type StageResolution struct {
-	Stage    string
-	Executor string // ExecutorLocal、API、Agent、Off、OpenCC
-	Provider string
-	Model    string
-	Prompt   string
-	// Skip 為 true 時，這個步驟不建任務、不呼叫任何東西，前進到它時直接標成 skipped（原因是 Reason）。
-	Skip   bool
-	Reason string // Skip 時為 Skip* 常數其中之一
-	// Wanted 只在 translate 有值：這份設定要求產生譯文的目標語言（正規化後，不含與原文相同的）。
-	// translate 被略過時，不在其中的現行 translated 產出要撤下（applyChain）。
-	Wanted []string
-	// Chunks 是重跑時只重新送出的 chunk（POST /rerun 的 chunks，LLM-R8）；只用於重跑的起點步驟。
-	Chunks []int
-	// ReuseCandidates 是重跑 frames 時的 reuse_candidates（FRM-R13）；只用於重跑的起點步驟。
-	ReuseCandidates bool
-	// Vaults 只在 publish 有值：outputs 中 target 為 vault 的 vault ID（依出現順序、不重複）。
-	// applyChain 依 vault 的 adapter 決定資源類別（有 git vault 時 download，ADR-0020 第 3 點）。
-	Vaults []string
-}
+// StageContext 與 StageResolution 沿用 internal/profile 的型別定義。
+type (
+	StageContext    = profile.StageContext
+	StageResolution = profile.StageResolution
+)
 
 // ResolveExecutor 依步驟與生效設定決定執行方式。純函式：不讀 DB、不讀時鐘。
 //   - metadata、transcript、normalize：local。
@@ -122,7 +87,7 @@ func resolveExecutor(eff Effective, stage string, sc StageContext) (StageResolut
 			}
 		case cfg.Executor == ExecutorAPI && (cfg.Provider == "" || cfg.Model == ""):
 			res.Skip, res.Reason = true, SkipNotConfigured
-		case stage == StageSegment && sc.ManualCaptions && eff.segmentOnManual() != OnManualRun:
+		case stage == StageSegment && sc.ManualCaptions && eff.SegmentOnManual() != OnManualRun:
 			res.Skip, res.Reason = true, SkipManualCaptions
 		}
 		return res, nil
@@ -251,7 +216,7 @@ func planChainFor(eff Effective, from, until string, sc StageContext, has func(s
 		if err != nil {
 			return nil, err
 		}
-		if gatedStage(stage) && !res.Skip && !stageImplemented(stage, res.Executor) && !geminiNoteRes(eff, stage, res.Executor) {
+		if !res.Skip && stage == StageFrames && res.Executor == ExecutorAgent {
 			res.Skip, res.Reason = true, SkipNotImplemented
 		}
 		chain = append(chain, res)
@@ -295,32 +260,17 @@ func stageImplemented(stage, executor string) bool {
 	return false
 }
 
-// StageAvailable 回報步驟是否有任何 executor 已經實作（給驗收 harness 判斷 M3 的步驟該不該 pending，
-// 比照 source.Implemented；steps.md 4.13 的語意補充）。不認識的步驟回傳 false。
-func StageAvailable(stage string) bool {
-	if !ValidStage(stage) {
-		return false
-	}
-	if stage == StageSponsorBlock {
-		return stageImplemented(stage, ExecutorLocal)
-	}
-	if ex := StageExecutors(stage); ex != nil {
-		return slices.ContainsFunc(ex, func(e string) bool { return e != ExecutorOff && stageImplemented(stage, e) })
-	}
-	return stageImplemented(stage, ExecutorLocal)
-}
-
 // skippedState 是前進時略過的步驟的狀態：原因寫在 block_reason，沒有 message 與 actions。
 // 不帶 message 是因為 pickAttentionStage 找第一個「不是 done 而且有 message」的步驟，
 // skipped 一帶 message 就會蓋掉 done 步驟上的提醒（SRC-R15）。
 func skippedState(reason string) store.StageState {
-	return store.StageState{Status: store.StatusSkipped, BlockReason: reason}
+	return store.StageSkipped(reason)
 }
 
 // applyChain 依 chain 處理剛建立或剛前進到的步驟：記錄解析後的 executor 與 impl_version，
 // 略過的寫成 skipped（原因在 block_reason），要執行的替它建立任務。runs 是各步驟要寫入的 stage run。
 // 回傳是否建立了任務（呼叫端要喚醒 worker）。在呼叫端的交易內執行。
-func (p *Pipeline) applyChain(ctx context.Context, r *store.Repo, itemID string, chain []StageResolution, runs map[string]store.StageRun, priority int, transcriptASR bool) (created bool, err error) {
+func (p *Pipeline) applyChain(ctx context.Context, r *store.Repo, itemID string, chain []StageResolution, runs map[string]store.StageRun, priority queue.Priority, transcriptASR bool) (created bool, err error) {
 	for _, res := range chain {
 		run, ok := runs[res.Stage]
 		if !ok {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cxyfer/notesteme/internal/cost"
+	"github.com/cxyfer/notesteme/internal/estimate"
 	"github.com/cxyfer/notesteme/internal/llm"
 	"github.com/cxyfer/notesteme/internal/store"
 )
@@ -39,8 +40,8 @@ func TestEstimateLLMFromDuration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := 600 * estimateDataTokensPerSecond // 3600
-	chunks := 4                               // ceil(3600 / 1000)
+	data := 600 * estimate.DataTokensPerSecond // 3600
+	chunks := 4                                // ceil(3600 / 1000)
 	in := data + chunks*(llm.EstimateText(it.Title)+llm.EstimateText(pr.Body))
 	want, priced, err := c.svc.Estimate(ctx, c.st.Read(), cost.Call{Stage: StageCorrect, Provider: "anthropic", Model: "m", InputTokens: in, Output: (data*12 + 9) / 10, CustomBase: c.p.customBase("anthropic")})
 	if err != nil || !priced || want <= 0 {
@@ -119,13 +120,13 @@ func TestEstimateLLMUsesControlledEstimatePerChunk(t *testing.T) {
 // translate 依需要 LLM 的目標數計費：OpenCC 轉換與相同語言不算。
 func TestLLMTargets(t *testing.T) {
 	eff := Effective{"language": map[string]any{"targets": []any{"en", "ja", "zh-Hant-TW", "fr"}}}
-	if n := llmTargets(eff, StageContext{SourceLang: "en"}); n != 3 {
+	if n := estimate.LLMTargets(eff, StageContext{SourceLang: "en"}); n != 3 {
 		t.Errorf("en → [en ja zh-Hant-TW fr] = %d，預期 3", n)
 	}
-	if n := llmTargets(eff, StageContext{SourceLang: "zh-Hans"}); n < 3 {
+	if n := estimate.LLMTargets(eff, StageContext{SourceLang: "zh-Hans"}); n < 3 {
 		t.Errorf("zh-Hans → … = %d，預期至少 3（en、ja、fr）", n)
 	}
-	if n := llmTargets(Effective{"language": map[string]any{"targets": []any{"en"}}}, StageContext{SourceLang: "en"}); n != 0 {
+	if n := estimate.LLMTargets(Effective{"language": map[string]any{"targets": []any{"en"}}}, StageContext{SourceLang: "en"}); n != 0 {
 		t.Errorf("相同語言 = %d，預期 0", n)
 	}
 }
@@ -147,8 +148,8 @@ func TestBetterEstimate(t *testing.T) {
 	}
 	// 刪掉單價：無法估算，回 nil。
 	err = c.st.Tx(ctx, func(r *store.Repo) error {
-		for _, unit := range []string{cost.UnitInputMTok, cost.UnitOutputMTok} {
-			if err := c.svc.DeletePrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit}); err != nil {
+		for _, unit := range []cost.Unit{cost.UnitInputMTok, cost.UnitOutputMTok} {
+			if err := c.svc.DeletePrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit)}); err != nil {
 				return err
 			}
 		}

@@ -6,10 +6,14 @@ export type Theme = (typeof THEMES)[number];
 
 const STORAGE_KEY = "notesteme.theme";
 
+export function isTheme(v: string | null): v is Theme {
+  return v === "system" || v === "light" || v === "dark";
+}
+
 export function readTheme(): Theme {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
-    return (THEMES as readonly string[]).includes(v ?? "") ? (v as Theme) : "system";
+    return isTheme(v) ? v : "system";
   } catch {
     return "system";
   }

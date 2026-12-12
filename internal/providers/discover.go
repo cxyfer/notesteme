@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cxyfer/notesteme/internal/clock"
 	"github.com/cxyfer/notesteme/internal/config"
 	"github.com/cxyfer/notesteme/internal/errclass"
 	"github.com/cxyfer/notesteme/internal/llm"
@@ -70,7 +71,7 @@ func (c *Catalog) acquireDiscoverSlot(ctx context.Context, sourceID string) (fun
 func (c *Catalog) DiscoverModels(ctx context.Context, req DiscoverRequest) (DiscoverResult, error) {
 	now := c.Now
 	if now == nil {
-		now = time.Now
+		now = (clock.Real{}).Now
 	}
 
 	kind := strings.TrimSpace(req.Kind)

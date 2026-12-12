@@ -507,6 +507,20 @@ func FuzzManifest(f *testing.F) {
 	f.Add(mj(f, manifest(nil)))
 	f.Add([]byte(`{"bundle_version":0,"item":{}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		_, _ = parseManifest(data, Options{InstanceIDOptional: true})
+		m, err := parseManifest(data, Options{InstanceIDOptional: true})
+		if err != nil {
+			return
+		}
+		if m.BundleVersion != 0 {
+			t.Fatalf("BundleVersion = %d，預期 0", m.BundleVersion)
+		}
+		if m.Item.Platform == "" || m.Item.ExternalID == "" {
+			t.Fatalf("合法 manifest 不可缺 platform／external_id：%+v", m.Item)
+		}
+		for _, fl := range m.Files {
+			if fl.Path == "" || strings.HasPrefix(fl.Path, "/") || strings.Contains(fl.Path, "..") {
+				t.Fatalf("manifest 含不安全檔案路徑：%q", fl.Path)
+			}
+		}
 	})
 }

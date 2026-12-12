@@ -93,6 +93,8 @@ func Message(v Verdict, client, server string) string {
 		return fmt.Sprintf("CLI 版本太舊（CLI %s，serve %s），請升級 CLI。", client, server)
 	case ServerTooOld:
 		return fmt.Sprintf("serve 版本太舊（serve %s，CLI %s），請升級 serve，或換成 %s 版的 CLI。", server, client, MajorMinor(server))
+	case Compatible:
+		return ""
 	}
 	return ""
 }

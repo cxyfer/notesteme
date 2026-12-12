@@ -27,7 +27,7 @@ type prfBatchConfig struct {
 	batch    *prfLLM
 	chunk    map[string]any
 	retries  int
-	priority int
+	priority queue.Priority
 	sources  []string
 	drafts   []string
 	api      func(*fakeBatchAPI)
@@ -52,8 +52,8 @@ func newPrfBatchRig(t *testing.T, c prfBatchConfig) *prfBatchRig {
 	t.Cleanup(func() { _ = st.Close() })
 	svc := cost.New(clk, nil, cost.Options{})
 	err = st.Tx(ctx, func(r *store.Repo) error {
-		for unit, usd := range map[string]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
-			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit, "usd_per_unit": usd}); err != nil {
+		for unit, usd := range map[cost.Unit]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
+			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit), "usd_per_unit": usd}); err != nil {
 				return err
 			}
 		}
@@ -198,7 +198,7 @@ func TestBatchProofreadSubmitAndComplete(t *testing.T) {
 		t.Fatalf("帳本筆數 = %d reserved=%v", len(rows), b.reserved())
 	}
 	for _, r := range rows {
-		if r.Stage != StageProofread || r.State != store.CostActual || r.Outcome != cost.OutcomeOK || r.USD != 0.005 ||
+		if r.Stage != StageProofread || r.State != store.CostActual || cost.Outcome(r.Outcome) != cost.OutcomeOK || r.USD != 0.005 ||
 			!strings.Contains(r.UnitPriceJSON, `"batch":true`) || !strings.Contains(r.UnitPriceJSON, `"batch_discount":0.5`) {
 			t.Errorf("半價結算紀錄不符 = %+v", r)
 		}

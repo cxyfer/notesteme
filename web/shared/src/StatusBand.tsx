@@ -51,7 +51,7 @@ export interface StatusBandStage {
    * 依時間範圍的細分；省略時整條同一個狀態。
    * 需要 durationS，換算成百分比；超出 [0, durationS] 的部分會被裁掉。
    */
-  segments?: readonly BandSegment[];
+  segments?: readonly BandSegment[] | undefined;
 }
 
 export interface StatusBandProps {
@@ -59,53 +59,53 @@ export interface StatusBandProps {
   /** 整條帶子的文字摘要（role="img" 的 aria-label），例如「字幕完成，校正 9/16 段，翻譯未開始」 */
   label: string;
   /** 影音長度（秒）；畫 segments 時需要。null／undefined 時 segments 被忽略，整條用 stage.status */
-  durationS?: number | null;
+  durationS?: number | null | undefined;
   /** compact：媒體庫的列（role="img"）；full：詳情頁頂部（role="slider"，需要 durationS 與 formatTime） */
-  variant?: "compact" | "full";
+  variant?: "compact" | "full" | undefined;
   /** 底軌上的內容（說話密度、章節）；省略時畫一條點狀基線，代表還不知道說話密度 */
   track?: ReactNode;
-  className?: string;
+  className?: string | undefined;
   /**
    * full：點擊、方向鍵移動播放頭時呼叫（秒，已限制在 [0, durationS]）。
    * compact：點擊帶子時呼叫（點擊位置的比例 × durationS；鍵盤按下時是 0）；需要 durationS 與 seekLabel，
    * 沒有長度時不提供點擊。
    */
-  onSeek?: (seconds: number) => void;
+  onSeek?: ((seconds: number) => void) | undefined;
   /** compact 有 onSeek 時，疊在帶子上的按鈕的 aria-label（例如「打開『…』並定位到點擊的時間」） */
-  seekLabel?: string;
+  seekLabel?: string | undefined;
   /** compact 的按鈕的 tabIndex（列表的 roving focus 用） */
-  seekTabIndex?: number;
+  seekTabIndex?: number | undefined;
   // ---- 以下只用在 full ----
   /** 播放頭的位置（秒） */
-  position?: number;
+  position?: number | undefined;
   /** 時間碼的格式（呼叫端提供，web/shared 不依賴 i18n）；刻度、aria-valuetext、hover 都用它 */
-  formatTime?: (seconds: number) => string;
+  formatTime?: ((seconds: number) => string) | undefined;
   /** hover 時顯示在時間碼下方的說明（例如那個時間點的字幕句）；回傳空字串時不顯示 */
-  describeTime?: (seconds: number) => string;
+  describeTime?: ((seconds: number) => string) | undefined;
   /** describeTime 的內容語言（例如字幕的語言），設在說明元素的 lang（NFR-I18N-3） */
-  describeLang?: string;
+  describeLang?: string | undefined;
   /** ←／→ 移動的秒數，預設 5（design-language.md §6.1）；PageUp／PageDown 是它的 6 倍 */
-  stepS?: number;
+  stepS?: number | undefined;
   /** full 的 aria-valuetext 前後的文字，例如「播放位置 01:05」；省略時只有時間碼 */
-  valueText?: (formatted: string) => string;
+  valueText?: ((formatted: string) => string) | undefined;
   /** hover 時顯示在時間碼下方、describeTime 之前的章節名稱；回傳空字串時不顯示 */
-  chapterAt?: (seconds: number) => string;
+  chapterAt?: ((seconds: number) => string) | undefined;
   /** Shift + ←／→ 時呼叫（例如跳到上一個或下一個章節）；省略時 Shift + 方向鍵和沒有 Shift 相同 */
-  onShiftStep?: (dir: -1 | 1) => void;
+  onShiftStep?: ((dir: -1 | 1) => void) | undefined;
   /**
    * 在底軌上拖曳選取時間範圍後呼叫（秒，from < to）。省略時不能拖曳選取。
    * 移動不到 DRAG_MIN_PX 的拖曳仍是點擊；選取結束的那次 click 不會移動播放頭。
    */
-  onSelectRange?: (from: number, to: number) => void;
+  onSelectRange?: ((from: number, to: number) => void) | undefined;
   /** 目前選取的範圍（秒），畫在底軌上；null／undefined 時不畫 */
-  selection?: { from: number; to: number } | null;
+  selection?: { from: number; to: number } | null | undefined;
   /** slider 的 aria-describedby：底軌上裝飾圖層（說話密度、處理範圍、畫面）的文字版本 */
-  describedBy?: string;
+  describedBy?: string | undefined;
   /**
    * 畫面圖層（§6.1）：候選畫面是底軌下方的細刻度，選中的畫面是底軌上方的三角。都是裝飾（slider 的子元素），
    * 不另外加可聚焦的元素；指標在選中畫面的 MARK_SNAP_PX 內時，hover 顯示它的時間與 label，點擊跳到它的時間。
    */
-  marks?: readonly BandMark[];
+  marks?: readonly BandMark[] | undefined;
 }
 
 /** 時間帶上的一個畫面（秒） */

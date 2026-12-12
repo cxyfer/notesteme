@@ -210,6 +210,7 @@ func (c *Client) record(ctx context.Context, failed bool, use cookieUse) {
 		c.Calls.CookieOK(ctx, Platform)
 	case cookieFailed, cookieExpired:
 		c.Calls.CookieFailed(ctx, Platform, use == cookieExpired)
+	case cookieNotUsed:
 	}
 }
 

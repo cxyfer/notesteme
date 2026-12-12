@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { Button, ErrorCallout, TextField, useToast } from "../../components";
 import { currentLanguage, LANGUAGE_NAMES, LANGUAGES, setLanguage, type Language } from "../../i18n";
-import { Loading, Panel, SaveError, useSettingsSection } from "./shared";
+import { Loading, Panel, SaveError, useSettingsSection } from "../../lib/settingsShared";
 
 interface Rule {
   lang: string;
@@ -34,10 +34,12 @@ function toForm(v: Record<string, unknown>): LanguageForm {
   const list = (x: unknown) =>
     Array.isArray(x) ? x.filter((e): e is string => typeof e === "string") : [];
   const rules = Array.isArray(v.caption_priority)
-    ? (v.caption_priority as unknown[]).flatMap((r): Rule[] => {
-        const o = r as { lang?: unknown; kind?: unknown };
-        return typeof o.lang === "string" && (o.kind === "manual" || o.kind === "auto")
-          ? [{ lang: o.lang, kind: o.kind } satisfies Rule]
+    ? v.caption_priority.flatMap((r): Rule[] => {
+        if (typeof r !== "object" || r === null) return [];
+        const lang = "lang" in r ? r.lang : undefined;
+        const kind = "kind" in r ? r.kind : undefined;
+        return typeof lang === "string" && (kind === "manual" || kind === "auto")
+          ? [{ lang, kind } satisfies Rule]
           : [];
       })
     : [];

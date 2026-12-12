@@ -20,7 +20,7 @@ const (
 )
 
 // TaskWaiting 是等待 batch 結果的任務狀態（BATCH-R3）：不會被領取，也不屬於租約回收的範圍（BATCH-R10）。
-const TaskWaiting = "waiting"
+const TaskWaiting TaskStatus = "waiting"
 
 // BatchPollKind 是 batch 輪詢的排程工作（ADR-0021 第 1 點），key 是 batches.id。
 const BatchPollKind = "batch.poll"
@@ -123,7 +123,7 @@ func (r *Repo) FinishBatchTask(ctx context.Context, id, batchID string) (bool, e
 
 // BatchCandidateTasks 列出可以加入 batch 的任務（pending、到期、builtin、llm 類別、優先序不高於 maxPriority 的 chunk 任務），
 // 依領取的順序；呼叫端再檢查處理方案、provider 與 model（BATCH-R1、R2）。
-func (r *Repo) BatchCandidateTasks(ctx context.Context, excludeID string, maxPriority, limit int) ([]Task, error) {
+func (r *Repo) BatchCandidateTasks(ctx context.Context, excludeID string, maxPriority TaskPriority, limit int) ([]Task, error) {
 	rows, err := r.q.BatchCandidateTasks(ctx, sqlcdb.BatchCandidateTasksParams{
 		MaxPriority: int64(maxPriority), ExcludeID: excludeID, Now: r.nowMs(), Max: int64(limit),
 	})

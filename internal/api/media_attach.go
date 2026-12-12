@@ -9,8 +9,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/cxyfer/notesteme/internal/auth"
-	"github.com/cxyfer/notesteme/internal/media"
-	"github.com/cxyfer/notesteme/internal/pathguard"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 )
 
@@ -162,11 +160,11 @@ func (rt *routes) retimeSubtitles(ctx context.Context, in *retimeSubtitlesInput)
 
 func (rt *routes) mapMediaAttachErr(ctx context.Context, err error) error {
 	switch {
-	case errors.Is(err, media.ErrNotMedia):
+	case errors.Is(err, pipeline.ErrNotMedia):
 		return newError(http.StatusUnprocessableEntity, CodeUnsupportedMedia, "這個檔案沒有音訊或影片，無法新增。")
 	case errors.Is(err, pipeline.ErrMediaMissing):
 		return newError(http.StatusNotFound, CodeMediaMissing, err.Error())
-	case errors.Is(err, pathguard.ErrOutsideRoots):
+	case errors.Is(err, pipeline.ErrPathOutsideRoots):
 		return newError(http.StatusForbidden, CodePathOutsideRoots, "只能讀取媒體資料夾中的檔案。")
 	}
 	return rt.mapErr(ctx, err)

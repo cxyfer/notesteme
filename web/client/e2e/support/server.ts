@@ -132,7 +132,7 @@ export async function startServe(opts: {
   port: number;
   data: DataOptions;
   /** 資料目錄（沿用時省去產生的時間）；預設在暫存目錄 */
-  dataDir?: string;
+  dataDir?: string | undefined;
 }): Promise<Served> {
   const bin = binaryPath();
   const root = await mkdtemp(path.join(tmpdir(), "notesteme-e2e-"));
@@ -235,7 +235,7 @@ export async function apiCall(
       origin: base,
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`${method} ${url}：${r.status} ${text}`);

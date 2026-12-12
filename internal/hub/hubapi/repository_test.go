@@ -229,9 +229,8 @@ func TestShareCreatesVersionsAndDedupes(t *testing.T) {
 	e.grant("bob", hubconfig.GroupContributors)
 	s := src("raw")
 	n := &art{kind: "transcript", variant: "normalized", lang: "en", content: "norm"}
-	b := makeBundle(t, bundleOpts{}, s, n)
 	n.prov = map[string]any{"executor": "api", "parents_sha256": []any{sum(s.bytes(t))}}
-	b = makeBundle(t, bundleOpts{}, s, n)
+	b := makeBundle(t, bundleOpts{}, s, n)
 	out := e.mustShare("alice", b, nil)
 	vs := versionsOf(out)
 	if len(vs) != 2 || vs[0]["variant"] != "source" || vs[1]["variant"] != "normalized" || vs[0]["deduplicated"] != false ||

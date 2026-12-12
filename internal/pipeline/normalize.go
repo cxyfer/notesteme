@@ -34,7 +34,7 @@ func (p *Pipeline) runNormalize(ctx context.Context, it store.Item) (result, err
 		Params: normalizeParamsSHA,
 	}.String()
 	stage := &store.StageResult{Executor: "local", CacheKey: key, ImplVersion: p.implVersion(StageNormalize)}
-	done := store.StageState{Status: store.StatusDone}
+	done := store.StageDone()
 
 	// 同一份上游、同一版演算法的結果已經存在：重用（PIPE-R5）。
 	if hit, ok, err := p.cacheHit(ctx, p.st.Read(), it.ID, StageNormalize, key); err != nil {

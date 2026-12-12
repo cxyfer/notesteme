@@ -57,9 +57,6 @@ const (
 // 呼叫端（pipeline 的 transcribeASR）超過時先切塊（SRC-R12）；Transcribe 仍檢查一次，超過就 permanent，不上傳。
 const MaxFileBytes = 25 << 20
 
-// msgFileTooLarge 是音檔超過 MaxFileBytes 時給使用者看的訊息。
-const msgFileTooLarge = "音檔超過語音轉錄服務的大小上限（25 MiB）。"
-
 // MaxFileBytes 回傳單一音檔的大小上限，超過時呼叫端要先切塊。
 func (c *Client) MaxFileBytes() int64 {
 	if c.MaxBytes > 0 {

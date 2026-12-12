@@ -44,7 +44,7 @@ type trnBatchConfig struct {
 	chunk   map[string]any // llm.chunk
 	retries int            // llm.max_validation_retries
 	// priority 是從 translate 重跑時的優先序（預設 subscription）。
-	priority int
+	priority queue.Priority
 	texts    []string
 }
 
@@ -67,8 +67,8 @@ func newTrnBatchRig(t *testing.T, c trnBatchConfig) *trnBatchRig {
 	t.Cleanup(func() { _ = st.Close() })
 	svc := cost.New(clk, nil, cost.Options{})
 	err = st.Tx(ctx, func(r *store.Repo) error {
-		for unit, usd := range map[string]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
-			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit, "usd_per_unit": usd}); err != nil {
+		for unit, usd := range map[cost.Unit]float64{cost.UnitInputMTok: 1, cost.UnitOutputMTok: 0} {
+			if _, err := svc.PutPrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit), "usd_per_unit": usd}); err != nil {
 				return err
 			}
 		}

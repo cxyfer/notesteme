@@ -1,0 +1,59 @@
+name: Formal Verification
+
+# Layer 4：對核心協定模型（Quint）、權限與設定矩陣（Z3）與 Go 軌跡一致／執行期不變量進行形式化驗證。
+on:
+  pull_request:
+    paths:
+      - "formal/**"
+      - "scripts/ci/formal.sh"
+      - "internal/invariant/**"
+      - "internal/profile/**"
+      - "internal/auth/**"
+      - "internal/api/middleware.go"
+      - "internal/hub/hubauth/**"
+      - "internal/queue/**"
+      - "internal/worker/**"
+      - "internal/cost/**"
+      - "internal/store/**"
+      - "internal/pipeline/**"
+      - ".github/workflows/formal.yml"
+  push:
+    branches: [master]
+    paths:
+      - "formal/**"
+      - "scripts/ci/formal.sh"
+      - "internal/invariant/**"
+      - "internal/profile/**"
+      - "internal/auth/**"
+      - "internal/api/middleware.go"
+      - "internal/hub/hubauth/**"
+      - "internal/queue/**"
+      - "internal/worker/**"
+      - "internal/cost/**"
+      - "internal/store/**"
+      - "internal/pipeline/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  formal:
+    name: Quint + Z3 + Conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: web/client/.nvmrc
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: run formal verification
+        run: scripts/ci/formal.sh

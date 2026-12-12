@@ -535,7 +535,7 @@ func TestRetryableErrorsBackOffThenFail(t *testing.T) {
 func TestNeedsActionAndPermanentErrors(t *testing.T) {
 	for _, tt := range []struct {
 		class  errclass.Class
-		status string
+		status store.StageStatus
 		reason string
 	}{
 		{errclass.ClassNeedsAction, store.StatusBlocked, "needs_action"},

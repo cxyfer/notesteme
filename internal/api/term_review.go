@@ -15,7 +15,6 @@ import (
 	"github.com/cxyfer/notesteme/internal/auth"
 	"github.com/cxyfer/notesteme/internal/pipeline"
 	"github.com/cxyfer/notesteme/internal/source"
-	"github.com/cxyfer/notesteme/internal/store"
 	"github.com/cxyfer/notesteme/internal/validate"
 )
 
@@ -198,7 +197,7 @@ func termDecisionErr(err error, prefix string) *apierr.Error {
 			e.Errors = append(e.Errors, f)
 		}
 		return e
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, pipeline.ErrNotFound):
 		e = newError(http.StatusNotFound, CodeNotFound, "找不到這個術語候選。")
 		if prefix != "" {
 			e.Errors = []validate.FieldError{{Path: prefix + ".candidate", Message: e.Message}}

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -203,7 +202,7 @@ func (c *Client) resolveBinary(cmd0 string) (string, error) {
 	}
 	look := c.LookPath
 	if look == nil {
-		look = exec.LookPath
+		look = toolexec.SystemLookPath
 	}
 	resolved, err := look(cmd0)
 	if err != nil || strings.TrimSpace(resolved) == "" {

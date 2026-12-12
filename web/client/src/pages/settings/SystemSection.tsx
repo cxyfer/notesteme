@@ -13,8 +13,8 @@ import { queryKeys } from "../../api/queryKeys";
 import type { components } from "../../api/schema";
 import { Button, ErrorCallout, useToast } from "../../components";
 import { formatBytes, formatDateTime } from "../../i18n";
-import { browserTimeZone, fetchOverview } from "../overview/overviewQuery";
-import { Loading, NotAvailable, Panel, TableScroll } from "./shared";
+import { browserTimeZone, fetchOverview } from "../../api/overviewQuery";
+import { Loading, NotAvailable, Panel, TableScroll } from "../../lib/settingsShared";
 
 type Result = components["schemas"]["Result"];
 
@@ -152,7 +152,7 @@ function YtDlp({
 }: {
   pinned: string | null;
   previous: string | null;
-  stateError?: string;
+  stateError?: string | undefined;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -210,7 +210,7 @@ function YtDlp({
 }
 
 function resultText(
-  t: (k: string, o?: Record<string, unknown>) => string,
+  t: ReturnType<typeof useTranslation>["t"],
   kind: "update" | "rollback",
   r: Result,
 ): string {

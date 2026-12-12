@@ -60,7 +60,7 @@ func Parse(raw map[string]any) (Config, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
-		return Config{}, fmt.Errorf("輸出目標設定不正確：%v", err)
+		return Config{}, fmt.Errorf("輸出目標設定不正確：%w", err)
 	}
 	return c, c.validate()
 }

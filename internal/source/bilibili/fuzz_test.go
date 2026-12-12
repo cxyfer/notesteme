@@ -13,6 +13,12 @@ func FuzzParseInfo(f *testing.F) {
 	f.Add([]byte(`null`))
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		_, _ = parseInfo(t.Context(), b, log)
+		info, err := parseInfo(t.Context(), b, log)
+		if err != nil {
+			return
+		}
+		if info.DurationS != nil && *info.DurationS < 0 {
+			t.Fatalf("DurationS 不得為負：%d", *info.DurationS)
+		}
 	})
 }

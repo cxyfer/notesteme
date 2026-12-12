@@ -203,8 +203,8 @@ func TestEstimateRerunUnpriced(t *testing.T) {
 	ctx := context.Background()
 	c := newCostRig(t, &costLLM{}, cost.Options{}, nil)
 	err := c.st.Tx(ctx, func(r *store.Repo) error {
-		for _, unit := range []string{cost.UnitInputMTok, cost.UnitOutputMTok} {
-			if err := c.svc.DeletePrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": unit}); err != nil {
+		for _, unit := range []cost.Unit{cost.UnitInputMTok, cost.UnitOutputMTok} {
+			if err := c.svc.DeletePrice(ctx, r, map[string]any{"provider": "anthropic", "model": "m", "unit_type": string(unit)}); err != nil {
 				return err
 			}
 		}
@@ -269,7 +269,7 @@ func TestOverview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	add := func(it store.Item, stage, status string, st store.StageState) store.StageRun {
+	add := func(it store.Item, stage string, status store.StageStatus, st store.StageState) store.StageRun {
 		t.Helper()
 		run, err := r.st.Write().InsertStageRun(ctx, store.NewStageRun{ItemID: it.ID, Stage: stage, Status: store.StatusPending, ConfigSnapshotID: snap})
 		if err != nil {
@@ -288,10 +288,12 @@ func TestOverview(t *testing.T) {
 	}
 	for i, stage := range Stages {
 		status := store.StatusDone
+		st := store.StageState{}
 		if i%2 == 1 {
 			status = store.StatusSkipped
+			st.BlockReason = SkipOff
 		}
-		add(done, stage, status, store.StageState{})
+		add(done, stage, status, st)
 	}
 
 	ov, err := r.p.Overview(ctx, since)
@@ -331,7 +333,7 @@ func TestOverview(t *testing.T) {
 	if ov.NeedsTotal != 1 || len(ov.Needs) != 1 {
 		t.Fatalf("需要你處理 = %+v", ov.Needs)
 	}
-	if n := ov.Needs[0]; n.ID != b.ID || n.Stage != StageTranscript || n.Status != store.StatusFailed || n.Reason != "permanent" || n.Message != "壞了" || n.Actions == nil {
+	if n := ov.Needs[0]; n.ID != b.ID || n.Stage != StageTranscript || store.StageStatus(n.Status) != store.StatusFailed || n.Reason != "permanent" || n.Message != "壞了" || n.Actions == nil {
 		t.Errorf("第一個需要處理的步驟 = %+v", n)
 	}
 
