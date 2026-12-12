@@ -13,16 +13,16 @@ Notesteme 是自行架設的服務，把影音（YouTube、Bilibili、Podcast、
 完整的目標、範圍與里程碑見 [`docs/plan.md`](docs/plan.md)。
 
 > [!NOTE]
-> **目前是 v0.2.1，屬於初期版本**：M1～M5 的後端、Client Web UI 與 Hub（含字幕翻譯、校對潤飾與 `sub:` 獨立字幕工作流，schema 39）已實作，自動化驗收場景在 CI 上執行；需要真實平台、真實 LLM 與 ASR 服務、實機的人工驗收尚未完成，API 與設定在 1.0 之前可能改變。進度與已知限制見 [`docs/handoff.md`](docs/handoff.md)。
+> **目前是 v0.2.2，屬於初期版本**：M1～M5 的後端、Client Web UI 與 Hub（含字幕翻譯、校對潤飾、`sub:` 獨立字幕工作流與 DB 管理的 API provider，schema 40）已實作，自動化驗收場景在 CI 上執行；需要真實平台、真實 LLM 與 ASR 服務、實機的人工驗收尚未完成，API 與設定在 1.0 之前可能改變。進度與已知限制見 [`docs/handoff.md`](docs/handoff.md)。
 
 ## 功能
 
 - **匯入**：YouTube、Bilibili、Podcast RSS、本機影音（上傳或 inbox 資料夾）與獨立字幕檔（`.srt`、`.vtt`、`.ass`、`.ssa`，`sub:...` 項目），並支援事後補掛影音（`attach-media`）與時間軸對齊（位移或 `ffmpeg silencedetect`）。平台字幕軌依你設定的語言順序挑選；沒有合適的時，依序嘗試 fallback 來源（Supadata、ASR），它們的結果要通過品質檢查（語言、純音樂、涵蓋率、重複句）才會採用。平台字幕軌不做品質檢查；付費來源的結果因涵蓋率或重複句被拒、又沒有其他來源可用時，仍會採用。失敗時會給出分類過的原因與修正方式。
-- **字幕與 ASR**：取得平台字幕，沒有時透過內建 Groq、OpenAI `whisper-1`，或設定檔定義的 Mistral Voxtral、自訂 `openai-compatible` 與本機 `command` provider 進行 ASR 轉錄（支援透過 `/models` 動態查詢可用模型清單）。輸出 SRT、雙語 SRT、VTT、ASS（雙語、可設樣式）、TXT 與 cues JSON，也可以把在外部編輯過的字幕匯入成新版本。時間戳取自來源，不由 LLM 產生。
-- **LLM 處理**：斷句、校正、句群翻譯（選配單次呼叫 `reflect` 反思翻譯）、雙語對照校對（`proofread`）與中文繁簡轉換（OpenCC）；prompt 可切換（Playground 試跑與比較支援 `segment`、`correct`、`translate` 與 `proofread`），模型可依步驟分別設定，支援 Batch API（含 `proofread`）與 prompt caching。
+- **字幕與 ASR**：取得平台字幕，沒有時透過內建 Groq、OpenAI `whisper-1`，設定檔或 DB 管理的 Mistral Voxtral 與自訂 `openai-compatible` provider，或設定檔定義的本機 `command` provider 進行 ASR 轉錄（支援依來源區分的模型範圍與 `/models` 動態查詢）。輸出 SRT、雙語 SRT、VTT、ASS（雙語、可設樣式）、TXT 與 cues JSON，也可以把在外部編輯過的字幕匯入成新版本。時間戳取自來源，不由 LLM 產生。
+- **LLM 處理**：斷句、校正、句群翻譯（選配單次呼叫 `reflect` 反思翻譯）、雙語對照校對（`proofread`）與中文繁簡轉換（OpenCC）；prompt 可切換（Playground 試跑與比較支援 `segment`、`correct`、`translate` 與 `proofread`），支援 DB 管理的 API provider 與依步驟分別設定模型、Batch API（含 `proofread`）與 prompt caching。
 - **筆記**：自動章節、SponsorBlock 標記、關鍵畫面擷取與選圖、筆記模板，可輸出到 vault（檔案系統或 git）並觸發 hook。
 - **訂閱與維運**：頻道、播放清單與合集的訂閱與排程，OPML 與 Google Takeout 匯入，摘要與每日／每週彙整通知，成本估算與預算，Batch API，字幕全文搜尋，每日備份與還原。
-- **Web UI**：媒體庫、影音詳情（含 `proofread-diff` 初譯／校對差異檢視、`reflection` 反思說明與獨立字幕補掛媒體對話框）、任務佇列、Prompt 庫、處理方案、字幕樣式、筆記模板、訂閱、成本與設定（提供 `/models` 模型下拉建議）。支援繁體中文、簡體中文與英文，有淺色與深色主題，內嵌在 binary 裡。
+- **Web UI**：媒體庫、影音詳情（含 `proofread-diff` 初譯／校對差異檢視、`reflection` 反思說明與獨立字幕補掛媒體對話框）、任務佇列、Prompt 庫、處理方案、字幕樣式（含合成畫布與彈窗樣式預覽）、筆記模板、訂閱、成本與設定（提供 DB 管理 API provider 與依範圍篩選的模型選擇器）。支援繁體中文、簡體中文與英文，有淺色與深色主題，內嵌在 binary 裡。
 - **CLI 與 MCP**：CLI 涵蓋 Web UI 的大部分功能。MCP 是給 Agent 用的較窄子集：新增影音、查詢影音與字幕、匯入編輯過的字幕、關鍵畫面、筆記、搜尋、列出與建立訂閱、繼續暫停的影音，以及領取、延長、提交與釋放 LLM 任務（`segment`、`correct`、`translate`、`proofread`、`chapters`、`note`、`note_map`、`summary`）；不能修改或刪除訂閱，也不能管理設定。MCP 提供 stdio（`notesteme mcp`）與 Streamable HTTP（`/mcp`，bearer token）兩種方式。
 - **Hub**：獨立的 `notesteme-hub` 服務，用來分享校對後的字幕與筆記，並保留完整的來源紀錄（模型、prompt 版本、語言）。提供 OAuth 登入、權限、投票與檢舉、下架申請與自己的 MCP，使用 Postgres 與 S3 相容儲存。Client 不需要 Hub 也能完整運作。
 - **部署**：`linux/amd64` 與 `linux/arm64` 的 Docker image，並附 Client（local 與 VPS profile）與 Hub 的 Compose 檔。
@@ -239,9 +239,9 @@ cd internal/store && sqlc generate
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 在 PR 與 push 到 `master` 時執行，不推送 image：
 
-1. **Go lint, sqlc, govulncheck & OpenAPI**：`gofmt`、`go mod tidy -diff`、`go vet`、`govulncheck`（掃描程式實際呼叫到的已知弱點）、`oasdiff breaking`（OpenAPI 相容性），以及 `sqlc diff`／`sqlc vet` 確認產生的程式碼沒有過期。
+1. **Go lint, sqlc, govulncheck & OpenAPI**：`gofmt`、`go mod tidy -diff`、`go vet`、`golangci-lint`、架構邊界測試（`internal/archtest`）、`deadcode` 棘輪、`govulncheck`（掃描程式實際呼叫到的已知弱點）、`oasdiff breaking`（OpenAPI 相容性），以及 `sqlc diff`／`sqlc vet` 確認產生的程式碼沒有過期。
 2. **Go test (race)**：`go test -race`，依頂層測試名稱拆成 4 個 job 平行執行（[`scripts/ci/go-test-shard.sh`](scripts/ci/go-test-shard.sh)）。測試 binary 中新的 SQLite 資料庫從已套用 migration 的範本複製（`internal/store/template.go`，`NOTESTEME_STORE_NO_TEMPLATE=1` 可關閉）。
-3. **Coverage gate**：[`scripts/ci/coverage.sh`](scripts/ci/coverage.sh) 檢查 `subtitle`、`pipeline`、`queue`、`netguard` 的涵蓋率不低於 80%。
+3. **Coverage gate**：[`scripts/ci/coverage.sh`](scripts/ci/coverage.sh) 檢查 16 個核心與安全關鍵套件的語句涵蓋率棘輪。
 4. **goreleaser build**：以 [`.goreleaser.yaml`](.goreleaser.yaml) 做 snapshot 建置（linux amd64／arm64、windows amd64、darwin arm64），並對 linux/amd64 產物做 `--version` 冒煙測試；不發布。
 
 其餘 job（驗收場景、故障注入、Hub backend、Docker 與 compose 啟動測試、arm64 image 等）見 workflow 檔案。這些 image 只在 runner 上建置與啟動，不推送。
@@ -253,7 +253,7 @@ cd internal/store && sqlc generate
 
 只動到 `docs/`（`docs/specs/` 除外）、`README.md`、`README.zh-TW.md`、`RELEASING.md` 的變更不觸發 CI。
 
-其他 workflow：`web.yml`（Web UI，依路徑過濾）、`browser.yml`（真實瀏覽器 e2e），以及排程執行的 `bench.yml`（效能基準）、`fault.yml`（故障注入）與 `fuzz.yml`。
+其他 workflow：`web.yml`（Web UI，依路徑過濾）、`formal.yml`（Quint、Z3 與 Go 模型一致／不變量檢查）、`browser.yml`（真實瀏覽器 e2e），以及排程執行的 `bench.yml`（效能基準）、`fault.yml`（故障注入）、`fuzz.yml` 與 `mutation.yml`。
 
 ### Fuzz
 
