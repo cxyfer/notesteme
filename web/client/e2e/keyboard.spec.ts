@@ -162,7 +162,9 @@ test.describe("NFR-A11Y-2 鍵盤", () => {
   test("快捷鍵說明（?）：對話框焦點鎖定、Esc 關閉後焦點歸還", async ({ page }) => {
     await page.goto("/queue");
     await waitReady(page, "佇列");
-    await page.keyboard.press("Tab"); // skip link
+    const skipLink = page.getByRole("link", { name: "跳到主要內容", exact: true });
+    await page.keyboard.press("Tab");
+    await expect(skipLink).toBeFocused();
     await page.keyboard.press("?");
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
@@ -172,7 +174,7 @@ test.describe("NFR-A11Y-2 鍵盤", () => {
     }
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    expect((await focused(page))?.desc).toContain("跳到主要內容");
+    await expect(skipLink).toBeFocused();
   });
 
   for (const [name, path, heading, ready] of [
