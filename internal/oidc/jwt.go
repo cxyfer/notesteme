@@ -73,7 +73,7 @@ type rawClaims struct {
 
 func decodeSegment(s string) ([]byte, error) {
 	// RFC 7515：base64url，不帶 padding。
-	if strings.ContainsAny(s, "=+/") {
+	if strings.ContainsAny(s, "=+/\r\n") {
 		return nil, ErrMalformed
 	}
 	b, err := base64.RawURLEncoding.DecodeString(s)
@@ -119,9 +119,6 @@ func parseJWT(raw string) (*jwt, error) {
 	if h.Kid == "" {
 		return nil, ErrUnknownKey
 	}
-	if parts[2] == "" {
-		return nil, ErrMalformed
-	}
 	cb, err := decodeSegment(parts[1])
 	if err != nil {
 		return nil, err
@@ -131,8 +128,8 @@ func parseJWT(raw string) (*jwt, error) {
 		return nil, err
 	}
 	sig, err := decodeSegment(parts[2])
-	if err != nil {
-		return nil, err
+	if err != nil || len(sig) == 0 {
+		return nil, ErrMalformed
 	}
 	return &jwt{header: h, claims: c, signingInput: []byte(parts[0] + "." + parts[1]), signature: sig}, nil
 }

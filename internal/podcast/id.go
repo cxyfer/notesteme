@@ -53,21 +53,25 @@ func CanonicalURL(raw string) (*url.URL, error) {
 	if host == "" {
 		return nil, errors.New("podcast: 網址沒有主機")
 	}
+	if strings.ContainsAny(host, "[]") {
+		return nil, errors.New("podcast: 網址主機不正確")
+	}
 	port := u.Port()
 	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
 		port = ""
 	}
-	if strings.Contains(host, ":") {
-		bare := strings.Trim(host, "[]")
-		addr, err := netip.ParseAddr(bare)
+	ipv6 := strings.Contains(host, ":")
+	if ipv6 {
+		addr, err := netip.ParseAddr(host)
 		if err != nil || !addr.Is6() {
 			return nil, errors.New("podcast: 網址主機不正確")
 		}
-		host = "[" + bare + "]" // IPv6 字面值
 	}
 	u.Host = host
 	if port != "" {
-		u.Host = net.JoinHostPort(strings.Trim(host, "[]"), port)
+		u.Host = net.JoinHostPort(host, port)
+	} else if ipv6 {
+		u.Host = "[" + host + "]"
 	}
 	u.Fragment, u.RawFragment = "", ""
 	// 主機根目錄的 feed：`https://example.com` 與 `https://example.com/` 是同一個資源，統一成有 `/` 的形式。

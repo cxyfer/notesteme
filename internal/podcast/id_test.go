@@ -33,6 +33,7 @@ func TestCanonicalURL(t *testing.T) {
 		"https://feeds.example.com/show?a=1&b=2":     "https://feeds.example.com/show?a=1&b=2",
 		"  https://feeds.example.com/show.xml  ":     "https://feeds.example.com/show.xml",
 		"https://[::1]:8443/feed":                    "https://[::1]:8443/feed",
+		"https://[::1]:443/feed":                     "https://[::1]/feed",
 		"https://user:pw@feeds.example.com/Show.xml": "https://user:pw@feeds.example.com/Show.xml",
 		// 主機根目錄的 feed：有沒有結尾的 / 是同一個資源。
 		"https://feeds.example.com":      "https://feeds.example.com/",
@@ -44,7 +45,7 @@ func TestCanonicalURL(t *testing.T) {
 			t.Errorf("CanonicalURL(%q) = %v, %v，預期 %s", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "ftp://example.com/feed", "file:///etc/passwd", "https:///path", "not a url", "//example.com/feed", "mailto:a@b.c", "http://%zz"} {
+	for _, in := range []string{"", "ftp://example.com/feed", "file:///etc/passwd", "https:///path", "not a url", "//example.com/feed", "mailto:a@b.c", "http://%zz", "http://]:0", "https://example.com]:8443"} {
 		if got, err := CanonicalURL(in); err == nil {
 			t.Errorf("CanonicalURL(%q) = %v，應失敗", in, got)
 		}
