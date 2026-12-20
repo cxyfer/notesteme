@@ -41,7 +41,13 @@ func ParseDuration(s string) (float64, bool) {
 // CanonicalURL 正規化 feed 網址（它是 feed 的身分）：只接受有主機的 http、https；
 // scheme、主機轉小寫，去掉預設埠與 fragment，保留 path 與 query。
 func CanonicalURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	raw = strings.TrimSpace(raw)
+	// 未編碼空白會讓 url.URL.String() 輸出的結果在再次解析時改變，
+	// 因此把它視為格式錯誤，要求呼叫端使用百分比編碼。
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return nil, errors.New("podcast: 網址含有未編碼空白")
+	}
+	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("podcast: 網址不正確：%w", err)
 	}

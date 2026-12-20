@@ -31,6 +31,7 @@ func TestCanonicalURL(t *testing.T) {
 		"https://feeds.example.com:80/show.xml":      "https://feeds.example.com:80/show.xml",
 		"https://feeds.example.com/show.xml#top":     "https://feeds.example.com/show.xml",
 		"https://feeds.example.com/show?a=1&b=2":     "https://feeds.example.com/show?a=1&b=2",
+		"https://feeds.example.com/show?q=x%20y":     "https://feeds.example.com/show?q=x%20y",
 		"  https://feeds.example.com/show.xml  ":     "https://feeds.example.com/show.xml",
 		"https://[::1]:8443/feed":                    "https://[::1]:8443/feed",
 		"https://[::1]:443/feed":                     "https://[::1]/feed",
@@ -45,7 +46,7 @@ func TestCanonicalURL(t *testing.T) {
 			t.Errorf("CanonicalURL(%q) = %v, %v，預期 %s", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "ftp://example.com/feed", "file:///etc/passwd", "https:///path", "not a url", "//example.com/feed", "mailto:a@b.c", "http://%zz", "http://]:0", "https://example.com]:8443"} {
+	for _, in := range []string{"", "ftp://example.com/feed", "file:///etc/passwd", "https:///path", "not a url", "//example.com/feed", "mailto:a@b.c", "http://%zz", "http://]:0", "https://example.com]:8443", "http://0? #", "http://example.com/a b", "http://example.com/?q=x\ty"} {
 		if got, err := CanonicalURL(in); err == nil {
 			t.Errorf("CanonicalURL(%q) = %v，應失敗", in, got)
 		}
