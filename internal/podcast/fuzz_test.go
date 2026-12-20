@@ -36,7 +36,7 @@ func FuzzParseDuration(f *testing.F) {
 }
 
 func FuzzCanonicalURL(f *testing.F) {
-	for _, s := range []string{"https://Example.com/feed?x=1#f", "http://[::1]:80/", "feed://a.b/c", "", "https://user:pw@host/%zz", "//x", "http://::"} {
+	for _, s := range []string{"https://Example.com/feed?x=1#f", "http://[::1]:80/", "feed://a.b/c", "", "https://user:pw@host/%zz", "//x", "http://::", "http://0? #"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
